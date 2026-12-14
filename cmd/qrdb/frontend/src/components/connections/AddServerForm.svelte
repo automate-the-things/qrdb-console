@@ -50,7 +50,8 @@
 
   let name = $state("Remote Server");
   let transport: string = $state("grpc");
-  // The address follows the transport; the user may still edit it.
+  // The address follows the transport. A user edit holds until the transport
+  // changes: a writable $derived (Svelte 5.25 or later, package.json).
   let address: string = $derived(defaultAddresses[transport as Transport]);
   let caFile = $state("");
   let certFile = $state("");
