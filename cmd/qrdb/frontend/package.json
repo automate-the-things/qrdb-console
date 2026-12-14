@@ -3,15 +3,19 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": "26.15.0"
+  },
+  "packageManager": "npm@11.21.3",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "lint": "eslint .",
     "format:check": "prettier --check src",
-    "test:unit": "playwright test --config=playwright.unit.config.ts",
-    "test:e2e": "playwright test",
+    "test": "playwright test --config=playwright.unit.config.ts",
+    "e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:real": "playwright test --config=playwright.real.config.ts"
   },
@@ -19,12 +23,12 @@
     "@fontsource-variable/schibsted-grotesk": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@lucide/svelte": "^1.83.0",
-    "@qrdb/sdk": "file:../../../sdk/typescript",
+    "@qrdb/sdk": "https://github.com/automate-the-things/go-qrdb/releases/download/v0.1.0/go-qrdb-sdk-0.1.0.tgz",
     "echarts": "^6.1.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.58.2",
+    "@playwright/test": "1.66.0",
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@tailwindcss/vite": "^4.1.0",
     "@types/node": "^25.6.0",

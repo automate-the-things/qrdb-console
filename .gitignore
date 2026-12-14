@@ -1,0 +1,9 @@
+# Dependencies and build output: none of it is committed.
+/.core/
+/build/*.tar.gz
+/build/*.tar.gz.sha256
+node_modules/
+cmd/qrdb/frontend/dist/
+cmd/qrdb/frontend/test-results/
+cmd/qrdb/frontend/playwright-report/
+cmd/qrdb/frontend/blob-report/

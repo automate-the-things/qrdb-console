@@ -70,7 +70,11 @@ export interface Column<T> {
     readonly maxWidth?: string;
     /** Cell content alignment. Defaults to 'left'. */
     readonly align?: CellAlignment;
-    /** Custom render function for cell content. */
+    /**
+     * Custom render function for cell content. It returns markup, placed
+     * with {@html}: escape any data it interpolates with escapeHtml
+     * (lib/html.ts).
+     */
     readonly render?: (value: unknown, row: T) => string;
 }
 

@@ -42,6 +42,7 @@
   import EmptyState from "../../components/EmptyState.svelte";
   import DataTable from "../../components/core/DataTable/DataTable.svelte";
   import SlidePanel from "../../components/core/SlidePanel.svelte";
+  import { renderMetadata } from "./rag-metadata.ts";
   import ConfirmModal from "../../components/ConfirmModal.svelte";
   import { BookOpen, FileText, Plus, RefreshCw, Search, Trash2 } from "@lucide/svelte";
 
@@ -98,8 +99,7 @@
       header: "Metadata",
       accessor: (row) => row.metadata,
       sortable: false,
-      render: (value) =>
-        value && Object.keys(value as object).length > 0 ? JSON.stringify(value) : "",
+      render: renderMetadata,
     },
   ];
 
@@ -540,7 +540,6 @@
 </div>
 
 <SlidePanel open={ingestOpen && unavailable === ""} title="Ingest document" width={480} onclose={closeSheet}>
-  {#snippet children()}
     <form
       class="flex flex-col gap-4"
       id="rag-ingest-form"
@@ -598,7 +597,6 @@
         </label>
       </div>
     </form>
-  {/snippet}
   {#snippet footer()}
     <div class="flex justify-end gap-2">
       <button class="btn btn-ghost btn-sm" onclick={closeSheet}>Cancel</button>

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Unit tests for the audit page's row keys and stale-sheet rule (#1824).
-// Run with `npm run test:unit` (Playwright's unit tier, playwright.unit.config.ts).
+// Run with `make test` (Playwright's unit tier, playwright.unit.config.ts).
 
 import { test } from "@playwright/test";
 import assert from "node:assert/strict";

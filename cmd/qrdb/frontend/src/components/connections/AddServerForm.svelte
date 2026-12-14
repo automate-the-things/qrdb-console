@@ -50,17 +50,13 @@
 
   let name = $state("Remote Server");
   let transport: string = $state("grpc");
-  let address = $state(defaultAddresses.grpc);
+  // The address follows the transport; the user may still edit it.
+  let address: string = $derived(defaultAddresses[transport as Transport]);
   let caFile = $state("");
   let certFile = $state("");
   let keyFile = $state("");
   let submitting = $state(false);
   let error = $state("");
-
-  // Keep the address in step with the transport.
-  $effect(() => {
-    address = defaultAddresses[transport as Transport];
-  });
 
   async function handleAdd(): Promise<void> {
     error = "";

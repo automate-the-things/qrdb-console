@@ -25,8 +25,7 @@
     "paths": {
       "$lib/*": ["src/lib/*"],
       "$stores/*": ["src/stores/*"],
-      "$components/*": ["src/components/*"],
-      "@qrdb/sdk": ["../../../sdk/typescript/dist/index.d.ts"]
+      "$components/*": ["src/components/*"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.svelte"],

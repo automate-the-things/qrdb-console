@@ -1,0 +1,34 @@
+// Copyright 2026 Jeremy Hahn
+// SPDX-License-Identifier: Apache-2.0
+
+// Unit tests for escapeHtml and the RAG documents table's metadata column,
+// whose render() output DataTableCell places with {@html}.
+// Run with `make test` (Playwright's unit tier, playwright.unit.config.ts).
+
+import { test } from "@playwright/test";
+import assert from "node:assert/strict";
+import { escapeHtml } from "./html.ts";
+import { renderMetadata } from "../views/user/rag-metadata.ts";
+
+test("escapeHtml escapes every character that can open markup or an attribute", () => {
+  assert.equal(
+    escapeHtml(`<img src=x onerror="alert('1')">&`),
+    "&lt;img src=x onerror=&quot;alert(&#39;1&#39;)&quot;&gt;&amp;",
+  );
+});
+
+test("escapeHtml leaves plain text unchanged", () => {
+  assert.equal(escapeHtml("tenant-a / doc 42"), "tenant-a / doc 42");
+});
+
+test("a document's metadata renders as text, never as markup", () => {
+  const html = renderMetadata({ title: "<script>alert(1)</script>" });
+  assert.ok(!html.includes("<script>"), html);
+  assert.equal(html, "{&quot;title&quot;:&quot;&lt;script&gt;alert(1)&lt;/script&gt;&quot;}");
+});
+
+test("empty or absent metadata renders as nothing", () => {
+  assert.equal(renderMetadata({}), "");
+  assert.equal(renderMetadata(undefined), "");
+  assert.equal(renderMetadata(null), "");
+});

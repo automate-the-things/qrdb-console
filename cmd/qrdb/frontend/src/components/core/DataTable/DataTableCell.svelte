@@ -188,7 +188,8 @@
       class="block overflow-hidden text-ellipsis whitespace-nowrap"
     >
       {#if rendered !== undefined}
-        {@html rendered}
+$1<!-- eslint-disable-next-line svelte/no-at-html-tags -- a column's render() returns markup and escapes the data it interpolates (lib/html.ts) -->
+$1{@html rendered}
       {:else}
         {displayValue}
       {/if}
@@ -235,7 +236,8 @@
     >
       <div class="max-h-32 overflow-auto whitespace-pre-wrap break-all">
         {#if rendered !== undefined}
-          {@html rendered}
+$1<!-- eslint-disable-next-line svelte/no-at-html-tags -- a column's render() returns markup and escapes the data it interpolates (lib/html.ts) -->
+$1{@html rendered}
         {:else}
           {displayValue}
         {/if}
