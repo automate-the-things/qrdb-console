@@ -18,6 +18,7 @@
   import type { Client, TenantInfo, ListTenantsResponse } from "@qrdb/sdk";
   import { TransportError } from "@qrdb/sdk";
   import type { Column, RowClickEvent } from "../../components/core/DataTable/types.ts";
+  import { html } from "../../lib/html.ts";
   import { onMount } from "svelte";
   import { CrudTable } from "../../components/core/CrudTable";
   import { showToast } from "$stores/toast.svelte.ts";
@@ -95,13 +96,13 @@
       render: (value: unknown) => {
         switch (value) {
           case "barrier":
-            return `<span class="badge badge-secondary badge-sm">barrier</span>`;
+            return html`<span class="badge badge-secondary badge-sm">barrier</span>`;
           case "volume":
-            return `<span class="badge badge-accent badge-sm">volume</span>`;
+            return html`<span class="badge badge-accent badge-sm">volume</span>`;
           case "raft":
-            return `<span class="badge badge-primary badge-sm">raft</span>`;
+            return html`<span class="badge badge-primary badge-sm">raft</span>`;
           default:
-            return `<span class="badge badge-info badge-sm">prefix</span>`;
+            return html`<span class="badge badge-info badge-sm">prefix</span>`;
         }
       },
     },
@@ -124,8 +125,8 @@
       sortable: false,
       render: (value: unknown) =>
         value === "Custom"
-          ? `<span class="badge badge-accent badge-sm">Custom</span>`
-          : `<span class="badge badge-ghost badge-sm">Default</span>`,
+          ? html`<span class="badge badge-accent badge-sm">Custom</span>`
+          : html`<span class="badge badge-ghost badge-sm">Default</span>`,
     },
   ];
 
