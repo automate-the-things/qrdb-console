@@ -20,6 +20,8 @@
  * including column configuration, sorting, filtering, pagination, and selection.
  */
 
+import type { SafeHtml } from "../../../lib/html.ts";
+
 // ---------------------------------------------------------------------------
 // Column Configuration
 // ---------------------------------------------------------------------------
@@ -72,10 +74,10 @@ export interface Column<T> {
     readonly align?: CellAlignment;
     /**
      * Custom render function for cell content. It returns markup, placed
-     * with {@html}: escape any data it interpolates with escapeHtml
-     * (lib/html.ts).
+     * with {@html}, so it must be SafeHtml: build it with the html`` tag
+     * (lib/html.ts), which escapes every value it interpolates.
      */
-    readonly render?: (value: unknown, row: T) => string;
+    readonly render?: (value: unknown, row: T) => SafeHtml;
 }
 
 // ---------------------------------------------------------------------------

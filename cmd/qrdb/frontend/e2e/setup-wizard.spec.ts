@@ -556,6 +556,24 @@ test.describe("Connection Manager - external connection", () => {
     );
   });
 
+  // AddServerForm's address is a writable $derived of the transport: an edit
+  // must hold while the rest of the form changes, and give way only when the
+  // transport does (review of #3).
+  test("an edited address holds until the transport changes", async ({ page }) => {
+    await page.goto("/");
+    await waitForConnectionManager(page);
+
+    await page.getByRole("button", { name: "Connect to Server" }).click();
+    await expect(page.locator("#ext-address")).toBeVisible({ timeout: STEP_TIMEOUT });
+
+    await page.locator("#ext-address").fill("db.example.com:63003");
+    await page.locator("#ext-name").fill("Edited Server");
+    await expect(page.locator("#ext-address")).toHaveValue("db.example.com:63003");
+
+    await page.locator("#ext-transport").selectOption("rest");
+    await expect(page.locator("#ext-address")).toHaveValue("https://localhost:63002");
+  });
+
   test("Cancel button on external form closes the panel", async ({ page }) => {
     await page.goto("/");
     await waitForConnectionManager(page);
