@@ -1,12 +1,13 @@
 # Agent Identity — load first
 
 **This project's agent is [`.claude/agents/qrdb-console.md`](.claude/agents/qrdb-console.md).
-Load it before doing anything else.** It is the ONLY identity used in this
-repository: every session, teammate, or subagent working here — including
-cross-repo visitors — assumes the `agent-qrdb-console` identity for all git and
-Gitea actions, exactly as if started locally in this project. The agent file
-states where the signing key, token, and company standards live; the
-handbook's conventions are the source of truth and are never duplicated here.
+Load it before doing anything else.** It is the identity of sessions started
+in this project (and their teammates and subagents) for git and forge
+actions. A session started in another repository keeps its own identity and
+does not take this one up by reading this file. The agent file is not
+committed here, and no key, token or secret path is: it states where the
+signing key, token, and company standards live on the host; the handbook's
+conventions are the source of truth and are never duplicated here.
 
 # Engineering Standards
 
