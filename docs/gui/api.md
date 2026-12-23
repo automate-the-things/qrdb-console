@@ -38,6 +38,24 @@ used by `views/cluster/RebalancePage.svelte`. Specs: `rebalance-panel`,
 | `database.barrierStatus`, `seal`, `unseal` | `components/database/DatabaseSealControls.svelte` | `database-seal`, `web-mode-database-seal`, `database-etcd-seal` |
 | `volumePools.list`, `get`, `create`, `update`, `delete`, `listTenants` | `views/admin/VolumePoolManager.svelte` | `admin-volume-pools`, `dom/audit-volume-pools` |
 
+### etcd listener
+
+etcd is part of the create and update requests (`protocol.etcd`). It is offered
+only on a Raft server, for a database on the Raft backend, when `capabilities`
+reports `etcd`. If the capabilities cannot be read, the wizard and the settings
+show the error and offer no control.
+
+| Field | Request field | Rule |
+|---|---|---|
+| listen address | `listenAddr` | required when etcd is on |
+| advertised client URLs | `advertiseClientUrls` | optional, separated by commas |
+
+The settings show `etcd: configured` or `etcd: off`. "Configured" means the
+setting is recorded; no operation reports whether the listener is serving.
+When it cannot be changed, the settings give the reason.
+
+### Barrier
+
 The server fixes a database's encryption barrier at creation, so the settings
 show it read-only.
 

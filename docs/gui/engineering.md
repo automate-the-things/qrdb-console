@@ -79,7 +79,26 @@ On the desktop the Go shell stores the profiles.
 
 The database wizard keeps UI-only state, such as the mode choice, that the
 create call does not take. The server refuses unknown JSON fields, so the
-wizard sends only the fields the call accepts.
+wizard sends only the fields the call accepts. It sends `replicas`,
+`dedicatedWal` and `raft` for the Raft backend only.
+
+- The barrier is off by default. It needs a data directory of the database's
+  own, set in the storage step.
+- A barrier passphrase is entered twice and stays in the wizard's store only
+  until the request is built: `takeBarrierPassphrase` returns it and clears it.
+  Leaving the wizard clears it too. It is never logged, and the summary shows
+  only that it is set.
+- A Shamir barrier takes M of N whole numbers, 2 <= M <= N <= 255. The server
+  decides whether it can build one, and the wizard shows its refusal.
+- After a Shamir create, the holders step enrols exactly N holders, then
+  **Initialize** calls `officers.initializeDatabaseShamir`. A user who leaves
+  before that finishes in `DatabaseHoldersPanel`, which treats a Shamir barrier
+  without `initializedAt` as pending. A database with more than N holders
+  cannot be initialized until the extra ones are removed.
+- No share, envelope or holder key passes through the page.
+
+`database-wizard-barrier-passphrase` and `wizard-shamir` cover these rules in
+the mocked tier.
 
 ## Design system
 

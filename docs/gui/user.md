@@ -60,7 +60,8 @@ Choose **New Database**. The wizard asks for a name, the mode, storage, the
 wire protocols and the encryption barrier, then shows a summary. On a cluster
 of more than one node it also asks for the Raft settings.
 
-The barrier cannot be changed after creation:
+The barrier needs a data directory, set in the storage step, and cannot be
+changed after creation:
 
 - **Passphrase**: enter it twice. It is not kept or shown again, and you need
   it to unseal the database, so store it safely.
