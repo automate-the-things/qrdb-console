@@ -28,8 +28,8 @@ import {
   promises as fsp,
 } from "fs";
 import { tmpdir } from "os";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join } from "path";
+import { coreServerBin } from "./core-server.ts";
 import {
   findFreePort,
   waitForSealedWindow,
@@ -37,20 +37,6 @@ import {
   type Supervised,
 } from "./daemon-helpers.ts";
 import { initSystem } from "./officer-bootstrap.ts";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-// ---------------------------------------------------------------------------
-// Binary resolution (shared with daemon.ts)
-// ---------------------------------------------------------------------------
-
-function qrdbdBin(): string {
-  return (
-    process.env["QRDBD_BIN"] ??
-    join(__dirname, "..", "..", "..", "..", "..", "..", "bin", "qrdbd")
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Config generation
@@ -209,7 +195,7 @@ async function spawnSealedDaemon(
     "--enable-mcp=false",
   ];
 
-  const proc = spawn(qrdbdBin(), args, {
+  const proc = spawn(coreServerBin("qrdbd"), args, {
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, NO_COLOR: "1" },
   });
