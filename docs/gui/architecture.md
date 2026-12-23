@@ -70,8 +70,8 @@ described in [../desktop-gui/](../desktop-gui/architecture.md).
   shell loads with the seal state unknown.
 - When a saved external server is down, the shell still loads, so the user can
   pick another one. When the page's own server fails, the state is `error`.
-- Shamir share holders submit their shares from the CLI or the desktop
-  application. The browser's unseal screen waits for them.
+- Shamir share holders submit their shares with the `qrdb` CLI; no screen does
+  it. The unseal screen waits for them.
 
 ## Setup wizards
 

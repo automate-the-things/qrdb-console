@@ -47,8 +47,9 @@ and failed backups. Each entry opens the page where you handle it.
 A sealed server cannot read its data.
 
 - **Passphrase**: enter it on the unseal screen or in **Seal Manager**.
-- **Shamir**: the share holders each submit their share from the `qrdb` CLI or
-  the desktop application. The browser shows how many shares have arrived.
+- **Shamir**: the share holders each submit their share with
+  `qrdb barrier quorum submit --op unseal`. The unseal screen shows how many
+  shares have arrived.
 
 If **Seal Manager** shows **Encryption Not Configured**, the server has no
 barrier, so there is nothing to seal or unseal.
