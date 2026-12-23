@@ -131,6 +131,8 @@ application itself.
 | SQL privileges (GRANT and REVOKE per table) | no screen |
 | GPU state of a vector index | no screen |
 | Invitation list and reissue | no screen; the console only creates and redeems invitations |
+| Root tokens | no screen |
+| Credentials near expiry on Home | not listed; the Certificates page marks a certificate that expires within 30 days |
 | Join tokens over a local connection | the Cluster page asks for a connection to a cluster node (`joinTokenMintable`) |
 | Join requests over a connection that cannot review them | the Cluster page asks for a REST connection to the node |
 | `authFactors.get` | not called; the factor sheet opens from the listed record |
