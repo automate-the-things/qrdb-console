@@ -23,7 +23,7 @@
     "@fontsource-variable/schibsted-grotesk": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@lucide/svelte": "^1.83.0",
-    "@qrdb/sdk": "https://github.com/automate-the-things/go-qrdb/releases/download/v0.1.0/go-qrdb-sdk-0.1.0.tgz",
+    "@qrdb/sdk": "https://github.com/automate-the-things/go-qrdb/releases/download/v0.59.10-alpha/go-qrdb-sdk-0.59.10-alpha.tgz",
     "echarts": "^6.1.0"
   },
   "devDependencies": {
@@ -46,6 +46,7 @@
     "vite": "^6.4.5"
   },
   "overrides": {
+    "@qrdb/sdk": "$@qrdb/sdk",
     "minimatch": "^11.0.1"
   }
 }
