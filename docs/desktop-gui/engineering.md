@@ -37,6 +37,11 @@ each one:
 3. initialize the barrier and issue the admin certificate;
 4. check the server's health.
 
+With go-qrdb v0.59.10-alpha phase 3 fails, because the wizard sends no SO PIN
+and no user PIN. A retry starts again at phase 1 with a new profile ID; the
+shell refuses it while the first profile, with the same data directory, is
+saved.
+
 The result panel (`ApplyResult.svelte`) shows the admin certificate, the
 holders' certificates and the admin key path before the application opens the
 server.
@@ -50,10 +55,14 @@ server.
 | the server is not initialized | a notice names the CLI command |
 | the connection fails | a notice shows the error |
 
+The three notices appear when the user connects from the rail or the scope
+switcher. A connection made in **Add Server** shows no notice; the state, and
+any error, is on the server's card there.
+
 ## Tests
 
 The mocked tier runs desktop mode against a mock of the Wails bindings
-(`e2e/fixtures/wails-mock.ts`). Its specs for the desktop are:
+(`e2e/fixtures/wails-mock.ts`). These specs cover what only the desktop has:
 
 | Spec in `e2e/` | Covers |
 |---|---|
@@ -61,7 +70,7 @@ The mocked tier runs desktop mode against a mock of the Wails bindings
 | `embedded-wizard-barrier-already-initialized` | embedded setup when the barrier is already initialized |
 | `embedded-server` | the embedded server panel |
 | `admin-daemon` | the daemon page |
-| `wails-bindings-smoke` | calls through the mocked bindings |
+| `wails-bindings-smoke` | the mocked bindings and their methods are present, and two `List` calls resolve |
 
 The desktop tier (`playwright.desktop.config.ts`, specs in `e2e/desktop/`) runs
 the real shell with `wails dev`. The dev server listens on `localhost:34115`;

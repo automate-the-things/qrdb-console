@@ -4,8 +4,12 @@
 > Conflicts with this document are defects. Fix them here first.
 
 The console defines no command. The `qrdb` binary is both the CLI and the
-desktop application; when it opens a window, its flags and its commands are
-documented in [go-qrdb](https://github.com/automate-the-things/go-qrdb).
+desktop application. It opens a window when it is built with desktop support
+and these screens, and is started with no command, with no flags other than
+`--log-level` and `--log-file`, and with a display. A desktop build without the
+screens, started that way, exits with an error. In every other case the binary
+is the CLI. The commands are documented in
+[go-qrdb](https://github.com/automate-the-things/go-qrdb).
 
 ## Commands the screens name
 
@@ -20,6 +24,8 @@ in go-qrdb needs a change here.
 | `qrdb barrier officer claim` | `components/ServerInitWizard.svelte`, `ApplyResult.svelte`, `RecoveryKeyPanel.svelte` (with `--domain recovery`) |
 | `qrdb barrier quorum submit --op unseal` | `App.svelte`, `views/admin/SealManager.svelte` |
 | `qrdb barrier quorum submit --op seal`, `--op rekey` | `views/admin/SealManager.svelte` |
+| `quorum submit --domain recovery --op recover` (shown without `qrdb barrier`) | `RecoveryKeyPanel.svelte` |
+| `qrdb enroll` | `components/admin/InviteUserModal.svelte` |
 | `qrdb tenant barrier-officer claim` | `TenantBarrierInitSheet.svelte` |
 | `qrdb tenant barrier-quorum submit --op unseal` | `TenantUnsealSheet.svelte` |
 | `qrdb tenant barrier-quorum submit --op seal` | `TenantLifecycleSection.svelte` |
@@ -29,4 +35,4 @@ in go-qrdb needs a change here.
 | `qrdb database barrier-quorum submit --op unseal` | `StepDatabaseHolders.svelte` |
 | `qrdb database barrier-quorum submit --op rekey` | `DatabaseHoldersPanel.svelte` |
 
-That these commands exist in the CLI is not verified from this repository.
+These commands exist in the source of go-qrdb v0.59.10-alpha.
