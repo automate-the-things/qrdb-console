@@ -9,8 +9,8 @@ The shell and its bindings are specified in
 [go-qrdb](https://github.com/automate-the-things/go-qrdb). The operations each
 screen uses are in [../gui/api.md](../gui/api.md).
 
-There is no server API for the GUI. A desktop user can do what the certificate
-in the connection profile allows, and no more.
+There is no server API for the GUI. On an external server, a desktop user can do
+what the certificate in the connection profile allows, and no more.
 
 ## Services only the desktop has
 
@@ -44,11 +44,20 @@ The address is filled in and can be changed.
 | Unix socket | `/var/run/qrdbd/qrdbd.sock` |
 | MCP | `https://localhost:63005/mcp` |
 
-The profile also names a CA file, a client certificate file and its key file.
+The profile can also name a CA file, a client certificate file and its key file.
 
 ## Embedded server profile
 
 `EmbeddedSetupWizard.svelte` saves an embedded profile with the data directory
-(`~/.config/qrdb/servers/<name>` by default), whether Raft is on, the discovery
-method (`multicast`, `dns` or `static` peers) and the barrier mode. It then
-connects, which starts the server, and calls `ceremony.initialize` once.
+(`~/.config/qrdb/servers/<slug>` by default, where the slug is made from the
+server's name), whether Raft is on, the discovery method (`multicast`, `dns` or
+`static` peers) and the barrier mode. It then connects, which starts the
+server, and calls `ceremony.initialize` once.
+
+The shell of go-qrdb v0.59.10-alpha differs from what the wizard expects:
+
+- it does not expand `~`, so the default becomes a directory named `~` under the
+  application's working directory;
+- it ignores the discovery method and runs a single node;
+- `ceremony.initialize` needs an SO PIN and a user PIN. The wizard sends
+  neither, so the call is refused.

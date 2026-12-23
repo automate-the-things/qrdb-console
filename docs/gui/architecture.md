@@ -10,8 +10,9 @@ to do their work on it.
 
 ## Shape
 
-One Svelte application runs in two places: in a browser, served by `qrdbd`,
-and in the desktop application.
+One Svelte application runs in two places: in a browser, served by a `qrdbd`
+that was built with it, and in the desktop application. A default `qrdbd` build
+does not contain it.
 
 ```
             Svelte views and stores
@@ -56,7 +57,7 @@ described in [../desktop-gui/](../desktop-gui/architecture.md).
 |---|---|---|
 | `loading` | the client is being created | spinner |
 | `init` | browser; the server is sealed and not initialized | `ServerInitWizard` |
-| `unseal` | browser; the server is sealed and initialized | passphrase prompt, or progress of the Shamir shares |
+| `unseal` | browser; the server is sealed and initialized | passphrase prompt, or how many Shamir share holders are needed |
 | `held` | browser; the node is unsealed but held by a cluster seal | the Seal Manager alone |
 | `unauthenticated` | browser; the server that served the page answers the seal status with 401 | invitation redemption and retry |
 | `app` | profiles are loaded | the shell, `MainApp` |
@@ -66,12 +67,15 @@ described in [../desktop-gui/](../desktop-gui/architecture.md).
   own server, and reads its seal status. The desktop goes straight from
   `loading` to `app`; `MainApp` handles missing profiles, connection errors
   and sealed servers.
+- A sealed `qrdbd` does not serve the page. `init` and `unseal` therefore appear
+  only when the page comes from somewhere else, such as the Vite dev server.
 - A 403 on the seal status is a signed-in caller without that permission. The
   shell loads with the seal state unknown.
 - When a saved external server is down, the shell still loads, so the user can
   pick another one. When the page's own server fails, the state is `error`.
 - Shamir share holders submit their shares with the `qrdb` CLI; no screen does
-  it. The unseal screen waits for them.
+  it. The unseal screen does not poll; **Check again** reads the seal status
+  again.
 
 ## Setup wizards
 
@@ -79,11 +83,12 @@ described in [../desktop-gui/](../desktop-gui/architecture.md).
 |---|---|---|
 | `ServerInitWizard` | an uninitialized server, in the browser | barrier, officers (Shamir only), admin, applying, complete |
 | `EmbeddedSetupWizard` | an embedded server, on the desktop | name, mode, discovery, barrier, officers, admin, summary, applying |
-| `DatabaseWizard` | a database | name, mode, storage, raft, connection, sql, barrier, summary, creating, holders, complete |
+| `DatabaseWizard` | a database | name, storage, raft, sql, barrier, summary, creating, holders, complete |
 
-A wizard leaves out the steps that do not apply. The database wizard offers
-its Raft steps only on a cluster of more than one node; a single-node Raft
-server gets the single-node steps.
+A wizard leaves out the steps that do not apply. In a browser, the
+database wizard offers its Raft steps only on a cluster of more than one node; a
+single-node Raft server gets the single-node steps. The desktop does not know
+the node count, so every Raft profile gets the Raft steps.
 
 ## Shell
 
@@ -97,10 +102,11 @@ server gets the single-node steps.
 
 - **Rail**: the pages, grouped by job. It is 232px wide and collapses to 56px
   of icons. Below 900px it is a drawer and sheets fill the screen.
-- **Context bar**: the scope switcher (a breadcrumb whose server and database
-  parts are menus), the run mode, the command palette button, the theme switch
-  and the signet.
-- **Signet**: the seal state of the active server. It opens the seal sheet.
+- **Context bar**: the scope switcher (a breadcrumb whose database part is a
+  menu, as is its server part when there is more than one server), the run
+  mode, the command palette button, the theme switch and the signet.
+- **Signet**: the seal state of the active server. It opens the seal sheet. A
+  server without a barrier shows "Not encrypted" instead.
 - **Command palette** (Ctrl-K, or Cmd-K on a Mac): goes to a page or a
   database, or runs a command, by name.
 - **Detail sheet**: shows or edits one item beside its list, so the list stays
@@ -140,16 +146,18 @@ databases and New Database are rendered by `RailServer.svelte`.
 | Operations | Backups, Audit Log, Metrics, Embeddings, Settings; Daemon on the desktop with an external profile |
 | You | My permissions |
 
-- On connect the console probes the pages' read routes. A page the server
-  refuses is not offered, and an empty group is dropped.
+- On connect the console probes the read routes of most pages. A page the server
+  refuses is not offered, and an empty group is dropped. Auth Factors, Authorize,
+  Metrics, Settings and Daemon are not probed.
 - A caller who administers nothing gets You, plus Tenant keys if the caller's
   role grants it.
 - In a browser, a server whose topology shows one node or more counts as Raft.
   A server whose topology cannot be read counts as standalone.
 
 An open database has one tab per tool: Data, Collections, Indexes,
-Transactions, Batch, Watch, Leases, Locks, Time series, Vectors, RAG,
-Verifiable logs, SQL browser (when the database has an SQL protocol enabled)
+Transactions, Batch, Watch, Leases, Locks, Time series, Vectors, RAG
+(unless the server reports that it has none), Verifiable logs (when the server
+has the log service), SQL browser (when the database has an SQL protocol enabled)
 and Settings.
 
 ## Trust boundaries

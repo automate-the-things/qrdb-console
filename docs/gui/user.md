@@ -4,8 +4,30 @@
 > Conflicts with this document are defects. Fix them here first.
 
 This guide covers the screens that the browser and the desktop application
-share. For installing the desktop application, its embedded server and the
-setup of a new server, see [../desktop-gui/user.md](../desktop-gui/user.md).
+share. For what only the desktop has, such as its embedded server, see
+[../desktop-gui/user.md](../desktop-gui/user.md).
+
+## Open the web UI
+
+A `qrdbd` built with the web UI serves it. A default build does not. Open your
+server's `https` address in a browser.
+
+A sealed server, or one that has not been set up, does not serve the page. Set
+it up with `qrdb init`, or unseal it with the `qrdb` command line, first.
+
+To run the UI from a clone of this repository, see
+[engineering.md](engineering.md#build).
+
+When the page comes from somewhere else, such as the development server, a
+server that has not been set up opens a setup wizard:
+
+1. Choose the encryption barrier: none, a passphrase, or Shamir.
+2. For Shamir, enter each share holder's details and certificate request.
+3. Set the Security Officer PIN and the user PIN, and choose the first admin's
+   credential: a certificate request or a certificate you already have. Do not
+   choose the generated key in a browser: the page does not show or save the
+   key, so you could not sign in as that admin.
+4. On the last page, save the certificates it shows.
 
 ## Sign in
 
@@ -31,15 +53,15 @@ request (CSR) made with your own key. You get your certificate in return.
 - **Ctrl-K** (Cmd-K on a Mac) opens the command palette. Type part of the name
   of a page, a database or a command.
 - The **breadcrumb** at the top shows the server, tenant and database. Click
-  the server or the database to change it.
+  the database to change it, or the server when you have more than one.
 - The **seal mark** at the top right shows whether the server is sealed. Click
-  it for details.
+  it for details. A server without a barrier shows **Not encrypted** instead.
 - Every page has its own address, so you can bookmark it or send a link.
 
 ## See what needs your attention
 
-**Home** shows the server's health and lists what needs a person: an unseal in
-progress, shards without a leader, join requests, users waiting for activation
+**Home** shows the server's health and lists what needs a person: a sealed
+server, shards without a leader, join requests, users waiting for activation
 and failed backups. Each entry opens the page where you handle it.
 
 ## Unseal a server
@@ -48,20 +70,25 @@ A sealed server cannot read its data.
 
 - **Passphrase**: enter it on the unseal screen or in **Seal Manager**.
 - **Shamir**: the share holders each submit their share with
-  `qrdb barrier quorum submit --op unseal`. The unseal screen shows how many
-  shares have arrived.
+  `qrdb barrier quorum submit --op unseal`, naming their user name, envelope
+  file and key. The unseal screen shows how many holders are needed. Choose
+  **Check again** when they have submitted.
+
+A sealed server does not serve the web UI, so reloading its page fails until it
+is unsealed.
 
 If **Seal Manager** shows **Encryption Not Configured**, the server has no
-barrier, so there is nothing to seal or unseal.
+barrier, so there is nothing to seal or unseal. You can set one up there,
+unless the server runs with sealing disabled.
 
 ## Create a database
 
-Choose **New Database**. The wizard asks for a name, the mode, storage, the
+Choose **New Database**. The wizard asks for a name and engine type, storage, the
 wire protocols and the encryption barrier, then shows a summary. On a cluster
 of more than one node it also asks for the Raft settings.
 
-The barrier needs a data directory, set in the storage step, and cannot be
-changed after creation:
+The barrier needs a File or Pebble backend with a data directory, set in the
+storage step, and cannot be changed after creation:
 
 - **Passphrase**: enter it twice. It is not kept or shown again, and you need
   it to unseal the database, so store it safely.
@@ -87,8 +114,8 @@ Open a database from the rail. Each tool is a tab.
 | Locks | acquire, extend and release row locks |
 | Time series | write, query and aggregate points; set retention |
 | Vectors | manage namespaces, search, rebuild and compact the index |
-| RAG | ingest documents and query them |
-| Verifiable logs | create logs, append entries, prove inclusion and consistency, sign the head, rotate its key, expire bodies |
+| RAG | ingest documents and query them; hidden when the server reports no RAG service |
+| Verifiable logs | create logs, append entries, prove inclusion and consistency, sign the head, rotate its key, expire bodies; shown when the server has the log service |
 | SQL browser | run SQL; shown when MySQL or PostgreSQL is enabled for the database |
 | Settings | change the protocols, compaction, Raft and connection settings |
 

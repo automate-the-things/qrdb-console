@@ -19,10 +19,12 @@ shape of the application is in [architecture.md](architecture.md).
 | ECharts | 6 | the time series chart (`TimeSeriesChart.svelte`) |
 | Playwright | 1.66 | unit and browser tests |
 
-`package.json` holds the exact versions. `@qrdb/sdk` is the npm tarball
-attached to a [go-qrdb](https://github.com/automate-the-things/go-qrdb)
-release. `scripts/tool-pins.sh` pins Node, npm and Playwright, and
-`scripts/core-pins.sh` pins the go-qrdb server release.
+`package-lock.json` holds the exact versions of these packages. `package.json`
+names the [go-qrdb](https://github.com/automate-the-things/go-qrdb) release
+whose npm tarball is `@qrdb/sdk`. `scripts/tool-pins.sh` pins Node, npm and
+Playwright. `scripts/core-pins.sh` pins the go-qrdb server release for the
+end-to-end tests. While its `CORE_SERVER_VERSION` is `none`, no server is
+pinned and CI skips the end-to-end job.
 
 ## Source layout
 
@@ -46,14 +48,14 @@ them, and the mocked tests refuse any of them that has no mock.
 
 | Store (`src/stores/*.svelte.ts`) | State |
 |---|---|
-| `connection` | current transport connection |
+| `connection` | current transport connection; no component uses it |
 | `connection-manager` | connection profiles, their state, and which admin pages the server allows |
-| `capabilities` | features the server reports |
+| `capabilities` | features the server reports; no component uses it, the views call `admin.capabilities` themselves |
 | `identity` | caller's username, tenant, roles and permissions; nothing fills it, so its readers see no identity |
 | `navigation` | current page, database and tool |
 | `database` | database list and selection |
 | `database-wizard` | steps and values of the New Database wizard |
-| `setup-wizard` | barrier choice shared by the setup wizards |
+| `setup-wizard` | barrier choice of `ServerInitWizard`; `EmbeddedSetupWizard` keeps its own |
 | `seal` | seal state, share progress, officers |
 | `daemon` | local `qrdbd` process: status, PID, log |
 | `watch` | active watches and a bounded event buffer |
@@ -77,13 +79,13 @@ On the desktop the Go shell stores the profiles.
 
 ## Database wizard request
 
-The database wizard keeps UI-only state, such as the mode choice, that the
+The database wizard keeps UI-only state, such as the engine choice, that the
 create call does not take. The server refuses unknown JSON fields, so the
 wizard sends only the fields the call accepts. It sends `replicas`,
 `dedicatedWal` and `raft` for the Raft backend only.
 
-- The barrier is off by default. It needs a data directory of the database's
-  own, set in the storage step.
+- The barrier is off by default. It needs a File or Pebble backend with a data
+  directory of the database's own, set in the storage step.
 - A barrier passphrase is entered twice and stays in the wizard's store only
   until the request is built: `takeBarrierPassphrase` returns it and clears it.
   Leaving the wizard clears it too. It is never logged, and the summary shows
@@ -200,8 +202,22 @@ in [api.md](api.md) change with it.
 
 ## Build
 
-The root `Makefile` sets the unit and includes `build/web.mk`. Run the
-targets in the toolchain image.
+The root `Makefile` sets the unit and includes `build/web.mk`. While it also
+sets `WEB_SKIP.qrdb-console`, the SDK release cannot be installed. The targets
+then skip the unit, `make dist` fails, and so does `npm ci`, so nothing on this
+page that needs the dependencies can run.
+
+Run the targets in the toolchain image, which needs Docker:
+
+```sh
+make docker-build-toolchain
+IN_IMAGE_NETWORK=bridge scripts/in-toolchain-image.sh \
+  "$(make -s toolchain-image)" make deps lint typecheck test build
+```
+
+Each run gets a new copy of the checkout, and the copy is deleted at the end.
+So put `deps` in the same run as the targets that need it, and `deps build`
+before `e2e`. Do not expect `dist/` or the release files in your checkout.
 
 | Target | Result |
 |---|---|
@@ -209,17 +225,15 @@ targets in the toolchain image.
 | `make lint`, `make typecheck` | ESLint, `svelte-check` |
 | `make test` | unit tests |
 | `make build` | production bundle in `cmd/qrdb/frontend/dist/` |
-| `make e2e` | mocked browser tests |
+| `make e2e` | mocked browser tests; needs the network to download the browsers |
 | `make dist VERSION=<x.y.z>` | release tarball and its SHA-256 file in `build/` |
 
-While `WEB_SKIP.qrdb-console` is set in the `Makefile`, the targets skip the
-unit and `make dist` fails, because go-qrdb has not published the SDK release
-it depends on.
-
-For interactive work, `npm run dev` serves the UI on port 5173 and forwards
-API calls to `QRDB_PROXY_TARGET` (default `https://localhost:63002`). It speaks
-plain http unless `QRDB_VITE_TLS_CERT` and `QRDB_VITE_TLS_KEY` are set, and SDK
-calls that carry a secret refuse an http origin.
+For interactive work, install the Node and npm versions that
+`scripts/tool-pins.sh` pins. Then run `npm ci` and `npm run dev` in
+`cmd/qrdb/frontend/`. The dev server uses port 5173, or the next free port, and
+forwards API calls to `QRDB_PROXY_TARGET` (default `https://localhost:63002`).
+It speaks plain http unless `QRDB_VITE_TLS_CERT` and `QRDB_VITE_TLS_KEY` are
+set, and SDK calls that carry a secret refuse an http origin.
 
 ## Tests
 
@@ -232,19 +246,22 @@ calls that carry a secret refuse an http origin.
 | Desktop | `playwright.desktop.config.ts` | `e2e/desktop/` | the Go shell under `wails dev` | `npx playwright test --config=playwright.desktop.config.ts` |
 
 The Make targets run the unit and mocked tiers only. The real API and DOM
-tiers need a `qrdbd` binary, named by `QRDBD_BIN` or placed at `bin/qrdbd` in
-the repository root. The desktop tier needs the Go shell, which is in
+tiers need `qrdbd`, and the real API tier also needs `qrdb`. Name the binaries in
+`QRDBD_BIN` and `QRDB_BIN`. The header of
+`e2e/real-backend/fixtures/officer-bootstrap.ts` says where the tests look when
+these are not set. The desktop tier needs the Go shell, which is in
 [go-qrdb](https://github.com/automate-the-things/go-qrdb), so it cannot run
 from this repository alone.
 
 ### Mocked tier
 
 `vite preview` serves the production bundle over https with a certificate made
-for the run (`playwright.tls.ts`). The run refuses to start when `dist/` is
-missing or older than its inputs (`playwright.bundle.ts`).
+for the run (`playwright.tls.ts`). Build the bundle first: Playwright refuses to
+start when `dist/` is missing or older than its inputs (`playwright.bundle.ts`).
 
-Specs and fixtures of this tier extend `test` from `e2e/fixtures/api-guard.ts`, which fails a test
-that sends an API request no mock answers. Ports are chosen free for each run;
+Tests of this tier that open a page extend `test` from
+`e2e/fixtures/api-guard.ts`, which fails a test that sends an API request no
+mock answers. Ports are chosen free for each run;
 `PLAYWRIGHT_PORT` and `PLAYWRIGHT_PROXY_PORT` pin them.
 
 ### DOM tier
@@ -262,7 +279,7 @@ stops it and `waitForHealthy` waits for it.
 | `shamirThreshold`, `shamirTotal` | shares needed and issued, 2 and 3 by default |
 | `mode` | `raft` (single node, default) or `standalone` |
 | `sm` | `mvcc`, for specs that need revisions or row locks |
-| `tlsClientAuth` | `none` (default) or `request`, so officers can present certificates |
+| `tlsClientAuth` | `none` or `request`, so officers can present certificates; the default is `none`, or `request` with `tenantAdmin` or `tenantUser` |
 | `corsOrigins` | origins allowed to call the server directly |
 | `volumePools` | named directory volume pools; needs a seal other than `none` |
 | `dekKeyDir` | an empty key directory for the software key-wrap provider |
