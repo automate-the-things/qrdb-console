@@ -92,7 +92,7 @@ in quorum, and what needs a person's action.
 The theme is a vault's ledger room: cool mineral surfaces, careful
 typesetting and one material accent, the seal. The one visual risk is the
 **signet** in the context bar, a small round mark that shows the seal state of
-what is in scope:
+the active server:
 
 - a verdigris ring with an open centre: unsealed;
 - a wax-red filled disc: sealed;
@@ -181,8 +181,8 @@ in [api.md](api.md) change with it.
 
 ## Build
 
-The root `Makefile` sets the unit and includes `build/web.mk`. Every target
-runs in the toolchain image.
+The root `Makefile` sets the unit and includes `build/web.mk`. Run the
+targets in the toolchain image.
 
 | Target | Result |
 |---|---|
@@ -191,10 +191,11 @@ runs in the toolchain image.
 | `make test` | unit tests |
 | `make build` | production bundle in `cmd/qrdb/frontend/dist/` |
 | `make e2e` | mocked browser tests |
-| `make dist` | release tarball and its SHA-256 file in `build/` |
+| `make dist VERSION=<x.y.z>` | release tarball and its SHA-256 file in `build/` |
 
-While `WEB_SKIP.qrdb-console` is set in the `Makefile`, every target skips the
-unit, because go-qrdb has not published the SDK release it depends on.
+While `WEB_SKIP.qrdb-console` is set in the `Makefile`, the targets skip the
+unit and `make dist` fails, because go-qrdb has not published the SDK release
+it depends on.
 
 For interactive work, `npm run dev` serves the UI on port 5173 and forwards
 API calls to `QRDB_PROXY_TARGET` (default `https://localhost:63002`). It speaks
