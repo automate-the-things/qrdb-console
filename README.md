@@ -4,7 +4,7 @@ The web UI and desktop GUI front end of [go-qrdb](https://github.com/automate-th
 
 - What it is, every feature and its status: [docs/SPEC.md](docs/SPEC.md)
 - What is done and what remains: [ROADMAP.md](ROADMAP.md)
-- Views, shell and test tiers: [docs/gui/](docs/gui/README.md); desktop architecture: [docs/desktop-gui/](docs/desktop-gui/architecture.md)
+- Views, shell and test tiers: [docs/gui/](docs/gui/); desktop architecture: [docs/desktop-gui/](docs/desktop-gui/)
 
 ## Layout
 
@@ -17,17 +17,18 @@ The web UI and desktop GUI front end of [go-qrdb](https://github.com/automate-th
 
 The paths are the ones these directories have in go-qrdb, so a change written there applies here unchanged.
 
-The desktop shell is not here: the Wails application, its Go bindings and display detection live in go-qrdb, which embeds the built bundle.
+The desktop shell is not here: the Wails application, its Go bindings and display detection live in go-qrdb, which embeds the built frontend.
 
 ## Build
 
-Every target runs in the toolchain image, through the root `Makefile`:
+The targets are in the root `Makefile` and run in the toolchain image:
 
 ```sh
-make deps typecheck lint test build   # install, check and build
-make e2e                              # Playwright against a pinned go-qrdb server
-make dist                             # build/qrdb-console-<version>.tar.gz and its .sha256
+make docker-build-toolchain           # build the toolchain image
+IN_IMAGE_NETWORK=bridge scripts/in-toolchain-image.sh "$(make -s toolchain-image)" make deps lint typecheck test build
 ```
+
+`make deps` needs the network; the wrapper gives none by default. `make e2e` runs the Playwright suite and `make dist` packs `build/qrdb-console-<version>.tar.gz` with its `.sha256`.
 
 `@qrdb/sdk` and the e2e server come only from pinned go-qrdb releases; nothing reaches outside this repository at build time. No build output is committed.
 
