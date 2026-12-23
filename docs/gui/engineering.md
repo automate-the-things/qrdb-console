@@ -49,7 +49,7 @@ them, and the mocked tests refuse any of them that has no mock.
 | `connection` | current transport connection |
 | `connection-manager` | connection profiles, their state, and which admin pages the server allows |
 | `capabilities` | features the server reports |
-| `identity` | caller's username, tenant, roles and permissions |
+| `identity` | caller's username, tenant, roles and permissions; nothing fills it, so its readers see no identity |
 | `navigation` | current page, database and tool |
 | `database` | database list and selection |
 | `database-wizard` | steps and values of the New Database wizard |
