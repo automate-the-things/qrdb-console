@@ -23,6 +23,7 @@ Its users are operators and tenant administrators who manage a qrdb server, and 
 | Feature | Status | Requirements | Detail |
 |---|---|---|---|
 | standalone-build | in progress | The repository installs, lints, type-checks, unit-tests and builds the UI on its own, in the toolchain image, through the root `Makefile`. `@qrdb/sdk` and the e2e server come only from pinned go-qrdb releases. The Playwright tiers that need a server run against a pinned release binary. A tagged release publishes the bundle with its sha256. | #1 |
+| docs-match-main | planned | The SPEC statuses, every `docs/<feature>/` folder, the README, the API and SDK reference and the operator guides describe what main does today. | #12 |
 | app-shell | in progress | In a browser, startup routes by the server's state: initialize, unseal, held by a cluster seal, certificate required, or the app. Every page has a hash route that survives a reload and follows back and forward. The rail groups the pages, hides a page the server refuses, and becomes a drawer on narrow screens. Ctrl-K or Cmd-K opens a command palette. | [gui/](gui/) |
 | server-connections | in progress | The user keeps a list of server profiles and switches between them. On the desktop a profile is an embedded in-process server or an external `qrdbd`, whose local daemon can be started and stopped. An invitee redeems an invitation for a client certificate. | [desktop-gui/](desktop-gui/) |
 | server-initialization | in progress | A wizard initializes a server that was never initialized: barrier mode (none, passphrase or Shamir), Shamir share holders, first admin. On the desktop a wizard creates an embedded server: standalone or clustered, Raft discovery, barrier. | [desktop-gui/](desktop-gui/) |
@@ -39,7 +40,7 @@ Its users are operators and tenant administrators who manage a qrdb server, and 
 | sql-browser | in progress | A database with MySQL or PostgreSQL enabled shows a SQL Browser tab that runs queries against it. Per-table SQL privileges are not offered until the server has a route for them. | [gui/](gui/) |
 | operations | in progress | Create, verify, restore and delete backups. Filter the audit log and verify its chain. Chart server metrics. Settings shows the connection, server state and version, and sets the appearance. | [gui/](gui/) |
 
-Every row is `in progress`, none `shipped`, while the unit is skipped (`WEB_SKIP` in the root `Makefile`): the code is here, but nothing in this repository builds, tests or releases it yet.
+Every row except docs-match-main is `in progress`, none `shipped`, while the unit is skipped (`WEB_SKIP` in the root `Makefile`): the code is here, but nothing in this repository builds, tests or releases it yet.
 
 ## Interfaces
 

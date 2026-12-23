@@ -43,6 +43,8 @@ Each line below is code already on main that the standalone build gates: once it
 
 ## Later
 
+- **docs-match-main** — the SPEC, feature folders, README, reference and operator guides describe what main does today — [#12](../../issues/12) — open
+
 Nothing is planned beyond the features above.
 
 ## Future
