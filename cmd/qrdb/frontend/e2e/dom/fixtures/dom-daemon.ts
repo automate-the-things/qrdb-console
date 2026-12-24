@@ -39,12 +39,9 @@ import { generateKeyPairSync } from "crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { coreServerBin } from "../../real-backend/fixtures/core-server.ts";
 // playwright.dom.config.ts sets it for the whole run.
 import { PROXY_CLIENT_TLS_DIR_ENV } from "../../../playwright.tls.ts";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 // Fixed ports — must match QRDB_PROXY_TARGET in playwright.dom.config.ts.
 export const DOM_ADMIN_PORT = 63012;
@@ -57,14 +54,6 @@ const DOM_GRPC_PORT = 63013;
  * run alongside an interactive dev session without proxy-target conflicts.
  */
 export const UI_BASE_URL = "https://localhost:5273";
-
-/** Resolves the qrdbd binary (QRDBD_BIN overrides; falls back to bin/qrdbd). */
-function qrdbdBin(): string {
-  return (
-    process.env["QRDBD_BIN"] ??
-    join(__dirname, "..", "..", "..", "..", "..", "..", "bin", "qrdbd")
-  );
-}
 
 /**
  * Supported global barrier seal modes for the DOM tier.
@@ -576,7 +565,7 @@ export async function startDaemon(opts: StartDaemonOptions): Promise<DomDaemon> 
     ...(dekKeyDir !== undefined ? ["--dek-key-dir", dekKeyDir] : []),
   ];
 
-  const proc = spawn(qrdbdBin(), args, {
+  const proc = spawn(coreServerBin("qrdbd"), args, {
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, NO_COLOR: "1" },
   });

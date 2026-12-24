@@ -37,6 +37,6 @@ The web UI and desktop GUI front end of go-qrdb, imported at the same paths
   image. The one Node, npm and Playwright pin is `scripts/tool-pins.sh`.
 - `@qrdb/sdk` and the e2e server come only from go-qrdb releases
   (`package.json`, `scripts/core-pins.sh`); nothing reaches outside this
-  repository at build time. Until go-qrdb publishes the SDK the unit is
-  skipped (`WEB_SKIP.qrdb-console := core-sdk-unpublished`).
+  repository at build time. Both are pinned to the same go-qrdb release, and
+  the unit is built and tested on it (no `WEB_SKIP`).
 - No build output is committed (`.gitignore`).

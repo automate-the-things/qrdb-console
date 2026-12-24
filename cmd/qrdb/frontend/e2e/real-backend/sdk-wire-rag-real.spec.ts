@@ -19,9 +19,7 @@
  */
 
 import { test, expect } from "./fixtures/daemon.ts";
-import { RestClient } from "../../../../../sdk/typescript/src/rest.js";
-import { RAGDocumentNotFoundError } from "../../../../../sdk/typescript/src/errors.js";
-import type { RAGClient } from "../../../../../sdk/typescript/src/interfaces.js";
+import { RestClient, RAGDocumentNotFoundError, type RAGClient } from "@qrdb/sdk";
 
 // The daemon serves a self-signed certificate; the sibling sdk-wire specs do the same.
 process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0";

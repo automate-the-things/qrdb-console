@@ -34,19 +34,10 @@ import { spawn, type ChildProcess } from "child_process";
 import { createHash } from "crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "fs";
 import { tmpdir } from "os";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join } from "path";
+import { coreServerBin } from "./fixtures/core-server.ts";
 import { findFreePort, waitForSealedWindow } from "./fixtures/daemon-helpers.ts";
 import { initSystem } from "./fixtures/officer-bootstrap.ts";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-function qrdbdBin(): string {
-  return (
-    process.env["QRDBD_BIN"] ??
-    join(__dirname, "..", "..", "..", "..", "..", "bin", "qrdbd")
-  );
-}
 
 interface UserResponse {
   id: string;
@@ -129,7 +120,7 @@ async function adminHttps(
 
 function startDaemon(): ChildProcess {
   return spawn(
-    qrdbdBin(),
+    coreServerBin("qrdbd"),
     [
       "start", "--data-dir", dataDir,
       "--listen", `127.0.0.1:${ports.raft}`,

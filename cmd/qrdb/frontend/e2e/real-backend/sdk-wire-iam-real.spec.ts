@@ -22,7 +22,7 @@
  */
 
 import { test, expect } from "./fixtures/daemon.ts";
-import { RestClient } from "../../../../../sdk/typescript/src/rest.js";
+import { RestClient } from "@qrdb/sdk";
 
 // The SDK's RestClient uses Node's fetch, which rejects the daemon's
 // self-signed TLS certificate (Playwright's ignoreHTTPSErrors only applies to

@@ -36,16 +36,10 @@ import { test, expect } from "@playwright/test";
 import { spawn, type ChildProcess } from "child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join } from "path";
+import { coreServerBin } from "./fixtures/core-server.ts";
 import { b64, findFreePort, waitForSealedWindow } from "./fixtures/daemon-helpers.ts";
 import { enrolHolders, initSystem, mustClaim, newHolder, quorum, submitShare, tenantAdmin } from "./fixtures/officer-bootstrap.ts";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-function qrdbdBin(): string {
-  return process.env["QRDBD_BIN"] ?? join(__dirname, "..", "..", "..", "..", "..", "bin", "qrdbd");
-}
 
 interface Daemon {
   proc: ChildProcess;
@@ -123,7 +117,7 @@ test.beforeAll(async () => {
   );
 
   const proc = spawn(
-    qrdbdBin(),
+    coreServerBin("qrdbd"),
     [
       "start", "--config", configPath, "--data-dir", dataDir,
       "--listen", `127.0.0.1:${raftPort}`, "--raft-address", `127.0.0.1:${raftPort}`,

@@ -24,8 +24,7 @@
  */
 
 import { test, expect } from "./fixtures/daemon.ts";
-import { RestClient } from "../../../../../sdk/typescript/src/rest.js";
-import type { VectorClient, TimeSeriesClient } from "../../../../../sdk/typescript/src/types.js";
+import { RestClient, type VectorClient, type TimeSeriesClient } from "@qrdb/sdk";
 
 // The daemon serves a self-signed certificate; the SDK uses Node's fetch.
 process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0";

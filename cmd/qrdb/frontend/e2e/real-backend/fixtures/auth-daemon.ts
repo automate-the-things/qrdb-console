@@ -32,20 +32,10 @@ import { test as base } from "@playwright/test";
 import { spawn } from "child_process";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join } from "path";
+import { coreServerBin } from "./core-server.ts";
 import { findFreePort, supervise, waitForSealedWindow } from "./daemon-helpers.ts";
 import { initSystem } from "./officer-bootstrap.ts";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-function qrdbdBin(): string {
-  return (
-    process.env["QRDBD_BIN"] ??
-    join(__dirname, "..", "..", "..", "..", "..", "..", "bin", "qrdbd")
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -123,7 +113,7 @@ export const test = base.extend<AuthDaemonFixtures>({
       "--enable-mcp=false",
     ];
 
-    const proc = spawn(qrdbdBin(), args, {
+    const proc = spawn(coreServerBin("qrdbd"), args, {
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, NO_COLOR: "1" },
     });

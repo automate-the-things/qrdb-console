@@ -60,7 +60,7 @@ export default defineConfig({
     // ~140 separate modules, with Svelte's dev-mode runtime checks, on every
     // test's fresh browser context; the bundle is 8 requests of static files.
     // On a loaded CI runner that per-test boot was where specs ran out of
-    // time, and every spec pays it. `make test-typescript` builds the bundle
+    // time, and every spec pays it. `npm run e2e` builds the bundle
     // as its own step and the config refuses a missing or stale one
     // (playwright.bundle.ts), so the server only serves and Playwright's
     // default start-up timeout holds.

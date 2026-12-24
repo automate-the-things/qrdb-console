@@ -22,7 +22,7 @@
  * read-back.
  */
 import { test, expect } from "./fixtures/daemon.ts";
-import { RestClient } from "../../../../../sdk/typescript/src/rest.js";
+import { RestClient } from "@qrdb/sdk";
 
 // The SDK RestClient uses Node's global fetch, which rejects the daemon's
 // self-signed TLS certificate; accept it for this worker, as

@@ -18,9 +18,4 @@
 WEB_NAME := qrdb-console
 WEB_UNITS := cmd/qrdb/frontend:qrdb-console
 
-# go-qrdb publishes no @qrdb/sdk release asset yet, and the frontend imports
-# it throughout, so the unit cannot install or build from this repository
-# alone until it does.
-WEB_SKIP.qrdb-console := core-sdk-unpublished
-
 include build/web.mk

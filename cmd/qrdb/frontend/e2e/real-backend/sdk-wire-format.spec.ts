@@ -28,7 +28,7 @@ import { mergeTests } from "@playwright/test";
 import { test as daemonTest } from "./fixtures/daemon.ts";
 import { test as sealedTest } from "./fixtures/sealed-daemon.ts";
 import { registerVolumePool, tenantAdmin } from "./fixtures/officer-bootstrap.ts";
-import { RestClient } from "../../../../../sdk/typescript/src/rest.js";
+import { RestClient } from "@qrdb/sdk";
 
 const test = mergeTests(daemonTest, sealedTest);
 const { expect } = test;

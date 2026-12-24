@@ -31,8 +31,7 @@ import {
   type ClusterSealMode,
   type DomCluster,
 } from "../dom/fixtures/dom-cluster.ts";
-import { RestClient } from "../../../../../sdk/typescript/src/rest.js";
-import { UnsupportedOptionError } from "../../../../../sdk/typescript/src/errors.js";
+import { RestClient, UnsupportedOptionError } from "@qrdb/sdk";
 
 // The fixture serves a self-signed certificate; the SDK uses Node's fetch.
 process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0";
