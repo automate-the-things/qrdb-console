@@ -21,7 +21,7 @@ const read = (path: string) => readFileSync(path, "utf8");
 function pin(file: string, name: string): string {
   const match = read(file).match(new RegExp(`^export ${name}=(\\S*)$`, "m"));
   assert.ok(match, `${file} sets ${name}`);
-  return match[1];
+  return match[1] ?? "";
 }
 
 test("every file the Makefile includes is in the repository", () => {
