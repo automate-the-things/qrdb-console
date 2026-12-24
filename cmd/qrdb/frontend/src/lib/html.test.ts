@@ -17,7 +17,7 @@
 
 import { test } from "@playwright/test";
 import assert from "node:assert/strict";
-import { escapeHtml } from "./html.ts";
+import { escapeHtml, html } from "./html.ts";
 import { renderMetadata } from "../views/user/rag-metadata.ts";
 
 test("escapeHtml escapes every character that can open markup or an attribute", () => {
@@ -29,6 +29,19 @@ test("escapeHtml escapes every character that can open markup or an attribute", 
 
 test("escapeHtml leaves plain text unchanged", () => {
   assert.equal(escapeHtml("tenant-a / doc 42"), "tenant-a / doc 42");
+});
+
+test("html keeps its literal markup and escapes every interpolated value", () => {
+  const name = `<b onclick="x()">it's</b>`;
+  assert.equal(
+    html`<span class="badge">${name}</span>`,
+    '<span class="badge">&lt;b onclick=&quot;x()&quot;&gt;it&#39;s&lt;/b&gt;</span>',
+  );
+});
+
+test("html renders null and undefined as nothing and other values as text", () => {
+  assert.equal(html`${null}|${undefined}|${42}|${false}`, "||42|false");
+  assert.equal(html``, "");
 });
 
 test("a document's metadata renders as text, never as markup", () => {
