@@ -2,6 +2,7 @@
   "name": "qrdb-frontend",
   "private": true,
   "version": "0.1.0",
+  "license": "AGPL-3.0-only OR LicenseRef-Commercial",
   "type": "module",
   "engines": {
     "node": "26.15.0"
@@ -15,15 +16,15 @@
     "lint": "eslint .",
     "format:check": "prettier --check src",
     "test": "playwright test --config=playwright.unit.config.ts",
-    "e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui",
+    "e2e": "npm run build && playwright test",
+    "test:e2e:ui": "npm run build && playwright test --ui",
     "test:e2e:real": "playwright test --config=playwright.real.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/schibsted-grotesk": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@lucide/svelte": "^1.83.0",
-    "@qrdb/sdk": "https://github.com/automate-the-things/go-qrdb/releases/download/v0.1.0/go-qrdb-sdk-0.1.0.tgz",
+    "@qrdb/sdk": "https://github.com/automate-the-things/go-qrdb/releases/download/v0.59.10-alpha/go-qrdb-sdk-0.59.10-alpha.tgz",
     "echarts": "^6.1.0"
   },
   "devDependencies": {
@@ -46,6 +47,7 @@
     "vite": "^6.4.5"
   },
   "overrides": {
+    "@qrdb/sdk": "$@qrdb/sdk",
     "minimatch": "^11.0.1"
   }
 }

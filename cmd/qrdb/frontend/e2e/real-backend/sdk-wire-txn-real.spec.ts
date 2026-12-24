@@ -1,3 +1,16 @@
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
+
 /**
  * SDK RestClient wire round-trip against a live daemon for leases, locks,
  * transactions, batch execute and backups (#1478).
@@ -9,7 +22,7 @@
  * read-back.
  */
 import { test, expect } from "./fixtures/daemon.ts";
-import { RestClient } from "../../../../../sdk/typescript/src/rest.js";
+import { RestClient } from "@qrdb/sdk";
 
 // The SDK RestClient uses Node's global fetch, which rejects the daemon's
 // self-signed TLS certificate; accept it for this worker, as
