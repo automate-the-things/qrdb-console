@@ -1,0 +1,97 @@
+qrdb-console
+Copyright (c) 2026 Jeremy Hahn
+Copyright (c) 2026 Automate The Things, LLC
+
+This software is dual-licensed:
+
+1. GNU Affero General Public License v3.0 (AGPL-3.0)
+   See LICENSE file for full license text
+   https://www.gnu.org/licenses/agpl-3.0.html
+
+2. Commercial License
+   Contact: licensing@automatethethings.com
+   See LICENSE-COMMERCIAL.md file for details
+
+In package.json, LicenseRef-Commercial is the license in LICENSE-COMMERCIAL.md.
+
+---
+
+THIRD-PARTY COMPONENTS
+
+The built web UI ships the following open-source components. @qrdb/sdk, which
+it also ships, is part of go-qrdb and carries go-qrdb's license.
+
+## Schibsted Grotesk (@fontsource-variable/schibsted-grotesk)
+Copyright 2023 The Schibsted-Grotesk Project Authors
+License: SIL Open Font License 1.1
+https://github.com/schibsted/schibsted-grotesk
+
+## IBM Plex Mono (@fontsource/ibm-plex-mono)
+Copyright 2017 IBM Corp. All rights reserved.
+License: SIL Open Font License 1.1
+https://fontsource.org/fonts/ibm-plex-mono
+
+## Lucide (@lucide/svelte)
+Copyright (c) 2026 Lucide Icons and Contributors
+License: ISC License
+Copyright (c) 2013-present Cole Bemis (icons derived from the Feather project)
+License: MIT License
+https://lucide.dev
+
+## Apache ECharts (echarts)
+Copyright 2017-2026 The Apache Software Foundation
+License: Apache License 2.0
+https://echarts.apache.org
+This product includes software developed at
+The Apache Software Foundation (https://www.apache.org/).
+
+## d3.js (embedded in Apache ECharts)
+Copyright 2010-2016 Mike Bostock
+License: BSD 3-Clause
+https://github.com/d3/d3
+
+## ZRender (zrender)
+Copyright (c) 2017, Baidu Inc.
+License: BSD 3-Clause
+https://github.com/ecomfe/zrender
+
+## tslib
+Copyright (c) Microsoft Corporation.
+License: BSD Zero Clause License (0BSD)
+https://github.com/Microsoft/tslib
+
+## Svelte (svelte)
+Copyright (c) 2016-2025 Svelte Contributors
+License: MIT License
+https://github.com/sveltejs/svelte
+
+## clsx
+Copyright (c) Luke Edwards
+License: MIT License
+https://github.com/lukeed/clsx
+
+## esm-env
+Copyright 2022 Benjamin McCann
+License: MIT License
+https://github.com/benmccann/esm-env
+
+## Tailwind CSS (tailwindcss)
+Copyright (c) Tailwind Labs, Inc.
+License: MIT License
+https://tailwindcss.com
+
+## daisyUI (daisyui)
+Copyright (c) 2020 Pouya Saadeghi
+License: MIT License
+https://daisyui.com
+
+---
+
+TRADEMARKS
+
+PKCS is a trademark of RSA Security LLC.
+
+---
+
+For licensing inquiries, contact:
+licensing@automatethethings.com
