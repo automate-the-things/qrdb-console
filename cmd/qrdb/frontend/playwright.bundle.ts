@@ -1,11 +1,21 @@
-// Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
 
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 // The mocked tier serves the production bundle with `vite preview`, which
-// builds nothing: `make test-typescript` runs `npm run build` first. A run
+// builds nothing: `npm run e2e` (`make e2e`) runs `npm run build` first. A run
 // started any other way must not test a bundle older than its sources, so the
 // config refuses to start one rather than serve it.
 
@@ -48,7 +58,7 @@ function newestMtime(path: string): number {
  * its inputs.
  */
 export function assertFreshBundle(): void {
-  const fix = "run `npm run build` in cmd/qrdb/frontend (make test-typescript does)";
+  const fix = "run `npm run build` in cmd/qrdb/frontend (`make e2e` does)";
   if (!existsSync(bundleIndex)) {
     throw new Error(`mocked Playwright tier: no production bundle at dist/: ${fix}`);
   }

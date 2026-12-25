@@ -1,5 +1,15 @@
-// Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
 
 /**
  * officer-bootstrap.ts
@@ -14,20 +24,18 @@
  * proof, so re-implementing either here would mean doing holder cryptography
  * in test code; the CLI keeps it in Go.
  *
- * Binaries: the daemon is QRDBD_BIN (default <repo>/bin/qrdbd); the client
- * CLI is QRDB_BIN (default <repo>/bin/qrdb), a headless build of ./cmd/qrdb.
+ * Binaries: qrdbd and the qrdb CLI from the pinned core server release, or
+ * QRDBD_BIN and QRDB_BIN (core-server.ts).
  */
 
 import type { APIRequest, APIRequestContext } from "playwright-core";
 import { execFileSync, spawnSync } from "child_process";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join } from "path";
+import { coreServerBin } from "./core-server.ts";
 import { generateKeyPairSync } from "crypto";
 import { waitForHealthExported } from "./daemon-helpers.ts";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // ---------------------------------------------------------------------------
 // Types
@@ -178,17 +186,13 @@ export async function enrolHolders(
 // The qrdb CLI
 // ---------------------------------------------------------------------------
 
-function qrdbBin(): string {
-  return process.env["QRDB_BIN"] ?? join(__dirname, "..", "..", "..", "..", "..", "..", "bin", "qrdb");
-}
-
 /**
  * qrdbAs runs the qrdb CLI against the daemon over REST, presenting the
  * holder's certificate on the connection and trusting the daemon's CA.
  */
 export function qrdbAs(daemon: HolderDaemon, holder: Holder, args: string[]): CliResult {
   const res = spawnSync(
-    qrdbBin(),
+    coreServerBin("qrdb"),
     [
       "--server", daemon.adminUrl,
       "--ca-file", join(daemon.dataDir, "ca.pem"),
@@ -404,10 +408,10 @@ async function runInit(daemon: HolderDaemon, opts: SystemInitOptions, dir: strin
 
   // The sealed-window listener is already up (the fixtures wait for it), so
   // only a refused connection is retried: init is not idempotent.
-  let res = spawnSync(qrdbBin(), args, { encoding: "utf8" });
+  let res = spawnSync(coreServerBin("qrdb"), args, { encoding: "utf8" });
   for (let i = 0; i < 20 && res.status !== 0 && /connection refused|sealed-window listener closed/i.test(res.stderr ?? ""); i++) {
     await new Promise((r) => setTimeout(r, 250));
-    res = spawnSync(qrdbBin(), args, { encoding: "utf8" });
+    res = spawnSync(coreServerBin("qrdb"), args, { encoding: "utf8" });
   }
   if (res.status !== 0) {
     throw new Error(`qrdb init: exit ${res.status}: ${res.stderr}`);

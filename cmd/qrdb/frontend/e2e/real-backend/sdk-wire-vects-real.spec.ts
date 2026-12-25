@@ -1,5 +1,15 @@
-// Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
 
 /**
  * SDK wire check for the vector and time-series groups (#1478).
@@ -14,8 +24,7 @@
  */
 
 import { test, expect } from "./fixtures/daemon.ts";
-import { RestClient } from "../../../../../sdk/typescript/src/rest.js";
-import type { VectorClient, TimeSeriesClient } from "../../../../../sdk/typescript/src/types.js";
+import { RestClient, type VectorClient, type TimeSeriesClient } from "@qrdb/sdk";
 
 // The daemon serves a self-signed certificate; the SDK uses Node's fetch.
 process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0";

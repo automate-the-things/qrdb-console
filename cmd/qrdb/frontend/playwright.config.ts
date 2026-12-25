@@ -1,5 +1,15 @@
-// Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
 
 import { defineConfig, devices } from "@playwright/test";
 import { assertFreshBundle } from "./playwright.bundle.ts";
@@ -50,7 +60,7 @@ export default defineConfig({
     // ~140 separate modules, with Svelte's dev-mode runtime checks, on every
     // test's fresh browser context; the bundle is 8 requests of static files.
     // On a loaded CI runner that per-test boot was where specs ran out of
-    // time, and every spec pays it. `make test-typescript` builds the bundle
+    // time, and every spec pays it. `npm run e2e` builds the bundle
     // as its own step and the config refuses a missing or stale one
     // (playwright.bundle.ts), so the server only serves and Playwright's
     // default start-up timeout holds.

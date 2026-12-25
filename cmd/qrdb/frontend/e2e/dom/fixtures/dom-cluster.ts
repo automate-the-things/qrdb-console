@@ -1,5 +1,15 @@
-// Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
 
 /**
  * dom-cluster.ts
@@ -26,22 +36,11 @@
 import { spawn, execFileSync, type ChildProcess } from "child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join } from "path";
+import { coreServerBin } from "../../real-backend/fixtures/core-server.ts";
 import { DOM_ADMIN_PORT, UI_BASE_URL } from "./dom-daemon.ts";
 
 export { UI_BASE_URL };
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-/** Resolves the qrdbd binary (QRDBD_BIN overrides; falls back to bin/qrdbd). */
-function qrdbdBin(): string {
-  return (
-    process.env["QRDBD_BIN"] ??
-    join(__dirname, "..", "..", "..", "..", "..", "..", "bin", "qrdbd")
-  );
-}
 
 // Per-node fixed ports. Node 1's admin port MUST equal DOM_ADMIN_PORT so the
 // Vite proxy reaches it. Raft/admin/grpc are spaced by 10 per node.
@@ -410,7 +409,7 @@ export async function startCluster(
   // (spki:<sha256-hex>), which qrdbd node-identity derives from the cert.
   const identitiesFlag = nodeCerts
     .map((c, i) => {
-      const id = execFileSync(qrdbdBin(), [
+      const id = execFileSync(coreServerBin("qrdbd"), [
         "node-identity",
         "--cert",
         c.certPath,
@@ -476,7 +475,7 @@ export async function startCluster(
       ...(opts.sm !== undefined ? ["--sm", opts.sm] : []),
     ];
 
-    const proc = spawn(qrdbdBin(), args, {
+    const proc = spawn(coreServerBin("qrdbd"), args, {
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, NO_COLOR: "1" },
     });

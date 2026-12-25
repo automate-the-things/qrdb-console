@@ -1,102 +1,63 @@
-# Desktop GUI — API
+# Desktop GUI use of the shell API
 
-> **Status: NORMATIVE** · Scope: go-qrdb · Last verified: 2026-10-26 at main 851fd06fc3
+> **Status: NORMATIVE** · Scope: qrdb-console · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-**The GUI adds no server API.** That is the design: both of its transports reach
-the same surfaces every other client uses.
+On the desktop the console calls the same `Client` of `@qrdb/sdk` as in the
+browser. `WailsClient` passes each call to the Go desktop shell over Wails IPC.
+The shell and its bindings are specified in
+[go-qrdb](https://github.com/automate-the-things/go-qrdb). The operations each
+screen uses are in [../gui/api.md](../gui/api.md).
 
-## Capability matrix
+There is no server API for the GUI. On an external server, a desktop user can do
+what the certificate in the connection profile allows, and no more.
 
-| Capability | REST | gRPC / Unix | QUIC | MCP | Embedded | `scp` permission |
-|---|---|---|---|---|---|---|
-| Everything the GUI does (browser path) | the ordinary REST API **+ CORS** | — | — | — | — | the same permissions as any REST client |
-| Everything the GUI does (desktop path) | — | — | — | — | Wails IPC → Go bindings → `sdk/go` → the embedded server, or a remote `qrdbd`, per the connection profile | the same permissions |
-| A GUI-only endpoint | **none exists** | — | — | — | — | n/a |
+## Services only the desktop has
 
-**There is deliberately no privileged GUI surface.** A GUI user can do exactly
-what a CLI user holding the same certificate can do, and nothing more.
-
-The only server-side accommodation is **CORS** on the REST API, so a browser
-can reach it.
-
-## The two client paths
-
-| Path | Chain |
-|---|---|
-| Desktop | Svelte → `@qrdb/sdk` `WailsClient` → Wails IPC → Go bindings (`cmd/qrdb/bindings_*.go`) → `sdk/go` → the embedded `qrdbd`, or a remote `qrdbd`, per the connection profile |
-| Browser | Svelte → `@qrdb/sdk` `RestClient` → `fetch()` + JSON → `pkg/api/rest` (+ CORS) → `qrdbd` |
-
-`getClient()` auto-detects the runtime and returns the right one. Frontend code
-does not branch.
-
-## `@qrdb/sdk`
-
-The TypeScript package mirrors the Go SDK's shape: a client interface, per-area
-service interfaces, a factory, two transport implementations, watch streaming,
-and a typed error hierarchy — transport, service, vector, management and feature
-errors, so a frontend can tell "the server refused" from "the connection
-failed".
-
-Full reference: [typescript-sdk/](../typescript-sdk/).
-
-## Authentication
-
-**mTLS at the TLS handshake; no login endpoint, no password field, no token.**
-The identity shown in the GUI header is the client certificate's Subject CN.
-
-## Capability gating
-
-Views follow the server's reported capabilities
-(`GET /capabilities`, permission `admin:capabilities` — see
-[../configuration/api.md](../configuration/api.md#capability-profile-response)). A
-capability the server does not have produces no view, rather than a view that
-errors on use.
-
-### etcd on a database
-
-The etcd v3 listener is a per-database setting carried in the ordinary
-create and update requests (`protocol.etcd`); the GUI adds no route for it.
-
-**Create wizard, Protocols step.** The `etcd` toggle shows only where the
-server can serve it: a raft server, the Raft storage backend chosen at the
-Storage step, and `etcd` reported in `/capabilities`. When the capabilities
-call is refused or fails, the toggle stays hidden and, on a raft server with
-the Raft backend chosen, the step shows the call's error instead ("etcd is not
-offered: the server's capabilities could not be read: \<error\>",
-`db-wizard-etcd-capabilities-error`). With the toggle on, two fields appear:
-
-| Field | Request field | Rule |
+| Service | Used for | Screen in `cmd/qrdb/frontend/src/` |
 |---|---|---|
-| etcd listen address | `protocol.etcd.listenAddr` | required; Next is disabled while it is empty |
-| Advertised client URLs | `protocol.etcd.advertiseClientUrls` | comma-separated, optional; omitted when empty |
+| `connectionManager` | save, open, close and select server profiles | `stores/connection-manager.svelte.ts` |
+| `embeddedServer` | read and clear the saved embedded configuration | `components/EmbeddedServerPanel.svelte` |
+| `daemon` | start, stop and restart a local `qrdbd`, and read its log | `components/admin/DaemonPanel.svelte` |
 
-Where the toggle is not offered, the wizard sends no `protocol.etcd`.
+In a browser the profile store uses `localStorage` in place of
+`connectionManager`.
 
-The wizard sends `replicas`, `dedicatedWal` and the `raft` block only for the
-Raft backend. The server refuses each on any other backend
-(`RaftOptionsRequireRaftBackendError`), and refuses etcd on a non-raft backend
-too (`EtcdRequiresRaftBackendError`), or on a binary without etcd ("not
-compiled in").
+## Where the two clients differ
 
-**Database page.** The recorded setting is always shown: `etcd: configured`
-when `protocol.etcd.enabled` is true, `etcd: off` otherwise. "Configured"
-means the setting is recorded, not that a listener is serving: no API reports
-the listener's state, and the page says so. When on, it also shows the listen
-address and advertised client URLs (`none` when empty).
+| Operation | Browser | Desktop |
+|---|---|---|
+| `batch.importFile` | not offered; the file's content is sent with `importContent` | reads a path on this machine |
+| `invitations.redeem` | always to the server that served the page | to the server, transport and CA file the user enters |
+| `ceremony.initialize` with a generated admin key | the wizard shows no key | the shell saves the key to a file and returns `adminKeyPath` |
 
-The edit controls show only when none of these applies. The page names the
-first one that does as `Not available: <reason>.`:
+## External server profile
 
-| Reason shown | Condition |
+`AddServerForm.svelte` saves an external profile with one of these transports.
+The address is filled in and can be changed.
+
+| Transport | Default address |
 |---|---|
-| standalone node | the connected server is not in raft mode |
-| the database's backend is not raft | the database's `backend` is not `raft` |
-| the server's capabilities could not be read: \<error\> | the `/capabilities` call is refused or fails; the page also shows the call's error in the `db-etcd-capabilities-error` alert |
-| etcd is not compiled into this server | `/capabilities` reports no `etcd` |
+| gRPC (default) | `localhost:63003` |
+| REST | `https://localhost:63002` |
+| QUIC | `localhost:63004` |
+| Unix socket | `/var/run/qrdbd/qrdbd.sock` |
+| MCP | `https://localhost:63005/mcp` |
 
-## Versioning
+The profile can also name a CA file, a client certificate file and its key file.
 
-Not applicable — this feature introduces no routes. The npm package is versioned
-independently of the server; see
-[typescript-sdk/](../typescript-sdk/).
+## Embedded server profile
+
+`EmbeddedSetupWizard.svelte` saves an embedded profile with the data directory
+(`~/.config/qrdb/servers/<slug>` by default, where the slug is made from the
+server's name), whether Raft is on, the discovery method (`multicast`, `dns` or
+`static` peers) and the barrier mode. It then connects, which starts the
+server, and calls `ceremony.initialize` once.
+
+The shell of go-qrdb v0.59.10-alpha differs from what the wizard expects:
+
+- it does not expand `~`, so the default becomes a directory named `~` under the
+  application's working directory;
+- it ignores the discovery method and runs a single node;
+- `ceremony.initialize` needs an SO PIN and a user PIN. The wizard sends
+  neither, so the call is refused.
