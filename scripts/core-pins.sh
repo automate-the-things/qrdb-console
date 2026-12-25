@@ -17,8 +17,6 @@
 #                        asset; empty with `none`
 
 export CORE_REPO=automate-the-things/go-qrdb
-export CORE_SERVER_VERSION=none
-# With `none` the asset name below is never fetched (the e2e job skips); it
-# takes its real form once CORE_SERVER_VERSION names a go-qrdb release.
+export CORE_SERVER_VERSION=0.59.10-alpha
 export CORE_SERVER_ASSET="${CORE_REPO#*/}-server-${CORE_SERVER_VERSION}-linux-amd64.tar.gz"
-export CORE_SERVER_SHA256_X64=
+export CORE_SERVER_SHA256_X64=015f30738068a427fe881b846d726cda2a4234b150dd2b6ad156af5da22cc9b0

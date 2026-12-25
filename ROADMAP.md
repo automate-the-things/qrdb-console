@@ -53,6 +53,6 @@ Nothing is accepted beyond the features above.
 
 ## Dependencies
 
-- Upstream: go-qrdb, for the `@qrdb/sdk` package and the `qrdbd` server release asset. Pinned: none yet (`scripts/core-pins.sh`). Needed: v0.59.10-alpha or later, which publishes both.
+- Upstream: go-qrdb, for the `@qrdb/sdk` package and the `qrdbd` server release asset. Pinned: v0.59.10-alpha, for both `@qrdb/sdk` (`cmd/qrdb/frontend/package.json`) and the `qrdbd` server asset (`scripts/core-pins.sh`).
 - Downstream: the go-qrdb desktop app embeds the built frontend.
 - Standards watch: none; the console implements no draft standard.

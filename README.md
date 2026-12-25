@@ -34,8 +34,17 @@ IN_IMAGE_NETWORK=bridge scripts/in-toolchain-image.sh "$(make -s toolchain-image
 
 ## Status
 
-Alpha. The app's unit is skipped on main (`WEB_SKIP` in the `Makefile`, reason `core-sdk-unpublished`) until `@qrdb/sdk` and the server are pinned to a go-qrdb release that publishes them, so the targets above do not yet build or test the app. There is no release yet.
+Alpha. `@qrdb/sdk` and the e2e server are pinned to go-qrdb v0.59.10-alpha (`cmd/qrdb/frontend/package.json`, `scripts/core-pins.sh`), and the app is built and tested here. There is no release yet.
 
 ## Provenance
 
 Imported from go-qrdb at commit `def0c2ca9e23cd5955edbb5c2e660439a21e891f`. The history of these files before the import is in that repository.
+
+## License
+
+qrdb-console is dual-licensed:
+
+- [AGPL-3.0](LICENSE). Whoever modifies qrdb-console and offers it over a network must offer its users the modified source.
+- A [commercial license](LICENSE-COMMERCIAL.md) from Automate The Things, LLC. Contact licensing@automatethethings.com.
+
+Third-party components are listed in [NOTICE](NOTICE).

@@ -1,5 +1,15 @@
-// Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
 
 /**
  * SDK wire-format real-backend spec.
@@ -18,7 +28,7 @@ import { mergeTests } from "@playwright/test";
 import { test as daemonTest } from "./fixtures/daemon.ts";
 import { test as sealedTest } from "./fixtures/sealed-daemon.ts";
 import { registerVolumePool, tenantAdmin } from "./fixtures/officer-bootstrap.ts";
-import { RestClient } from "../../../../../sdk/typescript/src/rest.js";
+import { RestClient } from "@qrdb/sdk";
 
 const test = mergeTests(daemonTest, sealedTest);
 const { expect } = test;

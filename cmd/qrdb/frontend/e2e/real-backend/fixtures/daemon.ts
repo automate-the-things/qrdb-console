@@ -1,5 +1,15 @@
-// Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
 
 /**
  * Real-backend daemon fixture.
@@ -17,15 +27,11 @@ import { test as base } from "@playwright/test";
 import { spawn } from "child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join } from "path";
+import { coreServerBin } from "./core-server.ts";
 import * as net from "net";
 import { supervise, type Supervised } from "./daemon-helpers.ts";
 import { startEmbeddingStub, type EmbeddingStub } from "./embedding-stub.ts";
-
-// ES module equivalent of __dirname
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 // ---------------------------------------------------------------------------
 // Port utilities
@@ -163,17 +169,6 @@ export type DaemonFixtures = {
 };
 
 /**
- * qrdbdBin is resolved relative to the repository root. CI sets the env var
- * QRDBD_BIN to override. Falls back to the pre-built binary at bin/qrdbd.
- */
-function qrdbdBin(): string {
-  return (
-    process.env["QRDBD_BIN"] ??
-    join(__dirname, "..", "..", "..", "..", "..", "..", "bin", "qrdbd")
-  );
-}
-
-/**
  * spawnDaemon starts a real qrdbd binary with the fixture's standard base
  * flags (ephemeral ports, no auth, plaintext data dir) plus any extraArgs,
  * and blocks until its health endpoint responds. Shared by ensureDaemon
@@ -272,7 +267,7 @@ async function spawnDaemonOnce(extraArgs: string[]): Promise<RunningDaemon> {
     ...extraArgs,
   ];
 
-  const proc = spawn(qrdbdBin(), args, {
+  const proc = spawn(coreServerBin("qrdbd"), args, {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,

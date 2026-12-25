@@ -40,7 +40,7 @@ Its users are operators and tenant administrators who manage a qrdb server, and 
 | sql-browser | in progress | A database with MySQL or PostgreSQL enabled shows a SQL Browser tab that runs queries against it. Per-table SQL privileges are not offered until the server has a route for them. | [gui/](gui/) |
 | operations | in progress | Create, verify, restore and delete backups. Filter the audit log and verify its chain. Chart server metrics. Settings shows the connection, server state and version, and sets the appearance. | [gui/](gui/) |
 
-Every row except docs-match-main is `in progress`, none `shipped`, while the unit is skipped (`WEB_SKIP` in the root `Makefile`): the code is here, but nothing in this repository builds, tests or releases it yet.
+Every row except docs-match-main is `in progress`, none `shipped`: the unit tests and the mocked Playwright tier run here, but the real-backend Playwright tiers do not yet, and there is no release.
 
 ## Interfaces
 
@@ -53,7 +53,6 @@ Every row except docs-match-main is `in progress`, none `shipped`, while the uni
 
 No release-candidate milestone is open yet. The first release candidate needs:
 
-- The unit no longer skipped: `@qrdb/sdk` and the e2e server pinned to a go-qrdb release that publishes them.
 - `make lint`, `typecheck`, `test` and `build` green in the CI Gate.
 - The mocked Playwright tier green, and the real-backend tiers green against the pinned server.
 - A `v*` tag that publishes `qrdb-console-<version>.tar.gz` with its sha256.

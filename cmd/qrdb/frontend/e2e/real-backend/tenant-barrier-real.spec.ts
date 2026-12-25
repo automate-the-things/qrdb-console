@@ -1,5 +1,15 @@
-// Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
 
 /**
  * tenant-barrier-real.spec.ts
@@ -26,16 +36,10 @@ import { test, expect } from "@playwright/test";
 import { spawn, type ChildProcess } from "child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join } from "path";
+import { coreServerBin } from "./fixtures/core-server.ts";
 import { b64, findFreePort, waitForSealedWindow } from "./fixtures/daemon-helpers.ts";
 import { enrolHolders, initSystem, mustClaim, newHolder, quorum, submitShare, tenantAdmin } from "./fixtures/officer-bootstrap.ts";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-function qrdbdBin(): string {
-  return process.env["QRDBD_BIN"] ?? join(__dirname, "..", "..", "..", "..", "..", "bin", "qrdbd");
-}
 
 interface Daemon {
   proc: ChildProcess;
@@ -113,7 +117,7 @@ test.beforeAll(async () => {
   );
 
   const proc = spawn(
-    qrdbdBin(),
+    coreServerBin("qrdbd"),
     [
       "start", "--config", configPath, "--data-dir", dataDir,
       "--listen", `127.0.0.1:${raftPort}`, "--raft-address", `127.0.0.1:${raftPort}`,
