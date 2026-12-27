@@ -16,6 +16,7 @@
   and the import wizard at ?sheet=import.
 -->
 <script lang="ts">
+  import { isDesktop } from "@qrdb/sdk";
   import type { Client } from "@qrdb/sdk";
   import { onMount } from "svelte";
   import { FileUp } from "@lucide/svelte";
@@ -35,6 +36,11 @@
   let codecsFallback = $state(false);
 
   onMount(() => {
+    // Only the desktop client can list the codecs; the browser client always refuses.
+    if (!isDesktop()) {
+      codecsFallback = true;
+      return;
+    }
     client.batch
       .availableCodecs()
       .then((list) => {
