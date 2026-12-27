@@ -148,7 +148,7 @@
             ...(dbWizardStore.dedicatedWal ? { dedicatedWal: true } : {}),
           }
         : {}),
-      ...(isRaftBackend && dbWizardStore.mode === "embedded" && dbWizardStore.raftConfig !== null
+      ...(isRaftBackend && dbWizardStore.raftConfig !== null
         ? {
             raft: {
               clusterMode: dbWizardStore.raftConfig.clusterMode,
