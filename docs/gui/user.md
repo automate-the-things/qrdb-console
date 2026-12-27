@@ -117,7 +117,7 @@ Open a database from the rail. Each tool is a tab.
 | Vectors | manage namespaces, search, rebuild and compact the index |
 | RAG | ingest documents and query them; hidden when the server reports no RAG service |
 | Verifiable logs | create logs, append entries, prove inclusion and consistency, sign the head, rotate its key, expire bodies; shown when the server has the log service |
-| SQL browser | run SQL; shown when MySQL or PostgreSQL is enabled for the database |
+| SQL browser | run SQL; shown when MySQL or PostgreSQL is enabled for the database, unless the server reports that it was built without SQL |
 | Settings | change the protocols, compaction, Raft and connection settings |
 
 Revisions work only for a database that keeps them.
