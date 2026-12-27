@@ -21,6 +21,7 @@
   import { Button, Field, Select, TextInput } from "../ui/index.ts";
   import {
     connectProfile,
+    connManagerStore,
     saveProfile,
     setActiveProfile,
   } from "$stores/connection-manager.svelte.ts";
@@ -91,9 +92,13 @@
         createdAt: new Date().toISOString(),
       };
       await saveProfile(client, profile);
-      const state = await connectProfile(client, profile.id);
+      let state = await connectProfile(client, profile.id);
+      if (state.status === "connected") {
+        // The activation probes the server again; what it stored is newer.
+        await setActiveProfile(client, profile.id);
+        state = connManagerStore.states.get(profile.id) ?? state;
+      }
       if (state.status === "connected" || state.status === "needs-init" || state.status === "sealed") {
-        if (state.status === "connected") await setActiveProfile(client, profile.id);
         onclose();
         onConnect(state);
       } else {
