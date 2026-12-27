@@ -86,6 +86,8 @@
   let metricsGen = 0;
   /** The prefix the listed metrics answer, or null when none loaded. */
   let metricsQuery: string | null = null;
+  /** The client the listed metrics came from: each database has its own. */
+  let metricsSource: typeof timeSeries = null;
 
   let selected: string | null = $state(null);
   let points: TimeSeriesRow[] = $state([]);
@@ -94,6 +96,8 @@
   let pointsGen = 0;
   /** The range the listed points answer, or null when none loaded. */
   let pointsQuery: string | null = null;
+  /** The client the listed points came from. */
+  let pointsSource: typeof timeSeries = null;
 
   /** The preset in use, which ends now at every load; null for a custom range. */
   let presetMs: number | null = $state(DEFAULT_PRESET_MS);
@@ -182,12 +186,13 @@
       if (gen !== metricsGen) return;
       metrics = resp?.metrics ? [...resp.metrics] : [];
       metricsQuery = query;
+      metricsSource = ts;
       metricsFailed = false;
     } catch (err: unknown) {
       if (gen !== metricsGen) return;
       showToast("error", errMessage(err));
-      // The old rows stay only for the query they answer.
-      if (metricsQuery !== query) {
+      // The old rows stay only for the database and query they answer.
+      if (metricsSource !== ts || metricsQuery !== query) {
         metrics = [];
         metricsQuery = null;
       }
@@ -214,11 +219,12 @@
         tags: p.tags ?? [],
       }));
       pointsQuery = query;
+      pointsSource = ts;
       pointsFailed = false;
     } catch (err: unknown) {
       if (gen !== pointsGen) return;
       showToast("error", errMessage(err));
-      if (pointsQuery !== query) dropPoints();
+      if (pointsSource !== ts || pointsQuery !== query) dropPoints();
       pointsFailed = true;
     } finally {
       if (gen === pointsGen) pointsLoading = false;

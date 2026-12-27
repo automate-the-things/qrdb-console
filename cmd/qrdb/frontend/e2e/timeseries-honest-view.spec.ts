@@ -324,3 +324,26 @@ test.describe("Time series honest view (web mode)", () => {
     await expect(page.getByTestId("ts-metrics-row")).toHaveText(/fast\.one/);
   });
 });
+
+test.describe("Time series across databases (web mode)", () => {
+  test.use({
+    webMockState: { ...webState, databases: [...webState.databases!, { name: "archive", backend: "pebble", status: "open" }] },
+  });
+
+  test("a failed load never leaves another database's list", async ({ page }) => {
+    const server = await openTimeSeries(page);
+    await page.locator("aside").getByText("archive").click();
+    await expect(page.locator(".breadcrumbs").getByText("archive", { exact: false })).toBeVisible();
+    server.metrics = ["archive-only"];
+    await page.getByRole("tab", { name: "Time series", exact: true }).click();
+    const row = page.getByTestId("ts-metrics-row");
+    await expect(row).toHaveText(/archive-only/);
+
+    // Back to the first database's page, past the second one's opening tab.
+    server.failMetrics = true;
+    await page.evaluate(() => history.go(-2));
+    await expect(page.locator(".breadcrumbs").getByText("default", { exact: false })).toBeVisible();
+    await expect(page.getByText("Could not load metrics", { exact: true })).toBeVisible();
+    await expect(row).toHaveCount(0);
+  });
+});
