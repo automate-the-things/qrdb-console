@@ -52,10 +52,11 @@ Factors, Authorize, Metrics, Settings and Daemon are not checked. Spec:
 ### etcd listener
 
 The create request carries etcd as `protocol.etcd`; `updateEtcd` sends the same
-fields on their own. The listener is offered only on a Raft server, for a database on the Raft backend, when `capabilities`
-reports `etcd`. In a browser, the wizard also needs a cluster of more than one
-node. On the desktop, a Raft profile is enough. If the capabilities cannot be
-read, the wizard and the settings show the error and offer no control.
+fields on their own. The listener is offered only on a Raft server, for a
+database on the Raft backend, when `capabilities` reports `etcd`. In a browser,
+the wizard also needs a cluster of more than one node. On the desktop, a Raft
+profile is enough. If the capabilities cannot be read, the wizard and the
+settings show the error and offer no control.
 
 | Field | Request field | Rule |
 |---|---|---|
@@ -138,7 +139,7 @@ caller's own tenant (`lib/ownTenant.ts`).
 
 | Service: operations | Screen | Specs |
 |---|---|---|
-| `seal`: `status`, `initialize`, `initializeShamir`, `unseal`, `seal`, `clusterUnseal`, `changePassphrase`, `enableEncryption` | `views/admin/SealManager.svelte`, `App.svelte` | `admin-seal`, `unseal`, `dom/barrier-passphrase`, `dom/enable-encryption-roundtrip`, `dom/cluster-seal-roundtrip` |
+| `seal`: `status`, `initialize`, `initializeShamir`, `unseal`, `seal`, `clusterUnseal`, `changePassphrase`, `enableEncryption` | `views/admin/SealManager.svelte`, `App.svelte`; `status` also in `views/MainApp.svelte` | `admin-seal`, `unseal`, `dom/barrier-passphrase`, `dom/enable-encryption-roundtrip`, `dom/cluster-seal-roundtrip` |
 | `seal`: `enableEncryption` for a tenant | `views/admin/tenants/TenantEnableEncryptionSheet.svelte` | `web-mode-tenant-enable-encryption` |
 | `seal`: `generateRecoveryKeys`, `recoveryStatus`, `deleteRecoveryKeys` | `components/RecoveryKeyPanel.svelte` | `dom/barrier-shamir`, `real-backend/recovery-keys` |
 | `officers`: `listOfficers`, `registerOfficer`, `registerRecoveryOfficer`, `revokeOfficer`, `startRekey` | `views/admin/SealManager.svelte`; `listOfficers` also in `components/ServerInitWizard.svelte` | `admin-seal-officers`, `admin-seal-recovery-officers`, `real-backend/shamir-rekey` |
