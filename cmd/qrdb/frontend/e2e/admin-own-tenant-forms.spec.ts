@@ -1,0 +1,231 @@
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
+
+// The user, role and group forms against a server that, like the real one,
+// serves the caller's own tenant only and refuses to re-permission a
+// built-in role. The shared mock accepts both, so this spec wraps it.
+
+import { test, expect, secondLaunchEmbeddedState } from "./fixtures/wails-mock.ts";
+import type { Page } from "@playwright/test";
+
+const LOAD_TIMEOUT = 10_000;
+
+/** The tenant the signed-in administrator belongs to. */
+const OWN = "system";
+
+interface RecordedCall {
+  method: string;
+  req: Record<string, unknown>;
+}
+
+/**
+ * Wraps the user, role and group bindings with the server's tenant rules and
+ * records every request. The unwrapped functions stay reachable for seeding.
+ */
+async function injectOwnTenantServer(page: Page): Promise<void> {
+  await page.addInitScript((own: string) => {
+    type Req = Record<string, unknown>;
+    type Fn = (...args: unknown[]) => Promise<unknown>;
+    interface RoleRow {
+      id: string;
+      tenant?: string;
+      system?: boolean;
+    }
+    const w = window as unknown as Record<string, unknown>;
+    const main = (w.go as { main: Record<string, Record<string, Fn>> }).main;
+    const raw = {
+      user: { ...main.UserBinding },
+      role: { ...main.RoleBinding },
+      group: { ...main.GroupBinding },
+    };
+    const calls: { method: string; req: Req }[] = [];
+    const builtIn = new Set<string>();
+    w.__OWN_TENANT__ = { raw, calls, builtIn };
+
+    const record = (method: string, req: unknown): Req => {
+      const copy = JSON.parse(JSON.stringify(req ?? {})) as Req;
+      calls.push({ method, req: copy });
+      return copy;
+    };
+    // pkg/tenant: an absent tenant is the caller's, any other is refused.
+    const confine = (req: Req, key: string, action: string): Req => {
+      const asked = (req[key] as string | undefined) || own;
+      if (asked !== own) {
+        throw new Error(
+          `tenant: caller in tenant ${own} is not permitted to ${action} in tenant ${asked}`,
+        );
+      }
+      return { ...req, [key]: own };
+    };
+    const withSystem = (role: RoleRow): RoleRow =>
+      builtIn.has(role.id) ? { ...role, system: true } : role;
+
+    main.UserBinding.Create = async (req) =>
+      raw.user.Create(confine(record("UserBinding.Create", req), "tenant_id", "create user"));
+    main.UserBinding.Update = async (req) => raw.user.Update(record("UserBinding.Update", req));
+
+    main.RoleBinding.Create = async (req) =>
+      raw.role.Create(confine(record("RoleBinding.Create", req), "tenant_id", "create role"));
+    main.RoleBinding.Update = async (req) => {
+      const r = record("RoleBinding.Update", req);
+      if (builtIn.has(r.id as string) && r.permissions !== undefined) {
+        throw new Error(`role: system role cannot be re-permissioned: ${String(r.id)}`);
+      }
+      return raw.role.Update(r);
+    };
+    main.RoleBinding.Get = async (id) => withSystem((await raw.role.Get(id)) as RoleRow);
+    main.RoleBinding.List = async (req) => {
+      const r = record("RoleBinding.List", req);
+      const page = (await raw.role.List({ ...r, tenant_id: r.tenant_id || own })) as {
+        roles: RoleRow[];
+        total: number;
+      };
+      return { ...page, roles: page.roles.map(withSystem) };
+    };
+
+    main.GroupBinding.Create = async (req) =>
+      raw.group.Create(confine(record("GroupBinding.Create", req), "tenantID", "create group"));
+    main.GroupBinding.List = async (req) =>
+      raw.group.List(confine(record("GroupBinding.List", req), "tenantID", "list groups"));
+  }, OWN);
+}
+
+/** Loads the app and waits for the shell. */
+async function openApp(page: Page): Promise<void> {
+  await page.goto("/");
+  await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({
+    timeout: LOAD_TIMEOUT,
+  });
+}
+
+/** Opens one admin page from the sidebar. */
+async function openPage(page: Page, name: "Users" | "Roles" | "Groups"): Promise<void> {
+  await page.locator("aside").getByText(name, { exact: true }).click();
+  await expect(page.locator(".breadcrumbs").getByText(name, { exact: true })).toBeVisible();
+}
+
+/** Creates a record through the unwrapped binding, in any tenant. */
+async function seed(
+  page: Page,
+  kind: "user" | "role" | "group",
+  req: Record<string, unknown>,
+): Promise<string> {
+  return page.evaluate(
+    async ({ kind, req }) => {
+      const own = (window as unknown as Record<string, unknown>).__OWN_TENANT__ as {
+        raw: Record<string, { Create: (r: unknown) => Promise<{ id: string }> }>;
+        builtIn: Set<string>;
+      };
+      const { id } = await own.raw[kind].Create(req);
+      if (req.system === true) own.builtIn.add(id);
+      return id;
+    },
+    { kind, req },
+  );
+}
+
+/** The recorded requests of one binding method. */
+async function calls(page: Page, method: string): Promise<Record<string, unknown>[]> {
+  const all = await page.evaluate(
+    () =>
+      (
+        (window as unknown as Record<string, unknown>).__OWN_TENANT__ as {
+          calls: RecordedCall[];
+        }
+      ).calls,
+  );
+  return all.filter((c) => c.method === method).map((c) => c.req);
+}
+
+/** Asserts that no recorded request named a tenant other than the caller's. */
+async function expectOwnTenantOnly(page: Page): Promise<void> {
+  const named = await page.evaluate(() =>
+    (
+      (window as unknown as Record<string, unknown>).__OWN_TENANT__ as { calls: RecordedCall[] }
+    ).calls
+      .map((c) => c.req.tenant_id || c.req.tenantID || c.req.tenantId)
+      .filter((t) => t !== undefined && t !== ""),
+  );
+  expect(named.filter((t) => t !== OWN)).toEqual([]);
+}
+
+test.describe("Access forms in the caller's own tenant", () => {
+  test.use({
+    mockState: {
+      ...secondLaunchEmbeddedState,
+      tenants: [
+        { id: "default", name: "Default" },
+        { id: OWN, name: "System" },
+      ],
+      callerTenant: OWN,
+    },
+  });
+
+  test.beforeEach(async ({ page }) => {
+    await injectOwnTenantServer(page);
+    await openApp(page);
+  });
+
+  test.describe("create", () => {
+    test("a user is created in the caller's tenant, with no tenant picker", async ({ page }) => {
+      await seed(page, "role", { name: "own-role", tenantId: OWN });
+      await seed(page, "role", { name: "other-role", tenantId: "default" });
+      await openPage(page, "Users");
+      await page.getByRole("button", { name: "Create User" }).click();
+
+      await expect(page.getByTestId("user-role-own-role")).toBeVisible();
+      await expect(page.getByTestId("user-role-other-role")).toHaveCount(0);
+      await page.getByPlaceholder("Enter username").fill("dana");
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+      await expect(page.getByText('User "dana" created')).toBeVisible();
+      expect(await calls(page, "UserBinding.Create")).toHaveLength(1);
+      await expectOwnTenantOnly(page);
+
+      await page.getByRole("button", { name: "Create User" }).click();
+      await expect(page.getByTestId("user-tenant")).toContainText("Your tenant");
+      await expect(page.locator("#user-detail-tenant")).toHaveCount(0);
+    });
+
+    test("a role is created in the caller's tenant, with no tenant picker", async ({ page }) => {
+      await openPage(page, "Roles");
+      await page.getByRole("button", { name: "Create Role" }).click();
+      await page.getByPlaceholder("Enter role name").fill("auditor");
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+      await expect(page.getByText('Role "auditor" created')).toBeVisible();
+      expect(await calls(page, "RoleBinding.Create")).toHaveLength(1);
+      await expectOwnTenantOnly(page);
+
+      await page.getByRole("button", { name: "Create Role" }).click();
+      await expect(page.getByTestId("role-tenant")).toContainText("Your tenant");
+      await expect(page.locator("#role-detail-tenant")).toHaveCount(0);
+    });
+
+    test("a group is created in the caller's tenant, with no tenant picker", async ({ page }) => {
+      await seed(page, "role", { name: "own-role", tenantId: OWN });
+      await seed(page, "role", { name: "other-role", tenantId: "default" });
+      await openPage(page, "Groups");
+      await page.getByTestId("groups-create").click();
+
+      const sheet = page.getByTestId("group-create-sheet");
+      await expect(sheet.getByTestId("group-roles")).toContainText("own-role");
+      await expect(sheet.getByTestId("group-roles")).not.toContainText("other-role");
+      await expect(sheet.getByTestId("group-tenant")).toContainText("Your tenant");
+      await expect(sheet.getByRole("combobox")).toHaveCount(0);
+      await page.getByTestId("group-name").fill("operators");
+      await page.getByTestId("group-save").click();
+      await expect(page.getByText('Group "operators" created')).toBeVisible();
+      expect(await calls(page, "GroupBinding.Create")).toHaveLength(1);
+      await expectOwnTenantOnly(page);
+    });
+  });
+});

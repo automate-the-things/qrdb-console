@@ -26,7 +26,7 @@
   import { showToast } from "$stores/toast.svelte.ts";
   import TenantSelect from "../../components/admin/TenantSelect.svelte";
   import { ConfirmDialog } from "../../components/ui/index.ts";
-  import { defaultTenantId, errorText } from "./tenantDefault.ts";
+  import { errorText } from "./tenantDefault.ts";
 
   let {
     client,
@@ -105,11 +105,7 @@
       const dbs = await client.database.list();
       databases = dbs;
 
-      // If creating, start on a tenant the server has; if editing, fetch
-      // the existing user record.
-      if (userId === null) {
-        tenantId = await defaultTenantId(client);
-      } else {
+      if (userId !== null) {
         const user: User = await client.users.get(userId);
         existingUser = user;
         username = user.username;
@@ -151,7 +147,8 @@
           // explicitly created without one; a blank field means "none".
           ...(trimmedEmail !== "" ? { email: trimmedEmail } : { withoutEmailLoginKey: true }),
           ...(trimmedName !== "" ? { name: trimmedName } : {}),
-          tenantId: tenantId.trim(),
+          // No tenantId: the server creates in the caller's own tenant and
+          // refuses any other.
           roleIds: selectedRoleIds,
         });
         showToast("success", `User "${username}" created`);
@@ -458,9 +455,13 @@
               />
             </label>
 
-            <!-- Tenant ID -->
-            <label class="form-control w-full" for="user-detail-tenant">
-              <div class="label"><span class="label-text">Tenant ID</span></div>
+            <!-- Tenant: the server creates users in the caller's own only -->
+            {#if isCreate}
+              <div class="form-control w-full" data-testid="user-tenant">
+                <div class="label"><span class="label-text">Tenant</span></div>
+                <p class="text-sm">Your tenant</p>
+              </div>
+            {:else}
               <TenantSelect
                 id="user-detail-tenant"
                 {client}
@@ -469,7 +470,7 @@
                 allowCreate={true}
                 size="sm"
               />
-            </label>
+            {/if}
           </div>
 
           <!-- Metadata (existing users only) -->
