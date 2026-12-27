@@ -286,3 +286,25 @@ test.describe("Database Wizard - leaving while the create runs", () => {
     await expect(page.locator("#db-name")).toHaveValue("next-db");
   });
 });
+
+test.describe("Database Wizard - the create progress list", () => {
+  test.use({ mockState: secondLaunchEmbeddedState });
+
+  test("names only the work the create does", async ({ page }) => {
+    await holdCreates(page);
+    await walkToReview(page, "listed-db", "a passphrase");
+    await submit(page);
+    await expectCreateHeld(page);
+
+    // The server sets up the barrier within the create, and the wizard
+    // checks nothing afterwards.
+    const main = page.locator("main");
+    await expect(main.getByText("Creating database...").first()).toBeVisible();
+    await expect(main.getByText(/configuring|registering|verifying|saving/i)).toHaveCount(0);
+    await expect(page.getByTestId("db-create-phases").locator(":scope > div")).toHaveText([
+      "Preparing request...",
+      "Creating database...",
+      "Complete",
+    ]);
+  });
+});

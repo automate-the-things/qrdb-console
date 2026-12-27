@@ -60,22 +60,13 @@
   function buildPhases(): CreatePhase[] {
     // The active server (embedded or external) is already established by
     // the connection manager — the wizard does NOT start a new server.
-    const steps: CreatePhase[] = [
-      { label: "Saving configuration...", status: "pending" },
+    // The list names only work the wizard waits for: the server sets up the
+    // barrier within the create, and nothing is verified afterwards.
+    return [
+      { label: "Preparing request...", status: "pending" },
       { label: "Creating database...", status: "pending" },
+      { label: "Complete", status: "pending" },
     ];
-    if (dbWizardStore.barrierEnabled) {
-      steps.push({
-        label:
-          dbWizardStore.sealMode === "shamir"
-            ? "Registering the sealed Shamir barrier..."
-            : "Configuring encryption barrier...",
-        status: "pending",
-      });
-    }
-    steps.push({ label: "Verifying database...", status: "pending" });
-    steps.push({ label: "Complete", status: "pending" });
-    return steps;
   }
 
   function advancePhase(index: number): void {
@@ -125,7 +116,7 @@
     });
     let phaseIdx = 0;
 
-    // Phase 1: Save configuration.
+    // Phase 1: Prepare the request.
     advancePhase(phaseIdx);
     // Taken (and cleared from the store) before anything can fail, so the
     // passphrase outlives neither a successful nor a failed request. A Shamir
@@ -238,21 +229,7 @@
     completePhase(phaseIdx);
     phaseIdx++;
 
-    // Phase 4 (conditional): Configure encryption barrier.
-    if (dbWizardStore.barrierEnabled) {
-      advancePhase(phaseIdx);
-      console.debug("[StepDatabaseCreating] configuring barrier");
-      completePhase(phaseIdx);
-      phaseIdx++;
-    }
-
-    // Phase 5: Verify database.
-    advancePhase(phaseIdx);
-    console.debug("[StepDatabaseCreating] verifying database");
-    completePhase(phaseIdx);
-    phaseIdx++;
-
-    // Phase 6: Complete.
+    // Phase 3: Complete.
     advancePhase(phaseIdx);
     completePhase(phaseIdx);
 
@@ -326,7 +303,7 @@
     {/if}
 
     <!-- Phase indicators -->
-    <div class="space-y-2">
+    <div class="space-y-2" data-testid="db-create-phases">
       {#each phases as phase (phase.label)}
         <div class="flex items-center gap-3">
           {#if phase.status === "done"}
