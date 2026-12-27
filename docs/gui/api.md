@@ -1,6 +1,6 @@
 # Web UI use of the server API
 
-> **Status: NORMATIVE** · Scope: qrdb-console · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: qrdb-console · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The console reaches the server only through the `Client` of `@qrdb/sdk`. This
@@ -16,7 +16,7 @@ The tiers are described in [engineering.md](engineering.md#tests).
 
 | Operations | Screen | Specs |
 |---|---|---|
-| `health`, `status`, `capabilities`, `peers`, `listJoinRequests` | `views/home/` | `admin-dashboard`, `dom/dashboard-displays-roundtrip` |
+| `health`, `status`, `capabilities`, `peers`, `listJoinRequests` | `views/home/`; `status` also in `components/connections/EmbeddedSetupWizard.svelte` | `admin-dashboard`, `dom/dashboard-displays-roundtrip` |
 | `peers`, `addMember`, `addObserver`, `promoteMember`, `removeMember`, `transferLeadership`, `drain`, `requestSnapshot` | `views/cluster/MembersSection.svelte` | `admin-cluster`, `dom/cluster-topology` |
 | `mintJoinToken`, `joinTokenMintable`, `listJoinRequests`, `approveJoinRequest`, `rejectJoinRequest`, `retireJoinIdentity` | `views/cluster/JoinSection.svelte` | `admin-cluster`, `admin-cluster-web`, `web-mode-cluster`, `dom/join-token-roundtrip` |
 | `nodeCompaction`, `setNodeCompaction` | `views/cluster/NodeCompactionSection.svelte` | `admin-cluster`, `dom/node-compaction-roundtrip` |
@@ -51,8 +51,8 @@ Factors, Authorize, Metrics, Settings and Daemon are not checked. Spec:
 
 ### etcd listener
 
-etcd is part of the create and update requests (`protocol.etcd`). It is offered
-only on a Raft server, for a database on the Raft backend, when `capabilities`
+The create request carries etcd as `protocol.etcd`; `updateEtcd` sends the same
+fields on their own. The listener is offered only on a Raft server, for a database on the Raft backend, when `capabilities`
 reports `etcd`. In a browser, the wizard also needs a cluster of more than one
 node. On the desktop, a Raft profile is enough. If the capabilities cannot be
 read, the wizard and the settings show the error and offer no control.
@@ -123,10 +123,13 @@ Collections is the exception: its calls name no database, so
 | `roles`: `list`, `get`, `create`, `update`, `delete`, `listPermissions`, `assign`, `unassign`, `reconcileBuiltIn`, `reconcileBuiltInAllTenants` | `RoleManager.svelte`, `RoleDetail.svelte`, `UserDetail.svelte` | `admin-roles`, `admin-users`, `dom/roles-reconcile-roundtrip`, `real-backend/role-crud-real` |
 | `roles`: `authorize` | `AuthorizeInspector.svelte` | `admin-authorize`, `dom/authorize-roundtrip` |
 | `roles`: `listOwnPermissions` | `views/user/MyPermissions.svelte` | `my-permissions` |
-| `groups`: `list`, `create`, `update`, `delete`, `members`, `addMember`, `removeMember` | `GroupsPage.svelte` | `admin-groups`, `dom/groups-roundtrip` |
+| `groups`: `list`, `create`, `update`, `delete`, `members`, `addMember`, `removeMember` | `GroupsPage.svelte`, `GroupSheet.svelte`, `GroupMembers.svelte` | `admin-groups`, `dom/groups-roundtrip` |
 | `abacPolicies`: `list`, `get`, `create`, `update`, `delete` | `PolicyManager.svelte` | `admin-policies` |
 | `authFactors`: `list`, `add`, `relabel`, `rotate`, `remove` | `AuthFactorsPage.svelte` | `admin-auth-factors`, `dom/auth-factors-roundtrip` |
 | `certs`: `list`, `issueCert`, `issueCertWithLocalKey`, `enrollCert`, `export`, `revoke` | `CertManager.svelte` | `admin-certs`, `dom/certs-roundtrip` |
+
+Pages also call `tenants.list`, `users.list`, `roles.list` and `groups.list` to
+fill their selection lists, so these run outside the screens above too.
 
 Delegation policies are edited only on a page the server has proven to be the
 caller's own tenant (`lib/ownTenant.ts`).
@@ -153,7 +156,7 @@ caller's own tenant (`lib/ownTenant.ts`).
 | `audit`: `query`, `verifyChain`, `verifyReplicatedChain` | `AuditPage.svelte` | `admin-audit`, `audit-verify-web`, `audit-verify-desktop`, `dom/audit-log-roundtrip` |
 | `embedding`: `listModels`, `embed`, `batchEmbed` | `EmbeddingsPage.svelte` | `embeddings`, `web-mode-embeddings`, `real-backend/embeddings-real` |
 | `config`: `initialized`, `isEmbeddedAvailable` | `SettingsPage.svelte` | `admin-settings`, `admin-settings-connection`, `dom/settings-roundtrip` |
-| `connection`: `isConnected`, `getVersion`, `disconnect` | `SettingsPage.svelte` | `admin-settings`, `admin-settings-connection`, `dom/settings-roundtrip` |
+| `connection`: `isConnected`, `getVersion`, `disconnect` | `SettingsPage.svelte`; `getVersion` also in `views/MainApp.svelte` | `admin-settings`, `admin-settings-connection`, `dom/settings-roundtrip` |
 
 In a browser, `App.svelte` and `stores/connection-manager.svelte.ts` open the
 connection with `connection.connect`.
@@ -165,7 +168,7 @@ application itself.
 
 | Service: operations | Screen | Specs |
 |---|---|---|
-| `connectionManager`: `listProfiles`, `saveProfile`, `deleteProfile`, `connect`, `disconnect`, `getState`, `setActive`, `getActiveProfileId`, `isEmbeddedAvailable` | `stores/connection-manager.svelte.ts` | `embedded-server`, `wails-bindings-smoke` |
+| `connectionManager`: `listProfiles`, `saveProfile`, `deleteProfile`, `connect`, `disconnect`, `getState`, `setActive`, `getActiveProfileId`, `isEmbeddedAvailable` | `stores/connection-manager.svelte.ts`; `saveProfile` also in `components/connections/EmbeddedSetupWizard.svelte` | `embedded-server`, `wails-bindings-smoke` |
 | `embeddedServer`: `savedConfig`, `hasSavedConfig`, `clearSavedConfig` | `components/EmbeddedServerPanel.svelte` | `embedded-server` |
 | `daemon`: `daemonStatus`, `daemonLogs`, `startDaemon`, `stopDaemon`, `restartDaemon` | `components/admin/DaemonPanel.svelte` | `admin-daemon` |
 
