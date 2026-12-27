@@ -24,7 +24,7 @@
   import { Button, ConfirmDialog, Field, Skeleton, StatusDot, TextInput, Toggle } from "../../components/ui/index.ts";
   import type { Tone } from "../../components/ui/index.ts";
   import { showToast } from "$stores/toast.svelte.ts";
-  import { updateDatabase } from "$stores/database.svelte.ts";
+  import { removeDatabase, updateDatabase } from "$stores/database.svelte.ts";
   import DatabaseHoldersPanel from "../../components/DatabaseHoldersPanel.svelte";
   import DatabaseSettingsForms from "../../components/database/DatabaseSettingsForms.svelte";
   import DatabaseEtcdSettings from "../../components/database/DatabaseEtcdSettings.svelte";
@@ -79,6 +79,7 @@
     dropping = true;
     try {
       await client.database.drop(databaseName);
+      removeDatabase(databaseName);
       showToast("success", `Database "${databaseName}" dropped`);
       confirmDrop = false;
       onBack();
@@ -97,7 +98,9 @@
     };
     sqlUpdating = true;
     try {
-      db = await client.database.updateProtocol(db.name, updated);
+      const next = await client.database.updateProtocol(db.name, updated);
+      db = next;
+      updateDatabase(next);
       showToast("success", `${protocol === "mysql" ? "MySQL" : "PostgreSQL"} ${enabled ? "enabled" : "disabled"}`);
     } catch (err: unknown) {
       showToast("error", errMessage(err, "Failed to update SQL config"));
@@ -114,8 +117,10 @@
     }
     scaling = true;
     try {
-      db = await client.database.scale(db.name, n);
-      showToast("success", `Database "${db.name}" scaled to ${String(n)} replicas`);
+      const next = await client.database.scale(db.name, n);
+      db = next;
+      updateDatabase(next);
+      showToast("success", `Database "${next.name}" scaled to ${String(n)} replicas`);
     } catch (err: unknown) {
       showToast("error", errMessage(err, "Failed to scale database"));
     } finally {
