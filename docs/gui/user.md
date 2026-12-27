@@ -85,7 +85,8 @@ unless the server runs with sealing disabled.
 
 Choose **New Database**. The wizard asks for a name and engine type, storage, the
 wire protocols and the encryption barrier, then shows a summary. On a cluster
-of more than one node it also asks for the Raft settings.
+of more than one node it also asks for the Raft settings, for the Raft backend
+only; a create that fails can be corrected and sent again.
 
 The barrier needs a File or Pebble backend with a data directory, set in the
 storage step, and cannot be changed after creation:
