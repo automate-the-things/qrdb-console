@@ -100,9 +100,9 @@ for (const mode of ["standalone", "raft"] as const) {
 
     test.beforeAll(async () => {
       // A missing bundle fails setup: a skip would drop every real-backend
-      // assertion here without a sign. make _test-e2e-real builds it.
+      // assertion here without a sign. `npm run build` makes it.
       if (!existsSync(join(DIST, "index.html"))) {
-        throw new Error(`${DIST}/index.html is missing; run npm run build (make build-frontend) first`);
+        throw new Error(`${DIST}/index.html is missing; run npm run build first`);
       }
       fake = await startFakeEmbeddingProvider();
       configDir = mkdtempSync(join(tmpdir(), "qrdb-e2e-embedding-"));
