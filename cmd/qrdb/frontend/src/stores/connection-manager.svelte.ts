@@ -446,18 +446,25 @@ function refusedViewsOf(
  * keys its multi-node steps on the node count, not on this mode (see
  * isMultiNodeServer).
  *
- * @returns The detected mode and the distinct cluster node count (0 when the
- *   topology could not be read).
+ * A server without the topology route (404, 501) is standalone. Any other
+ * failed read says nothing about the server, so what is known of it holds.
+ *
+ * @param known The mode and node count recorded for the server so far:
+ *   standalone and 0 when nothing is.
+ * @returns The detected mode and the distinct cluster node count (0 when it
+ *   is unknown).
  */
-async function detectWebServerMode(client: Client): Promise<{
+async function detectWebServerMode(
+    client: Client,
+    known: { serverMode: 'standalone' | 'raft'; nodeCount: number },
+): Promise<{
     serverMode: 'standalone' | 'raft';
     nodeCount: number;
     topologyRefused: boolean;
     refusedViews: Promise<string[]>;
     clusterAnswered: Promise<boolean>;
 }> {
-    let serverMode: 'standalone' | 'raft' = 'standalone';
-    let nodeCount = 0;
+    let { serverMode, nodeCount } = known;
     let topologyRefused = false;
     // Every probe runs at once; the connect does not wait for them.
     const probes = adminViewProbes(client);
@@ -478,9 +485,12 @@ async function detectWebServerMode(client: Client): Promise<{
         nodeCount = replicaIds.size;
         serverMode = nodeCount >= 1 ? 'raft' : 'standalone';
     } catch (err) {
-        // No topology endpoint (minimal embeddable server), forbidden, or
-        // unreachable → treat as standalone; cluster surfaces stay hidden.
-        if (isRefused(err)) topologyRefused = true;
+        if (isRefused(err)) {
+            topologyRefused = true;
+        } else if (err instanceof TransportError && (err.statusCode === 404 || err.statusCode === 501)) {
+            serverMode = 'standalone';
+            nodeCount = 0;
+        }
     }
     return { serverMode, nodeCount, topologyRefused, refusedViews, clusterAnswered };
 }
@@ -663,7 +673,11 @@ export function isMultiNodeServer(): boolean {
  * reloads without re-probing being strictly required.
  */
 async function applyWebServerMode(client: Client, profileId: string): Promise<void> {
-    const { serverMode, nodeCount, topologyRefused, refusedViews, clusterAnswered } = await detectWebServerMode(client);
+    const profile = connManagerStore.profiles.find((p) => p.id === profileId);
+    const { serverMode, nodeCount, topologyRefused, refusedViews, clusterAnswered } = await detectWebServerMode(client, {
+        serverMode: profile?.serverMode ?? 'standalone',
+        nodeCount: profile?.clusterNodeCount ?? 0,
+    });
     const generation = (viewProbeGeneration.get(profileId) ?? 0) + 1;
     viewProbeGeneration.set(profileId, generation);
     const topologyViews = topologyRefused ? ['topology'] : [];
@@ -682,7 +696,7 @@ async function applyWebServerMode(client: Client, profileId: string): Promise<vo
     void Promise.all([refusedViews, clusterAnswered]).then(async ([views, answered]) => {
         if (viewProbeGeneration.get(profileId) !== generation) return;
         // Neither read counts the nodes as the topology does, so the count
-        // stays as recorded: 0, unknown.
+        // stays as recorded: 0, unknown, unless an earlier topology gave it.
         const isRaft = topologyRefused && answered;
         if (isRaft) recordServerMode(profileId, 'raft', nodeCount);
         connManagerStore.refusedAdminViews = {
