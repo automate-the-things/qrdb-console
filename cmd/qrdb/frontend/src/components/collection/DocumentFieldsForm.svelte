@@ -152,10 +152,12 @@
     const [mantissa = "", exponent = "0"] = literal.toLowerCase().split("e");
     const [whole = "", fraction = ""] = mantissa.split(".");
     const digits = whole + fraction;
-    const significant = digits.replace(/0+$/, "");
-    if (!/[1-9]/.test(significant)) return true;
+    if (!/[1-9]/.test(digits)) return true;
+    // One backward pass: some engines retry /0+$/ from every zero of a long run.
+    let end = digits.length;
+    while (digits[end - 1] === "0") end--;
     // The power of ten of the last digit that is not zero.
-    return Number(exponent) - fraction.length + (digits.length - significant.length) >= 0;
+    return Number(exponent) - fraction.length + (digits.length - end) >= 0;
   }
 
   /**

@@ -320,6 +320,15 @@ test.describe("Document field types", () => {
     });
   }
 
+  test("a fraction with a long run of zeros before its last digit is accepted", async ({ page }) => {
+    const sheet = await openInsertSheet(page);
+    await (await addField(sheet, "meta", "JSON")).fill(`{"n": 1.${"0".repeat(100_000)}1}`);
+    await insertButton(sheet).click();
+
+    await expect(page.getByText("Document inserted").first()).toBeVisible();
+    expect(await inserted(page)).toEqual([{ meta: { n: 1 } }]);
+  });
+
   for (const literal of ["9007199254740993", "9007199254740993.0", "9.007199254740993e15"]) {
     test(`the JSON number ${literal} is refused on edit until it is corrected`, async ({ page }) => {
       const sheet = await openEditSheet(page, { meta: { id: 1 } });
