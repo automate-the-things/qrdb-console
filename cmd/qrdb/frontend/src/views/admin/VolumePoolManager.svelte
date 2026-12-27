@@ -121,9 +121,12 @@
   const columns: Column<VolumePool>[] = [
     { id: "name", header: "Name", accessor: "name", sortable: true, filterable: true, filterType: "text" },
     { id: "provider", header: "Provider", accessor: "provider", sortable: true },
-    { id: "capacity", header: "Capacity", accessor: (row: VolumePool) => formatCapacity(row.capacityBytes), sortable: true },
-    { id: "reserved", header: "Reserved", accessor: (row: VolumePool) => formatBytes(row.reservedBytes), sortable: true },
-    { id: "used", header: "Used", accessor: (row: VolumePool) => formatBytes(row.usedBytes), sortable: true },
+    { id: "capacity", header: "Capacity", accessor: (row: VolumePool) => row.capacityBytes,
+      render: (_value: unknown, row: VolumePool) => formatCapacity(row.capacityBytes), sortable: true },
+    { id: "reserved", header: "Reserved", accessor: (row: VolumePool) => row.reservedBytes,
+      render: (_value: unknown, row: VolumePool) => formatBytes(row.reservedBytes), sortable: true },
+    { id: "used", header: "Used", accessor: (row: VolumePool) => row.usedBytes,
+      render: (_value: unknown, row: VolumePool) => formatBytes(row.usedBytes), sortable: true },
     { id: "tenants", header: "Tenants", accessor: (row: VolumePool) => String(row.tenantCount), sortable: true, align: "center" },
     { id: "overcommit", header: "Overcommit", accessor: (row: VolumePool) => `${row.overcommit}x`, sortable: true, align: "center" },
     {
