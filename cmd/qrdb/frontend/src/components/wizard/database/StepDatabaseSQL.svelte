@@ -56,14 +56,16 @@
 
   // The etcd control shows only where the server can serve it: a raft
   // server, a database on the raft backend, and a binary built with etcd.
-  let etcdOffered = $derived(isRaft && dbWizardStore.backend === "raft" && etcdCompiled === true);
+  let etcdPossible = $derived(isRaft && dbWizardStore.backend === "raft");
+  let etcdOffered = $derived(etcdPossible && etcdCompiled === true);
 
   let etcdAddrMissing = $derived(etcdOffered && etcdEnabled && etcdListenAddr.trim() === "");
 
   function handleNext(): void {
     dbWizardStore.sqlMySQL = sqlMySQL;
     dbWizardStore.sqlPostgreSQL = sqlPostgreSQL;
-    dbWizardStore.etcdEnabled = etcdOffered ? etcdEnabled : false;
+    // Before the capabilities answer, a choice made on an earlier visit stands.
+    dbWizardStore.etcdEnabled = etcdPossible && etcdCompiled !== false && etcdEnabled;
     dbWizardStore.etcdListenAddr = etcdListenAddr.trim();
     dbWizardStore.etcdAdvertiseUrls = splitList(etcdAdvertise);
     onNext();

@@ -244,6 +244,40 @@ test.describe("SQL offered by what the server was built with", () => {
   });
 });
 
+test.describe("Database wizard - etcd choice while the capabilities are unread", () => {
+  test.use({ mockState: raftClusterState });
+
+  test("going back and pressing Next before the answer keeps etcd on", async ({ page }) => {
+    await captureDatabaseCreates(page);
+    await openApp(page);
+    await page.locator("aside").getByText("New Database").click();
+    await page.locator("#db-name").fill("etcd-db");
+    const next = page.getByRole("button", { name: "Next" });
+    await next.click();
+    await page.locator('input[name="db-storage-backend"][value="raft"]').check();
+    await next.click();
+    await expect(page.getByRole("heading", { name: "Raft Configuration" })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await next.click();
+    await page.getByTestId("db-wizard-etcd-enabled").check();
+    await next.click();
+    const barrier = page.getByRole("heading", { name: "Database Encryption Barrier" });
+    await expect(barrier).toBeVisible({ timeout: LOAD_TIMEOUT });
+
+    // From here the capabilities call never answers.
+    await serveCapabilities(page, {}, true);
+    await page.locator("main").getByRole("button", { name: "Back" }).click();
+    await expect(page.getByRole("heading", { name: "Protocols" })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await next.click();
+    await expect(barrier).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await next.click();
+    await page.locator("main").getByRole("button", { name: "Create Database" }).click();
+
+    await expect.poll(async () => (await capturedDatabaseCreates(page)).length).toBe(1);
+    const [create] = await capturedDatabaseCreates(page);
+    expect(create.protocol).toMatchObject({ etcd: { enabled: true, listenAddr: "localhost:2379" } });
+  });
+});
+
 webTest.describe("SQL offered by what the server was built with (REST)", () => {
   webTest.use({
     webMockState: {
