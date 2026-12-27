@@ -148,10 +148,12 @@
 
   async function loadLogs(): Promise<void> {
     loading = true;
-    logsFailed = false;
+    // Older rows stay marked as old until a list loads.
+    if (logs.length === 0) logsFailed = false;
     try {
       const result = await client.vlog.list();
       logs = result.logs.map((name) => ({ name }));
+      logsFailed = false;
     } catch (err: unknown) {
       logsFailed = true;
       showToast("error", errorText(err));
@@ -166,10 +168,14 @@
   async function loadHead(log: string): Promise<void> {
     if (selectedLog !== log) return;
     const sheet = sheetGeneration;
-    headFailed = false;
+    // An older head stays marked as old until a head loads.
+    if (head === null) headFailed = false;
     try {
       const next = await client.vlog.head(log);
-      if (sheet === sheetGeneration) head = next;
+      if (sheet === sheetGeneration) {
+        head = next;
+        headFailed = false;
+      }
     } catch (err: unknown) {
       if (sheet === sheetGeneration) headFailed = true;
       showToast("error", errorText(err));
@@ -346,6 +352,12 @@
     </div>
   </header>
 
+  {#if logsFailed && logs.length > 0}
+    <div class="flex flex-wrap items-center gap-3" data-testid="vlog-list-old">
+      <p class="text-sm text-lichen" role="status">Could not refresh the logs. This is the last list that loaded.</p>
+      <Button busy={loading} onclick={() => void loadLogs()}>Retry</Button>
+    </div>
+  {/if}
   <Table
     caption="Logs"
     {columns}
@@ -428,6 +440,14 @@
         {/if}
         <div data-testid="vlog-head">
           {#if head !== null}
+            {#if headFailed}
+              <div class="mb-3 flex flex-wrap items-center gap-3">
+                <p class="text-sm text-lichen" role="status">
+                  Could not refresh the head. The size and root are from an earlier read.
+                </p>
+                <Button onclick={() => void loadHead(log)}>Retry</Button>
+              </div>
+            {/if}
             <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm tabular-nums">
               <dt class="text-lichen">Size</dt>
               <dd class="text-bone" data-testid="vlog-head-size">{head.size}</dd>

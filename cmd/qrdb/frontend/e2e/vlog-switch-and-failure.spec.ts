@@ -15,15 +15,18 @@
  * The verifiable-logs page shows only the answer for the open log, and says
  * when a load failed: an answer for log "a" that arrives while log "b" is open,
  * or after "a" was opened again, is dropped, a failed list is not "No logs",
- * and a failed head offers Retry.
+ * and a failed head offers Retry. A failed refresh marks the older data as old
+ * and offers Retry too.
  */
 
 import type { Page } from "@playwright/test";
-import { test, expect, secondLaunchEmbeddedState, clearError } from "./fixtures/wails-mock.ts";
+import { test, expect, secondLaunchEmbeddedState, clearError, injectError } from "./fixtures/wails-mock.ts";
 
 const LOAD_TIMEOUT = 10_000;
 const LIST_FAILED = "Could not load the logs";
 const HEAD_FAILED = "Could not read the head";
+const LIST_OLD = "Could not refresh the logs. This is the last list that loaded.";
+const HEAD_OLD = "Could not refresh the head. The size and root are from an earlier read.";
 
 const vlogState = {
   ...secondLaunchEmbeddedState,
@@ -361,6 +364,50 @@ test.describe("A failed load on the verifiable-logs page", () => {
     await head.getByRole("button", { name: "Retry" }).click();
     await expect(page.getByTestId("vlog-head-size")).toHaveText("0", { timeout: LOAD_TIMEOUT });
     await expect(head.getByRole("heading", { name: HEAD_FAILED })).toHaveCount(0);
+  });
+
+  test("of a head after an append marks the older head as old, and Retry reads it again", async ({ page }) => {
+    await openVlogTab(page);
+    await openLog(page, "a");
+    const head = page.getByTestId("vlog-head");
+    const size = page.getByTestId("vlog-head-size");
+    await expect(size).toHaveText("0", { timeout: LOAD_TIMEOUT });
+    await expect(head).not.toContainText(HEAD_OLD);
+
+    await fail(page, "Head:a", "permission denied");
+    await page.getByLabel("Entries to append").fill("one");
+    await page.getByTestId("vlog-append-submit").click();
+    await expect(head).toContainText(HEAD_OLD, { timeout: LOAD_TIMEOUT });
+    await expect(size).toHaveText("0");
+
+    // The mark stays while the head is read again.
+    await fail(page, "Head:a", null);
+    await hold(page, "Head:a");
+    await head.getByRole("button", { name: "Retry" }).click();
+    await expectArrived(page, "Head:a");
+    await expect(head).toContainText(HEAD_OLD);
+    await release(page, "Head:a");
+    await expect(size).toHaveText("1", { timeout: LOAD_TIMEOUT });
+    await expect(head).not.toContainText(HEAD_OLD);
+    await expect(head.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  });
+
+  test("of a list refresh marks the older list as old, and Retry lists the logs again", async ({ page }) => {
+    await openVlogTab(page);
+    const row = page.getByTestId("vlog-list").getByRole("row", { name: "a", exact: true });
+    await expect(row).toBeVisible({ timeout: LOAD_TIMEOUT });
+    const old = page.getByTestId("vlog-list-old");
+    await expect(old).toHaveCount(0);
+
+    await injectError(page, "VlogBinding.List", "permission denied");
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(old).toContainText(LIST_OLD, { timeout: LOAD_TIMEOUT });
+    await expect(row).toBeVisible();
+
+    await clearError(page, "VlogBinding.List");
+    await old.getByRole("button", { name: "Retry" }).click();
+    await expect(old).toHaveCount(0, { timeout: LOAD_TIMEOUT });
+    await expect(row).toBeVisible();
   });
 
   test.describe("of the list", () => {
