@@ -53,11 +53,16 @@ interface Control {
   unavailable: boolean;
   /** Databases whose Get waits until its name is taken out of this list. */
   held: string[];
+  /** Databases whose UpdateCompaction waits in the same way. */
+  heldSaves: string[];
+  /** Databases whose UpdateCompaction has answered, in order. */
+  savesAnswered: string[];
 }
 
 /**
  * Wraps the mocked DatabaseBinding so List drops the two compaction fields,
- * as the server's list does, and Get follows the page's Control.
+ * as the server's list does, and Get and UpdateCompaction follow the page's
+ * Control.
  */
 async function wrapDatabaseBinding(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -69,11 +74,17 @@ async function wrapDatabaseBinding(page: Page): Promise<void> {
           DatabaseBinding: {
             List: () => Promise<Db[]>;
             Get: (name: string) => Promise<Db>;
+            UpdateCompaction: (name: string, req: unknown) => Promise<Db>;
           };
         };
       };
     };
-    w.__compactionControl = { unavailable: false, held: [] };
+    w.__compactionControl = {
+      unavailable: false,
+      held: [],
+      heldSaves: [],
+      savesAnswered: [],
+    };
     const binding = w.go.main.DatabaseBinding;
     const without = (db: Db): Db => {
       const copy = { ...db };
@@ -93,6 +104,17 @@ async function wrapDatabaseBinding(page: Page): Promise<void> {
         ? { ...without(db), compactionUnavailable: true }
         : db;
     };
+    const update = binding.UpdateCompaction;
+    binding.UpdateCompaction = async (name: string, req: unknown) => {
+      while (w.__compactionControl.heldSaves.includes(name)) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      try {
+        return await update(name, req);
+      } finally {
+        w.__compactionControl.savesAnswered.push(name);
+      }
+    };
   });
 }
 
@@ -103,6 +125,14 @@ async function control(page: Page, change: Partial<Control>): Promise<void> {
       c,
     );
   }, change);
+}
+
+async function savesAnswered(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () =>
+      (window as unknown as { __compactionControl: Control }).__compactionControl
+        .savesAnswered,
+  );
 }
 
 /** Opens the named database's Settings tab; returns the compaction section. */
@@ -116,6 +146,21 @@ async function openSettings(page: Page, name: string): Promise<Locator> {
   const section = main.getByTestId("db-settings-compaction");
   await expect(section).toBeVisible({ timeout: LOAD_TIMEOUT });
   return section;
+}
+
+/**
+ * Moves from one database's Settings tab straight to another's by the hash, as
+ * an edited address or the browser's history does. Unlike a click in the
+ * sidebar, which opens the Data tab, this keeps the same form on the page.
+ */
+async function moveSettingsTo(page: Page, from: string, to: string): Promise<Locator> {
+  await page.evaluate(([a, b]: [string, string]) => {
+    window.location.hash = window.location.hash.replace(a, b);
+  }, [from, to] as [string, string]);
+  await expect(
+    page.locator(".breadcrumbs").getByText(to, { exact: false }),
+  ).toBeVisible({ timeout: LOAD_TIMEOUT });
+  return page.locator("main").getByTestId("db-settings-compaction");
 }
 
 function saveButton(section: Locator): Locator {
@@ -209,4 +254,39 @@ test.describe("Database settings - the compaction policy the server holds", () =
     await expect(section.getByLabel("Retention period")).toHaveValue("24h");
     await expect(saveButton(section)).toBeEnabled();
   });
+
+  for (const fails of [false, true]) {
+    test(`a save that ${fails ? "fails" : "ends"} after a switch leaves the new database's form alone`, async ({ page }) => {
+      const first = await openSettings(page, DB_NAME);
+      await expectStoredPolicyShown(first);
+      await control(page, { heldSaves: [DB_NAME] });
+      await first.getByLabel("Revisions to keep").fill("7");
+      await saveButton(first).click();
+      await expect(saveButton(first)).toBeDisabled();
+      if (fails) await injectError(page, "DatabaseBinding.UpdateCompaction", "policy refused");
+
+      // The held save does not make the new database's form busy.
+      const section = await moveSettingsTo(page, DB_NAME, OTHER_DB);
+      await expect(section.getByLabel("Retention period")).toHaveValue("24h");
+      await expect(saveButton(section)).toBeEnabled();
+      await expect(saveButton(section)).not.toHaveAttribute("aria-busy");
+
+      await control(page, { heldSaves: [] });
+      await expect.poll(() => savesAnswered(page)).toEqual([DB_NAME]);
+      // The user still learns how it ended, and for which database.
+      await expect(
+        page.getByText(fails ? `policy refused (database "${DB_NAME}")` : `Compaction policy saved (database "${DB_NAME}")`),
+      ).toBeVisible();
+      await expect(section.getByTestId(/^outcome-/)).toHaveCount(0);
+      await expect(section.getByRole("combobox")).toHaveValue("period");
+      await expect(section.getByLabel("Retention period")).toHaveValue("24h");
+      await expect(saveButton(section)).toBeEnabled();
+
+      // The page is still the new database's: its save goes to that database.
+      if (fails) await clearError(page, "DatabaseBinding.UpdateCompaction");
+      await saveButton(section).click();
+      await expect(section.getByTestId("outcome-success")).toBeVisible();
+      await expect.poll(() => savesAnswered(page)).toEqual([DB_NAME, OTHER_DB]);
+    });
+  }
 });

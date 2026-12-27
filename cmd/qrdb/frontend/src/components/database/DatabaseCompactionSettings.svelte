@@ -56,7 +56,8 @@
   let locked = $derived(reading || readError !== "" || saving);
 
   // Numbers the reads: an answer that is not the latest read's is for a
-  // database that is no longer open, or was overtaken by a Reload.
+  // database that is no longer open, or was overtaken by a Reload. A save
+  // keeps the number it started under, and is dropped in the same way.
   let latestRead = 0;
 
   function fill(policy: DatabaseCompactionConfig | undefined): void {
@@ -70,6 +71,7 @@
     const read = ++latestRead;
     reading = true;
     readError = "";
+    saving = false;
     outcome = null;
     fill(undefined);
     try {
@@ -115,6 +117,8 @@
   });
 
   async function save(): Promise<void> {
+    const name = database.name;
+    const read = latestRead;
     outcome = null;
     let policy: DatabaseCompactionConfig | undefined;
     if (mode === "revision") {
@@ -125,17 +129,27 @@
     try {
       saving = true;
       const db = policy === undefined
-        ? await client.database.updateCompaction(database.name)
-        : await client.database.updateCompaction(database.name, policy);
+        ? await client.database.updateCompaction(name)
+        : await client.database.updateCompaction(name, policy);
+      if (read !== latestRead) {
+        // The form was left or shows another database: onUpdated would put
+        // this one in the open one's place.
+        showToast("success", `Compaction policy saved (database "${name}")`);
+        return;
+      }
       onUpdated(db);
       outcome = { kind: "success", message: "Compaction policy saved." };
       showToast("success", "Compaction policy saved");
     } catch (err: unknown) {
       const msg = errorMessage(err, "Failed to update compaction policy");
+      if (read !== latestRead) {
+        showToast("error", `${msg} (database "${name}")`);
+        return;
+      }
       outcome = { kind: "error", message: msg };
       showToast("error", msg);
     } finally {
-      saving = false;
+      if (read === latestRead) saving = false;
     }
   }
 </script>
