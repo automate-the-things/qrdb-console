@@ -18,7 +18,7 @@
  */
 
 import type { Page } from "@playwright/test";
-import { webTest as test, expect } from "./fixtures/web-mode-mock.ts";
+import { webTest as test, expect, defaultWebMockState, threeNodeTopology } from "./fixtures/web-mode-mock.ts";
 
 const LOAD_TIMEOUT = 10_000;
 
@@ -72,4 +72,52 @@ test.describe("Web mode - cluster pages of a caller refused the topology", () =>
     await expect(aside.getByRole("group", { name: "Access", exact: true })).toBeVisible({ timeout: LOAD_TIMEOUT });
     await expect(aside.getByRole("group", { name: "Cluster", exact: true })).toHaveCount(0);
   });
+});
+
+test.describe("Web mode - a known Raft server whose next topology read fails", () => {
+  test.use({ webMockState: { ...defaultWebMockState, topology: threeNodeTopology } });
+
+  /** Loads the page twice: the topology answers first, then fails with status. */
+  async function reloadWithTopologyError(page: Page, status: number): Promise<void> {
+    const aside = page.locator("aside");
+    await page.goto("/");
+    await expect(aside.getByRole("group", { name: "Cluster", exact: true })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect.poll(() => recordedMode(page), { timeout: LOAD_TIMEOUT }).toEqual({ mode: "raft", nodes: 3 });
+
+    await answer(page, TOPOLOGY, status, { error: "topology not available" });
+    // The refused audit log leaves the rail once the probes have settled,
+    // which is after the topology result was applied.
+    await refuse(page, "**/v1/audit/events**");
+    await page.reload();
+    await expect(aside.getByRole("button", { name: "Backups", exact: true })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(aside.getByRole("button", { name: "Audit Log", exact: true })).toHaveCount(0, { timeout: LOAD_TIMEOUT });
+  }
+
+  /** The mode and node count saved for the built-in server. */
+  function recordedMode(page: Page): Promise<unknown> {
+    return page.evaluate(() => {
+      const profiles = JSON.parse(localStorage.getItem("qrdb:profiles:v1") ?? "[]") as Array<{
+        id: string;
+        serverMode?: string;
+        clusterNodeCount?: number;
+      }>;
+      const self = profiles.find((p) => p.id === "self");
+      return { mode: self?.serverMode, nodes: self?.clusterNodeCount };
+    });
+  }
+
+  test("keeps the Cluster group and the node count on a 503", async ({ page }) => {
+    await reloadWithTopologyError(page, 503);
+
+    await expect(page.locator("aside").getByRole("group", { name: "Cluster", exact: true })).toBeVisible();
+    expect(await recordedMode(page)).toEqual({ mode: "raft", nodes: 3 });
+  });
+
+  for (const status of [404, 501]) {
+    test(`drops the Cluster group on a ${status}: the server has no topology`, async ({ page }) => {
+      await reloadWithTopologyError(page, status);
+
+      await expect(page.locator("aside").getByRole("group", { name: "Cluster", exact: true })).toHaveCount(0);
+    });
+  }
 });
