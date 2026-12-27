@@ -36,7 +36,6 @@
 
   /** Human-readable cluster mode labels. */
   const clusterModeLabels: Readonly<Record<string, string>> = {
-    none: "Standalone",
     local: "Local Development",
     distributed: "Distributed",
   } as const;

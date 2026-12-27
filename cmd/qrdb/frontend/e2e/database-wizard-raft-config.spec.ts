@@ -23,8 +23,7 @@
  *
  *   Raft server (mock profile overridden to serverMode "raft"):
  *     The Raft Configuration step IS shown. It exposes "Raft Cluster Detected"
- *     with the "Replication Factor" and "Number of Shards" inputs under a
- *     "Raft Groups" divider.
+ *     with the "Replication Factor" input under a "Raft Groups" divider.
  *
  * Navigation for standalone:
  *   Name → Storage → SQL   (Raft step absent)
@@ -237,7 +236,7 @@ test.describe("Database Wizard - Raft Configuration", () => {
     ).toBeVisible({ timeout: STEP_TIMEOUT });
 
     await expect(main.locator("#db-replication-factor")).toBeVisible();
-    await expect(main.locator("#db-shard-count")).toBeVisible();
+    await expect(main.locator("#db-shard-count")).toHaveCount(0);
   });
 
   // -------------------------------------------------------------------------
@@ -285,8 +284,7 @@ test.describe("Database Wizard - Raft Configuration", () => {
       main.getByText("Raft Groups", { exact: true }),
     ).toBeVisible({ timeout: STEP_TIMEOUT });
 
-    // Set shard count to 3 and replication factor to 3.
-    await main.locator("#db-shard-count").fill("3");
+    // Set the replication factor to 3.
     await main.locator("#db-replication-factor").fill("3");
 
     // Advance through the remaining steps to the Summary.

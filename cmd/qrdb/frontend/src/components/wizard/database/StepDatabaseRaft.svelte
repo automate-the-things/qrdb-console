@@ -15,10 +15,7 @@
 <script lang="ts">
   import { Button } from "../../ui/index.ts";
   import { dbWizardStore } from "$stores/database-wizard.svelte.ts";
-  import type {
-    RaftGroupsConfig,
-    RaftClusterMode,
-  } from "$stores/database-wizard.svelte.ts";
+  import type { RaftClusterMode } from "$stores/database-wizard.svelte.ts";
   import { connManagerStore, isMultiNodeServer } from "$stores/connection-manager.svelte.ts";
   import { AlertCircle, Info } from "@lucide/svelte";
 
@@ -44,10 +41,8 @@
   );
 
   // ---------------------------------------------------------------------------
-  // Cluster mode (mirrors the CLI's `database create --cluster-mode` flag:
-  // none, local, distributed). Only meaningful when connected to a raft-mode
-  // server -- defaults to "distributed" (the prior automatic behavior) but is
-  // now an explicit, user-editable choice for parity with the CLI.
+  // Cluster mode of the database's Raft group: the modes the server accepts on
+  // a Raft backend. Defaults to "distributed".
   // ---------------------------------------------------------------------------
 
   const clusterModeOptions: readonly {
@@ -55,11 +50,6 @@
     label: string;
     description: string;
   }[] = [
-    {
-      id: "none",
-      label: "None — standard replication",
-      description: "No dedicated Raft group for this database. Uses the server's standard multi-group Raft placement.",
-    },
     {
       id: "local",
       label: "Local — single-node dedicated group",
@@ -72,12 +62,7 @@
     },
   ] as const;
 
-  // "distributed" is the default once connected to a raft-mode server
-  // (the prior automatic behavior). The store's own default ("none") is
-  // only meaningful for a standalone server, which never renders this
-  // selector, so it is not treated as a sticky choice here -- only an
-  // explicit prior "local" selection (e.g. after navigating Back) is
-  // preserved.
+  // A "local" choice made before (the user came Back) is kept.
   let clusterMode: RaftClusterMode = $state(
     dbWizardStore.raftConfig?.clusterMode === "local" ? "local" : "distributed",
   );
@@ -86,9 +71,6 @@
   // Raft groups configuration (only for raft-mode servers)
   // ---------------------------------------------------------------------------
 
-  let raftGroupShardCount: number = $state(
-    dbWizardStore.raftConfig?.raftGroups?.shardCount ?? 1,
-  );
   // Replication factor maps to CreateDatabaseRequest.replicas.
   let raftGroupReplicationFactor: number = $state(dbWizardStore.replicas || 1);
 
@@ -107,52 +89,22 @@
   function handleNext(): void {
     if (!isRaft) {
       // Standalone server: no Raft configuration needed.
-      dbWizardStore.raftConfig = {
-        clusterMode: "none",
-        replicaId: 1,
-        raftAddress: "localhost:63001",
-        peers: [],
-        localNodeCount: 0,
-        raftGroups: null,
-      };
+      dbWizardStore.raftConfig = null;
       dbWizardStore.replicas = 1;
       dbWizardStore.dedicatedWal = false;
       onNext();
       return;
     }
 
-    if (clusterMode === "none") {
-      // Explicit opt-out of a dedicated Raft group: fall back to standard
-      // server-managed replication for this database.
-      dbWizardStore.raftConfig = {
-        clusterMode: "none",
-        replicaId: 1,
-        raftAddress: "",
-        peers: [],
-        localNodeCount: 0,
-        raftGroups: null,
-      };
-      dbWizardStore.replicas = 1;
-      dbWizardStore.dedicatedWal = false;
-      onNext();
-      return;
-    }
-
-    // Raft server, "local" or "distributed": persist raft groups
-    // configuration. The replication factor flows through to
+    // The replication factor flows through to
     // CreateDatabaseRequest.replicas.
     const replicas = Math.max(1, Math.trunc(raftGroupReplicationFactor || 1));
-    const raftGroups: RaftGroupsConfig = {
-      shardCount: raftGroupShardCount,
-      replicationFactor: replicas,
-    };
     dbWizardStore.raftConfig = {
       clusterMode,
       replicaId: 1,
       raftAddress: "",
       peers: [],
       localNodeCount: clusterMode === "local" ? localNodeCount : 0,
-      raftGroups,
     };
     dbWizardStore.replicas = replicas;
     dbWizardStore.dedicatedWal = dedicatedWal;
@@ -190,7 +142,7 @@
           <p class="font-semibold">Raft Cluster Detected</p>
           <p class="text-sm mt-1">
             The server manages node assignment automatically. Configure how
-            this database's data is partitioned across the cluster.
+            this database is replicated across the cluster.
           </p>
           {#if connManagerStore.activeClusterNodeCount > 0}
             <p class="text-sm mt-1">
@@ -202,8 +154,8 @@
 
       <div class="divider text-base-content/40">Cluster Mode</div>
 
-      <!-- Cluster mode selector: mirrors the CLI's `--cluster-mode` flag
-           (none, local, distributed). -->
+      <!-- Cluster mode selector: "local" or "distributed", the modes the
+           server accepts on a Raft backend. -->
       <div class="form-control">
         <label class="label" for="db-cluster-mode">
           <span class="label-text font-semibold">Cluster Mode</span>
@@ -225,127 +177,88 @@
         </div>
       </div>
 
-      {#if clusterMode === "none"}
-        <div role="alert" class="alert alert-info text-sm">
-          <Info class="h-5 w-5 shrink-0" strokeWidth={2} />
-          <span>
-            This database will use the server's standard replication instead
-            of a dedicated Raft group.
-          </span>
-        </div>
-      {:else}
-        <div class="divider text-base-content/40">Raft Groups</div>
+      <div class="divider text-base-content/40">Raft Groups</div>
 
-        <div class="rounded-box bg-base-200/50 space-y-4 p-4">
-          <p class="text-base-content/60 text-sm">
-            Configure how this database's data is partitioned across the cluster.
-            Each raft group is a replicated shard. The server assigns node
-            membership automatically.
-          </p>
+      <div class="rounded-box bg-base-200/50 space-y-4 p-4">
+        <p class="text-base-content/60 text-sm">
+          Configure how this database's Raft group is replicated. The
+          server assigns node membership automatically.
+        </p>
 
-          {#if clusterMode === "local"}
-            <div class="form-control">
-              <label class="label" for="db-local-node-count">
-                <span class="label-text font-semibold">Local Node Count</span>
-              </label>
-              <input
-                id="db-local-node-count"
-                type="number"
-                class="input input-bordered w-full"
-                min="1"
-                max="9"
-                step="1"
-                bind:value={localNodeCount}
-              />
-              <label class="label" for="db-local-node-count">
-                <span class="label-text-alt text-base-content/60">
-                  Number of local nodes the dedicated Raft group is confined to.
-                </span>
-              </label>
-            </div>
-          {/if}
-
-          <div class="grid grid-cols-2 gap-4">
-            <div class="form-control">
-              <label class="label" for="db-replication-factor">
-                <span class="label-text font-semibold">Replication Factor (Replicas)</span>
-              </label>
-              <input
-                id="db-replication-factor"
-                type="number"
-                class="input input-bordered w-full"
-                min="1"
-                max={maxReplicationFactor}
-                step="1"
-                bind:value={raftGroupReplicationFactor}
-              />
-              <label class="label" for="db-replication-factor">
-                <span class="label-text-alt text-base-content/60">
-                  Voting replicas per shard ({raftGroupReplicationFactor}
-                  replica{raftGroupReplicationFactor !== 1 ? "s" : ""}). Min 1, max {maxReplicationFactor}.
-                  Bounded by the tenant's replica quota and the cluster size.
-                </span>
-              </label>
-            </div>
-
-            <div class="form-control">
-              <label class="label" for="db-shard-count">
-                <span class="label-text font-semibold">Number of Shards</span>
-              </label>
-              <input
-                id="db-shard-count"
-                type="number"
-                class="input input-bordered w-full"
-                min="1"
-                max="256"
-                bind:value={raftGroupShardCount}
-              />
-              <label class="label" for="db-shard-count">
-                <span class="label-text-alt text-base-content/60">
-                  Data is partitioned across {raftGroupShardCount} raft
-                  group{raftGroupShardCount !== 1 ? "s" : ""}.
-                </span>
-              </label>
-            </div>
-          </div>
-
-          <div class="text-base-content/50 text-xs">
-            Total raft groups: {raftGroupShardCount} &times;
-            {raftGroupReplicationFactor} replicas = {raftGroupShardCount *
-              raftGroupReplicationFactor} group members across the cluster.
-          </div>
-
+        {#if clusterMode === "local"}
           <div class="form-control">
-            <label class="label cursor-pointer justify-start gap-3">
-              <input
-                id="db-dedicated-wal"
-                type="checkbox"
-                class="toggle toggle-primary toggle-sm"
-                data-testid="db-dedicated-wal-toggle"
-                bind:checked={dedicatedWal}
-              />
-              <span class="label-text font-semibold">Dedicated WAL</span>
+            <label class="label" for="db-local-node-count">
+              <span class="label-text font-semibold">Local Node Count</span>
             </label>
-            <label class="label" for="db-dedicated-wal">
+            <input
+              id="db-local-node-count"
+              type="number"
+              class="input input-bordered w-full"
+              min="1"
+              max="9"
+              step="1"
+              bind:value={localNodeCount}
+            />
+            <label class="label" for="db-local-node-count">
               <span class="label-text-alt text-base-content/60">
-                Encrypts this database's Raft log under the tenant's own key.
-                Requires the <code>allow_dedicated_wal</code> entitlement and
-                counts against the <code>max_dedicated_wal_groups</code> quota.
+                Number of local nodes the dedicated Raft group is confined to.
               </span>
             </label>
           </div>
+        {/if}
+
+        <div class="form-control">
+          <label class="label" for="db-replication-factor">
+            <span class="label-text font-semibold">Replication Factor (Replicas)</span>
+          </label>
+          <input
+            id="db-replication-factor"
+            type="number"
+            class="input input-bordered w-full"
+            min="1"
+            max={maxReplicationFactor}
+            step="1"
+            bind:value={raftGroupReplicationFactor}
+          />
+          <label class="label" for="db-replication-factor">
+            <span class="label-text-alt text-base-content/60">
+              Voting replicas of this database ({raftGroupReplicationFactor}
+              replica{raftGroupReplicationFactor !== 1 ? "s" : ""}). Min 1, max {maxReplicationFactor}.
+              Bounded by the tenant's replica quota and the cluster size.
+            </span>
+          </label>
         </div>
 
-        {#if clusterMode === "distributed"}
-          <div role="alert" class="alert alert-success text-sm" data-testid="raft-multinode-ready">
-            <AlertCircle class="h-5 w-5 shrink-0" />
-            <span>
-              Multi-node placement of dedicated-raft groups is production-ready.
-              Replicas are distributed across cluster nodes automatically; RF&gt;1 is
-              fully supported, quota-metered, and placed at create time.
+        <div class="form-control">
+          <label class="label cursor-pointer justify-start gap-3">
+            <input
+              id="db-dedicated-wal"
+              type="checkbox"
+              class="toggle toggle-primary toggle-sm"
+              data-testid="db-dedicated-wal-toggle"
+              bind:checked={dedicatedWal}
+            />
+            <span class="label-text font-semibold">Dedicated WAL</span>
+          </label>
+          <label class="label" for="db-dedicated-wal">
+            <span class="label-text-alt text-base-content/60">
+              Encrypts this database's Raft log under the tenant's own key.
+              Requires the <code>allow_dedicated_wal</code> entitlement and
+              counts against the <code>max_dedicated_wal_groups</code> quota.
             </span>
-          </div>
-        {/if}
+          </label>
+        </div>
+      </div>
+
+      {#if clusterMode === "distributed"}
+        <div role="alert" class="alert alert-success text-sm" data-testid="raft-multinode-ready">
+          <AlertCircle class="h-5 w-5 shrink-0" />
+          <span>
+            Multi-node placement of dedicated-raft groups is production-ready.
+            Replicas are distributed across cluster nodes automatically; RF&gt;1 is
+            fully supported, quota-metered, and placed at create time.
+          </span>
+        </div>
       {/if}
     {/if}
   </div>
