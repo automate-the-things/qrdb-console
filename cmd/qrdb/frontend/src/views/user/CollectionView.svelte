@@ -42,6 +42,7 @@
   let dropTarget: CollectionInfo | null = $state(null);
   let tab = $state("documents");
   let documentCount = $state(0);
+  let documentTotal = $state(0);
   let indexCount = $state(0);
 
   const tabs = $derived([
@@ -229,7 +230,7 @@
         >
           <div class="flex flex-wrap items-center gap-3">
             <h2 id="collection-detail-h" class="text-base font-semibold text-bone">{selected.name}</h2>
-            <span class="text-xs text-lichen tabular-nums">{documentCount} documents</span>
+            <span class="text-xs text-lichen tabular-nums">{documentTotal > documentCount ? `${documentCount} of ${documentTotal}` : documentCount} documents</span>
             <span class="rounded-sm border border-outline px-1.5 text-xs text-lichen">{selected.id_strategy}</span>
           </div>
           <Tabs label="Collection" {tabs} bind:value={tab}>
@@ -241,6 +242,7 @@
                     database={database.name}
                     collection={selected!}
                     bind:documentCount
+                    bind:documentTotal
                     onchanged={refreshSelected}
                   />
                 {:else if value === "indexes"}
