@@ -111,7 +111,10 @@ test.describe("Watch lifecycle", () => {
   test.use({
     webMockState: {
       ...defaultWebMockState,
-      databases: [{ name: "orders", backend: "pebble", status: "open" }],
+      databases: [
+        { name: "orders", backend: "pebble", status: "open" },
+        { name: "billing", backend: "pebble", status: "open" },
+      ],
     },
   });
 
@@ -198,6 +201,20 @@ test.describe("Watch lifecycle", () => {
     await expect(page.getByText(/active watch/)).toHaveCount(0);
     expect(await requests(page, "a")).toEqual({ sent: 1, aborted: 1 });
     expect(await requests(page, "b")).toEqual({ sent: 1, aborted: 1 });
+  });
+
+  test("a watch is cancelled from the Watch tab of another database", async ({ page }) => {
+    await startWatch(page, "a");
+    await page.locator("aside").getByText("billing", { exact: true }).click();
+    await expect(page.locator(".breadcrumbs").getByText("billing")).toBeVisible();
+    await openTab(page, "Watch");
+    const chips = page.getByRole("region", { name: "Active watches" });
+    await expect(chips.getByText("orders", { exact: true })).toBeVisible();
+    expect(await requests(page, "a")).toEqual({ sent: 1, aborted: 0 });
+
+    await chip(page, "a").click();
+    await expect(chip(page, "a")).toHaveCount(0);
+    expect(await requests(page, "a")).toEqual({ sent: 1, aborted: 1 });
   });
 
   test("a chip names the database it watches", async ({ page }) => {
