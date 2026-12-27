@@ -12,7 +12,8 @@
 //    Contact licensing@automatethethings.com for commercial licensing options.
 
 /**
- * Leaving a volume pool's page while a save or its reload is still running.
+ * Leaving a volume pool's page while a save or its reload is still running,
+ * and sorting the catalog by its byte columns.
  */
 
 import { test, expect, secondLaunchEmbeddedState } from "./fixtures/wails-mock.ts";
@@ -140,5 +141,40 @@ test.describe("Volume pool page", () => {
     await expect(page.getByTestId("volume-pool-save")).toBeEnabled();
     await expect(page.getByTestId("volume-pool-detail-name")).toHaveText("bulk");
     await expect(page.locator("#volume-pool-edit-description")).toHaveValue("unsaved text");
+  });
+
+  test("Capacity, Reserved and Used sort by size, not by their text", async ({ page }) => {
+    await openApp(page);
+    await page.evaluate(() => {
+      const w = window as unknown as MockWindow;
+      const pool = (name: string, bytes: number): Record<string, unknown> => ({
+        name,
+        provider: "dir",
+        capacityBytes: bytes,
+        reservedBytes: bytes,
+        usedBytes: bytes,
+        tenantCount: 0,
+        overcommit: 1,
+        nodes: { ready: 1, locked: 0, unavailable: 0, unmapped: 0 },
+      });
+      const pools = [pool("mega", 1024 * 1024), pool("kilo", 900 * 1024), pool("zero", 0)];
+      w.go.main.VolumePoolBinding.List = () => Promise.resolve(pools);
+    });
+    await gotoVolumePools(page);
+
+    const main = page.locator("main");
+    const names = main.locator("tbody tr").getByText(/^(mega|kilo|zero)$/);
+    await expect(names).toHaveText(["mega", "kilo", "zero"]);
+    for (const column of ["Capacity", "Reserved", "Used"]) {
+      const header = main.getByRole("columnheader", { name: column });
+      await header.click();
+      await expect(header).toHaveAttribute("aria-sort", "ascending");
+      await expect(names).toHaveText(["zero", "kilo", "mega"]);
+    }
+    const row = (name: string) => main.locator("tr").filter({ hasText: name });
+    await expect(row("kilo")).toContainText("900.0 KiB");
+    await expect(row("mega")).toContainText("1.0 MiB");
+    await expect(row("zero")).toContainText("derived");
+    await expect(row("zero")).toContainText("0 B");
   });
 });
