@@ -20,10 +20,13 @@
     client,
     selectedPermissions,
     onchange,
+    disabled = false,
   }: {
     client: Client;
     selectedPermissions: string[];
     onchange: (permissions: string[]) => void;
+    /** Shows the selection without letting it change; the filter still works. */
+    disabled?: boolean;
   } = $props();
 
   // ---------------------------------------------------------------------------
@@ -208,7 +211,7 @@
       type="button"
       class="btn btn-ghost btn-sm"
       onclick={selectAll}
-      disabled={loading || categories.length === 0}
+      disabled={disabled || loading || categories.length === 0}
       title="Select every permission"
     >
       Select all
@@ -217,7 +220,7 @@
       type="button"
       class="btn btn-ghost btn-sm"
       onclick={clearAll}
-      disabled={loading || selectedPermissions.length === 0}
+      disabled={disabled || loading || selectedPermissions.length === 0}
       title="Clear all selections"
     >
       Clear
@@ -274,6 +277,7 @@
               class="checkbox checkbox-sm checkbox-primary"
               checked={groupSelected}
               indeterminate={groupIndeterminate}
+              {disabled}
               onclick={(e: MouseEvent) => e.stopPropagation()}
               onchange={() => toggleGroup(groupCats)}
               aria-label="Toggle all permissions in {groupName}"
@@ -311,6 +315,7 @@
                     class="checkbox checkbox-xs checkbox-secondary"
                     checked={catSelected}
                     indeterminate={catIndeterminate}
+                    {disabled}
                     onclick={(e: MouseEvent) => {
                       e.stopPropagation();
                       e.preventDefault();
@@ -334,6 +339,7 @@
                           type="checkbox"
                           class="checkbox checkbox-xs"
                           checked={isSelected(perm)}
+                          {disabled}
                           onchange={() => togglePermission(perm)}
                         />
                         <span class="font-mono text-xs break-all">{perm}</span>
