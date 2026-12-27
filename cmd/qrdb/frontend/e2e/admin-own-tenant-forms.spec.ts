@@ -377,4 +377,47 @@ test.describe("Access forms in the caller's own tenant", () => {
       expect(await calls(page, "RoleBinding.Update")).toEqual([]);
     });
   });
+
+  test.describe("clearing a stored value", () => {
+    const CANNOT_CLEAR = "The server cannot clear this. Enter a value.";
+
+    for (const field of ["email", "name"] as const) {
+      test(`clearing a stored ${field} is refused on the field, with no update`, async ({
+        page,
+      }) => {
+        await seed(page, "user", {
+          username: "dana",
+          email: "dana@example.com",
+          name: "Dana D",
+          tenant_id: OWN,
+        });
+        await openPage(page, "Users");
+        await openRecord(page, "dana");
+        const input = page.getByTestId(`user-${field}`);
+        await expect(input).not.toHaveValue("");
+        await input.fill("  ");
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await expect(page.getByTestId(`user-${field}-error`)).toHaveText(CANNOT_CLEAR);
+        await expect(input).toHaveAttribute("aria-invalid", "true");
+        await expect(input).toHaveAccessibleDescription(CANNOT_CLEAR);
+        expect(await calls(page, "UserBinding.Update")).toEqual([]);
+
+        await input.fill(field === "email" ? "d@example.com" : "D");
+        await expect(page.getByTestId(`user-${field}-error`)).toHaveCount(0);
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await expect(page.getByText('User "dana" updated')).toBeVisible();
+      });
+    }
+
+    test("a user whose email and name were already blank still saves", async ({ page }) => {
+      await seed(page, "user", { username: "dana", tenant_id: OWN });
+      await openPage(page, "Users");
+      await openRecord(page, "dana");
+      await expect(page.getByTestId("user-email")).toHaveValue("");
+      await expect(page.getByTestId("user-name")).toHaveValue("");
+      await page.getByPlaceholder("Enter username").fill("dana-2");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.getByText('User "dana-2" updated')).toBeVisible();
+    });
+  });
 });

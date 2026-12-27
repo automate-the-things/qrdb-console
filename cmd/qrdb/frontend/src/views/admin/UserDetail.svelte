@@ -53,6 +53,9 @@
   /** Why a side list is missing; the form works without it. */
   let rolesNote: string = $state("");
   let databasesNote: string = $state("");
+  /** Set on a field whose stored value was cleared; an update cannot do that. */
+  let emailError: string = $state("");
+  let nameError: string = $state("");
   let saving: boolean = $state(false);
   let busy: boolean = $state(false);
   let confirmDelete: boolean = $state(false);
@@ -139,12 +142,25 @@
   // Actions
   // ---------------------------------------------------------------------------
 
+  /**
+   * Marks each field whose stored value was cleared, and says whether none
+   * was. An update reads a blank value as "unchanged", so sending it would
+   * report a success and keep the old value.
+   */
+  function checkCleared(user: User | null): boolean {
+    const cannotClear = "The server cannot clear this. Enter a value.";
+    emailError = user?.email && email.trim() === "" ? cannotClear : "";
+    nameError = user?.name && displayName.trim() === "" ? cannotClear : "";
+    return emailError === "" && nameError === "";
+  }
+
   /** Creates or updates the user based on the current form state. */
   async function handleSave(): Promise<void> {
     if (username.trim() === "") {
       showToast("warning", "Username is required");
       return;
     }
+    if (!checkCleared(existingUser)) return;
 
     try {
       saving = true;
@@ -443,30 +459,60 @@
             </label>
 
             <!-- Email -->
-            <label class="form-control w-full">
-              <div class="label"><span class="label-text">Email</span></div>
-              <input
-                type="email"
-                class="input input-bordered input-sm w-full"
-                placeholder="user@example.com"
-                data-testid="user-email"
-                bind:value={email}
-                disabled={existingUser !== null && existingUser.system}
-              />
-            </label>
+            <div>
+              <label class="form-control w-full">
+                <div class="label"><span class="label-text">Email</span></div>
+                <input
+                  type="email"
+                  class="input input-bordered input-sm w-full"
+                  placeholder="user@example.com"
+                  data-testid="user-email"
+                  bind:value={email}
+                  oninput={() => (emailError = "")}
+                  aria-invalid={emailError !== ""}
+                  aria-describedby={emailError !== "" ? "user-email-error" : undefined}
+                  disabled={existingUser !== null && existingUser.system}
+                />
+              </label>
+              {#if emailError !== ""}
+                <p
+                  id="user-email-error"
+                  role="alert"
+                  class="text-error pt-1 text-xs"
+                  data-testid="user-email-error"
+                >
+                  {emailError}
+                </p>
+              {/if}
+            </div>
 
             <!-- Display name -->
-            <label class="form-control w-full">
-              <div class="label"><span class="label-text">Display Name</span></div>
-              <input
-                type="text"
-                class="input input-bordered input-sm w-full"
-                placeholder="Optional display name"
-                data-testid="user-name"
-                bind:value={displayName}
-                disabled={existingUser !== null && existingUser.system}
-              />
-            </label>
+            <div>
+              <label class="form-control w-full">
+                <div class="label"><span class="label-text">Display Name</span></div>
+                <input
+                  type="text"
+                  class="input input-bordered input-sm w-full"
+                  placeholder="Optional display name"
+                  data-testid="user-name"
+                  bind:value={displayName}
+                  oninput={() => (nameError = "")}
+                  aria-invalid={nameError !== ""}
+                  aria-describedby={nameError !== "" ? "user-name-error" : undefined}
+                  disabled={existingUser !== null && existingUser.system}
+                />
+              </label>
+              {#if nameError !== ""}
+                <p
+                  id="user-name-error"
+                  role="alert"
+                  class="text-error pt-1 text-xs"
+                  data-testid="user-name-error"
+                >
+                  {nameError}
+                </p>
+              {/if}
+            </div>
 
             <!-- Tenant: a record is created in, and stays in, the caller's own -->
             <div class="form-control w-full" data-testid="user-tenant">
