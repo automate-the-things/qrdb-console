@@ -202,7 +202,8 @@
 
   /** Tells the parent which rows are selected now. */
   function emitSelectionChange(): void {
-    if (!table.hasSelection) rangeStart = null;
+    // A range never starts on a row the user has unticked.
+    if (rangeStart !== null && !table.selectedRows.has(rangeStart)) rangeStart = null;
     onselectionchange?.({
       selectedRows: table.selectedRows,
       selectedData: table.sortedData.filter((_, index) => table.selectedRows.has(index)),
