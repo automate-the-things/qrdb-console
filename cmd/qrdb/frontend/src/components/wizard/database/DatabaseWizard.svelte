@@ -98,6 +98,17 @@
     onCancel?.();
   }
 
+  // A failed create is corrected and sent again from the review. The create
+  // took the barrier passphrase with it, so a passphrase database goes back
+  // to the barrier step, which asks for it again.
+  function handleCreatingBack(): void {
+    if (dbWizardStore.barrierEnabled && dbWizardStore.sealMode === "passphrase") {
+      dbWizardStore.currentStep = "barrier";
+      return;
+    }
+    prevStep();
+  }
+
   function handleCreatingComplete(): void {
     nextStep();
     // A Shamir database goes on to enrol its holders; any other is done.
@@ -145,7 +156,12 @@
     {:else if dbWizardStore.currentStep === "summary"}
       <StepDatabaseSummary onNext={handleNext} onBack={handleBack} />
     {:else if dbWizardStore.currentStep === "creating"}
-      <StepDatabaseCreating {client} onComplete={handleCreatingComplete} />
+      <StepDatabaseCreating
+        {client}
+        onComplete={handleCreatingComplete}
+        onBack={handleCreatingBack}
+        onCancel={handleCancel}
+      />
     {:else if dbWizardStore.currentStep === "holders"}
       <StepDatabaseHolders {client} onDone={handleHoldersDone} onLeave={handleHoldersLeave} />
     {:else if dbWizardStore.currentStep === "complete"}

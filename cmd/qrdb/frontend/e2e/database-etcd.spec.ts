@@ -45,7 +45,7 @@ async function openWizard(page: Page): Promise<void> {
 
 /**
  * Walks Name → Storage (choosing `backend`) → [Raft] → Protocols. The Raft
- * step is present on a raft server only.
+ * step is present on a raft server for the raft backend only.
  */
 async function advanceToProtocols(
   page: Page,
@@ -149,7 +149,7 @@ test.describe("Database wizard - etcd on a raft server", () => {
 
   test("a non-raft backend offers no etcd control", async ({ page }) => {
     await captureDatabaseCreates(page);
-    await advanceToProtocols(page, "pebble", true);
+    await advanceToProtocols(page, "pebble", false);
     await expect(page.locator("main").getByText("MySQL", { exact: true })).toBeVisible();
     await expect(page.getByTestId("db-wizard-etcd-enabled")).toHaveCount(0);
   });
