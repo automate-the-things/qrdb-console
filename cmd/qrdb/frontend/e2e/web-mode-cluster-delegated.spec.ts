@@ -72,6 +72,19 @@ function recordedMode(page: Page, id = "self"): Promise<unknown> {
 
 const refuse = (page: Page, pattern: string): Promise<void> => answer(page, pattern, 403, { error: "forbidden" });
 
+/** Holds the peers answer, one that shows a cluster, until the returned function is called. */
+async function holdPeers(page: Page): Promise<() => void> {
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(PEERS, async (route) => {
+    await held;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(peers) });
+  });
+  return () => release();
+}
+
 test.describe("Web mode - cluster pages of a caller refused the topology", () => {
   test("offers Rebalance, and not Topology, to a role that may only rebalance", async ({ page }) => {
     await refuse(page, TOPOLOGY);
@@ -212,5 +225,38 @@ test.describe("Web mode - a late cluster answer after a server switch", () => {
     await wizard.getByRole("button", { name: "Next" }).click();
     await expect(wizard.getByText("Pebble", { exact: true })).toBeVisible();
     await expect(wizard.getByText("Raft", { exact: true })).toHaveCount(0);
+  });
+});
+
+test.describe("Web mode - a late cluster answer while the page is in use", () => {
+  /** Loads the page with only the peers answer outstanding, and returns its release. */
+  async function openWithPeersHeld(page: Page): Promise<() => void> {
+    await refuse(page, TOPOLOGY);
+    await refuse(page, REPORT);
+    const release = await holdPeers(page);
+    await page.goto("/");
+    await expect.poll(() => recordedMode(page), { timeout: LOAD_TIMEOUT }).toEqual({ mode: "standalone", nodes: 0 });
+    return release;
+  }
+
+  test("keeps the open database wizard's name and step, and then offers Raft", async ({ page }) => {
+    const release = await openWithPeersHeld(page);
+
+    await page.locator("aside").getByRole("button", { name: "New Database" }).last().click();
+    const wizard = page.getByRole("region", { name: "Create database step" });
+    const name = wizard.getByRole("textbox", { name: "Database Name" });
+    await name.fill("orders");
+    await wizard.getByRole("button", { name: "Next" }).click();
+    await expect(wizard.getByText("Pebble", { exact: true })).toBeVisible();
+    await expect(wizard.getByText("Raft", { exact: true })).toHaveCount(0);
+
+    release();
+    await expect.poll(() => recordedMode(page), { timeout: LOAD_TIMEOUT }).toEqual({ mode: "raft", nodes: 0 });
+
+    // Still on the storage step, which now offers the multi-node backend.
+    await expect(wizard.getByText("Raft", { exact: true })).toBeVisible();
+    await expect(wizard.getByText("Pebble", { exact: true })).toBeVisible();
+    await wizard.getByRole("button", { name: "Back" }).click();
+    await expect(name).toHaveValue("orders");
   });
 });
