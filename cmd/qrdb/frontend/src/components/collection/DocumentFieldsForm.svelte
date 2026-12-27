@@ -25,11 +25,14 @@
     schema,
     value,
     onchange,
+    oninvalid,
     disabled = false,
   }: {
     schema: Record<string, string>;
     value: Record<string, unknown>;
     onchange: (fields: Record<string, unknown>) => void;
+    /** Told after every edit whether any field holds text its type refuses. */
+    oninvalid: (invalid: boolean) => void;
     disabled?: boolean;
   } = $props();
 
@@ -37,7 +40,14 @@
   const TEXTAREA =
     "min-h-24 w-full rounded-sm border border-outline bg-basalt p-2 font-mono text-sm text-bone placeholder:text-lichen hover:border-lichen focus-visible:border-verdigris aria-invalid:border-wax";
 
-  let jsonErrors: Record<string, string> = $state({});
+  // Errors of the BIGINT and JSON fields. The refused text stays here and never
+  // reaches the document, because the type of a field the schema does not name
+  // is inferred from its value.
+  let errors: Record<string, string> = $state({});
+  let typed: Record<string, string> = $state({});
+  // Counts removals by name: a field the schema names stays on screen, and its
+  // input is made anew so no unreadable text stays in it.
+  let removals: Record<string, number> = $state({});
   let newFieldName = $state("");
   let newFieldType = $state("VARCHAR");
   // Fields added here that the schema does not name.
@@ -66,24 +76,23 @@
         return Number.isNaN(n) ? 0.0 : n;
       }
       case "BIGINT": {
-        // A string keeps int64 values exact.
-        const s = String(raw).trim();
-        return s === "" ? "0" : s.replace(/[^0-9-]/g, "") || "0";
+        // A string keeps a value exact that a JavaScript number cannot hold.
+        const text = String(raw).trim();
+        const n = Number(text);
+        return Number.isSafeInteger(n) ? n : text;
       }
       case "BOOLEAN":
         return Boolean(raw);
       case "JSON":
-        try {
-          return JSON.parse(String(raw));
-        } catch {
-          return raw;
-        }
+        return JSON.parse(String(raw));
       default:
         return String(raw);
     }
   }
 
   function display(name: string, type: string): string {
+    const text = typed[name];
+    if (text !== undefined) return text;
     const v = value[name];
     if (v === undefined || v === null) return "";
     if (type.toUpperCase() === "JSON" && typeof v === "object") return JSON.stringify(v, null, 2);
@@ -94,27 +103,53 @@
     onchange({ ...value, [name]: parse(type, raw) });
   }
 
+  function without<T>(map: Record<string, T>, name: string): Record<string, T> {
+    const rest = { ...map };
+    delete rest[name];
+    return rest;
+  }
+
+  /** Records the error of a field ("" when it is right) and tells the parent. */
+  function setError(name: string, error: string): void {
+    errors = error === "" ? without(errors, name) : { ...errors, [name]: error };
+    oninvalid(Object.keys(errors).length > 0);
+  }
+
   function remove(name: string): void {
+    typed = without(typed, name);
+    removals = { ...removals, [name]: (removals[name] ?? 0) + 1 };
+    setError(name, "");
     const next = { ...value };
     delete next[name];
-    if (added[name] !== undefined) {
-      const rest = { ...added };
-      delete rest[name];
-      added = rest;
-    }
+    if (added[name] !== undefined) added = without(added, name);
     onchange(next);
   }
 
+  /** Takes the text of a BIGINT or JSON field; only valid text changes the document. */
+  function setChecked(name: string, type: string, raw: string, error: string): void {
+    typed = { ...typed, [name]: raw };
+    setError(name, error);
+    if (error === "") set(name, type, raw);
+  }
+
   function setJson(name: string, raw: string): void {
+    let error = "";
     try {
       JSON.parse(raw);
-      const rest = { ...jsonErrors };
-      delete rest[name];
-      jsonErrors = rest;
     } catch {
-      jsonErrors = { ...jsonErrors, [name]: "Invalid JSON syntax." };
+      error = "Invalid JSON syntax.";
     }
-    set(name, "JSON", raw);
+    setChecked(name, "JSON", raw, error);
+  }
+
+  function setNumber(name: string, type: string, input: HTMLInputElement): void {
+    if (type.toUpperCase() !== "BIGINT") {
+      set(name, type, input.value);
+      return;
+    }
+    // A number input reports text it cannot read as an empty value.
+    const valid = !input.validity.badInput && /^(-?\d+)?$/.test(input.value.trim());
+    setChecked(name, type, input.value, valid ? "" : "Enter a whole number.");
   }
 
   function defaultFor(type: string): unknown {
@@ -167,22 +202,27 @@
           class={TEXTAREA}
           rows="4"
           {disabled}
-          aria-invalid={jsonErrors[name] ? true : undefined}
+          aria-invalid={errors[name] ? true : undefined}
+          aria-describedby={errors[name] ? `field-${name}-error` : undefined}
           value={display(name, type)}
           oninput={(e) => setJson(name, e.currentTarget.value)}
         ></textarea>
-        {#if jsonErrors[name]}
-          <p class="text-xs text-wax-fg" role="alert">{jsonErrors[name]}</p>
-        {/if}
       {:else}
-        <TextInput
-          id="field-{name}"
-          type={upper === "DOUBLE" || upper === "BIGINT" ? "number" : "text"}
-          step={upper === "DOUBLE" ? "any" : upper === "BIGINT" ? "1" : undefined}
-          {disabled}
-          value={display(name, type)}
-          oninput={(e: Event & { currentTarget: HTMLInputElement }) => set(name, type, e.currentTarget.value)}
-        />
+        {#key removals[name]}
+          <TextInput
+            id="field-{name}"
+            type={upper === "DOUBLE" || upper === "BIGINT" ? "number" : "text"}
+            step={upper === "DOUBLE" ? "any" : upper === "BIGINT" ? "1" : undefined}
+            {disabled}
+            aria-invalid={errors[name] ? true : undefined}
+            aria-describedby={errors[name] ? `field-${name}-error` : undefined}
+            value={display(name, type)}
+            oninput={(e: Event & { currentTarget: HTMLInputElement }) => setNumber(name, type, e.currentTarget)}
+          />
+        {/key}
+      {/if}
+      {#if errors[name]}
+        <p id="field-{name}-error" class="text-xs text-wax-fg" role="alert">{errors[name]}</p>
       {/if}
     </div>
   {/each}
