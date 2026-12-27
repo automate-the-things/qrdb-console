@@ -72,12 +72,17 @@
   /** Page title derived from the operation mode. */
   let pageTitle = $derived(isCreate ? "Create User" : "Edit User");
 
-  /** Databases the user has access to based on their selected roles. */
+  /**
+   * Databases the user has access to based on their selected roles. A
+   * permission without a database scope applies to every database; without
+   * any permission there is no access. Meaningless while rolesNote is set.
+   */
   let accessibleDatabases = $derived.by(() => {
     if (databases.length === 0) return [];
     const userPerms = availableRoles
       .filter((r) => selectedRoleIds.includes(r.id))
       .flatMap((r) => r.permissions);
+    if (userPerms.length === 0) return [];
     const hasWildcard = userPerms.some(
       (p) => p === "*" || p === "database:*" || p.startsWith("admin:"),
     );
@@ -592,22 +597,28 @@
     {#if databasesNote !== ""}
       <p class="text-sm" data-testid="user-databases-note">{databasesNote}</p>
     {:else if databases.length > 0}
-      <div class="card bg-base-200 shadow">
+      <div class="card bg-base-200 shadow" data-testid="user-database-access">
         <div class="card-body">
           <h3 class="card-title text-base">Database Access</h3>
-          <p class="text-base-content/70 text-sm">
-            Databases accessible through assigned roles.
-          </p>
-          <div class="flex flex-wrap gap-2 pt-2">
-            {#each accessibleDatabases as db (db.name)}
-              <span class="badge badge-lg badge-primary gap-1">
-                {db.name}
-              </span>
-            {/each}
-            {#if accessibleDatabases.length === 0}
-              <span class="text-base-content/50 text-sm">No database access.</span>
-            {/if}
-          </div>
+          {#if rolesNote !== ""}
+            <p class="text-sm" data-testid="user-database-access-unknown">
+              Database access is not known. {rolesNote}
+            </p>
+          {:else}
+            <p class="text-base-content/70 text-sm">
+              Databases accessible through assigned roles.
+            </p>
+            <div class="flex flex-wrap gap-2 pt-2">
+              {#each accessibleDatabases as db (db.name)}
+                <span class="badge badge-lg badge-primary gap-1">
+                  {db.name}
+                </span>
+              {/each}
+              {#if accessibleDatabases.length === 0}
+                <span class="text-base-content/50 text-sm">No database access.</span>
+              {/if}
+            </div>
+          {/if}
         </div>
       </div>
     {/if}

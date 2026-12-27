@@ -386,6 +386,49 @@ test.describe("Access forms in the caller's own tenant", () => {
     });
   });
 
+  test.describe("database access summary", () => {
+    const REFUSED = "rbac: list refused";
+
+    test.use({
+      mockState: {
+        ...secondLaunchEmbeddedState,
+        tenants: [{ id: OWN, name: "System" }],
+        callerTenant: OWN,
+        databases: [{ name: "orders", backend: "pebble", status: "open" }],
+      },
+    });
+
+    test("claims no access when only the role list is refused", async ({ page }) => {
+      await seed(page, "user", { username: "dana", tenant_id: OWN });
+      await openPage(page, "Users");
+      await injectError(page, "RoleBinding.List", REFUSED);
+      await openRecord(page, "dana");
+      const summary = page.getByTestId("user-database-access");
+      await expect(summary).toContainText("Database access is not known.");
+      await expect(summary).toContainText(REFUSED);
+      await expect(summary).not.toContainText("orders");
+    });
+
+    test("follows the permissions of the selected roles", async ({ page }) => {
+      await seed(page, "role", { name: "empty-role", tenantId: OWN, permissions: [] });
+      await seed(page, "role", { name: "reader", tenantId: OWN, permissions: ["kv:read"] });
+      await openPage(page, "Users");
+      await page.getByRole("button", { name: "Create User" }).click();
+      const summary = page.getByTestId("user-database-access");
+      await expect(summary).toContainText("No database access.");
+      await expect(summary).not.toContainText("orders");
+
+      await page.getByTestId("user-role-empty-role").check();
+      await expect(summary).toContainText("No database access.");
+      await expect(summary).not.toContainText("orders");
+
+      // A permission without a database scope applies to every database.
+      await page.getByTestId("user-role-reader").check();
+      await expect(summary).toContainText("orders");
+      await expect(summary).not.toContainText("No database access.");
+    });
+  });
+
   test.describe("clearing a stored value", () => {
     const CANNOT_CLEAR = "The server cannot clear this. Enter a value.";
 
