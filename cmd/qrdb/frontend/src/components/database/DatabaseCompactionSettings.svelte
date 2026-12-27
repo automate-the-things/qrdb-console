@@ -18,9 +18,28 @@
   the history newer than a period. The policy is read from the server when
   the section opens: the database list does not carry it. Save is refused
   until it was read, so it never replaces a policy the user has not seen.
+  A form opened while a save of the same database is under way waits for it.
 -->
+<script lang="ts" module>
+  import type { Client } from "@qrdb/sdk";
+
+  // The saves still under way, by client and database. They are kept here
+  // because a save outlives its form: a tab that is left and opened again is
+  // a new form, and must not offer the value the save is about to replace.
+  const pendingSaves = new WeakMap<Client, Map<string, Promise<void>>>();
+
+  function trackSave(client: Client, name: string, save: Promise<unknown>): void {
+    const saves = pendingSaves.get(client) ?? new Map<string, Promise<void>>();
+    pendingSaves.set(client, saves);
+    const settled = (): void => {
+      saves.delete(name);
+    };
+    saves.set(name, save.then(settled, settled));
+  }
+</script>
+
 <script lang="ts">
-  import type { Client, CompactionMode, DatabaseCompactionConfig, DatabaseInfo } from "@qrdb/sdk";
+  import type { CompactionMode, DatabaseCompactionConfig, DatabaseInfo } from "@qrdb/sdk";
   import { untrack } from "svelte";
   import { showToast } from "../../stores/toast.svelte.ts";
   import { Button, Field, Select, TextInput } from "../ui/index.ts";
@@ -51,6 +70,8 @@
   let outcome: Outcome = $state(null);
 
   let reading = $state(true);
+  // An earlier save of this database is under way; the read waits for it.
+  let waiting = $state(false);
   // Why the policy could not be read; "" once a read succeeds.
   let readError = $state("");
   let locked = $derived(reading || readError !== "" || saving);
@@ -74,6 +95,13 @@
     saving = false;
     outcome = null;
     fill(undefined);
+    const pending = pendingSaves.get(from)?.get(name);
+    waiting = pending !== undefined;
+    if (pending !== undefined) {
+      await pending;
+      if (read !== latestRead) return;
+      waiting = false;
+    }
     try {
       const db = await from.database.get(name);
       if (read !== latestRead) return;
@@ -103,6 +131,7 @@
   });
 
   let error = $derived.by((): string => {
+    if (waiting) return "A save of this policy is still under way.";
     if (reading) return "Reading the current policy.";
     if (readError !== "") return readError;
     if (mode === "revision" && !isIntAtLeast(revisions, 1)) {
@@ -128,9 +157,11 @@
     }
     try {
       saving = true;
-      const db = policy === undefined
-        ? await client.database.updateCompaction(name)
-        : await client.database.updateCompaction(name, policy);
+      const request = policy === undefined
+        ? client.database.updateCompaction(name)
+        : client.database.updateCompaction(name, policy);
+      trackSave(client, name, request);
+      const db = await request;
       if (read !== latestRead) {
         // The form was left or shows another database: onUpdated would put
         // this one in the open one's place.

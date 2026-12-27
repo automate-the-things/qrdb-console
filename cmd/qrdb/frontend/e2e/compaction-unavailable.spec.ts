@@ -190,6 +190,40 @@ async function storedPolicy(page: Page): Promise<unknown> {
   }, DB_NAME);
 }
 
+/** Saves 7 revisions on the test database, and holds that save. */
+async function startHeldSave(page: Page): Promise<Locator> {
+  const section = await openSettings(page, DB_NAME);
+  await expectStoredPolicyShown(section);
+  await control(page, { heldSaves: [DB_NAME] });
+  await section.getByLabel("Revisions to keep").fill("7");
+  await saveButton(section).click();
+  await expect(saveButton(section)).toBeDisabled();
+  return section;
+}
+
+/** Lets the held save go through, or fail. */
+async function endHeldSave(page: Page, fails: boolean): Promise<void> {
+  if (fails) await injectError(page, "DatabaseBinding.UpdateCompaction", "policy refused");
+  await control(page, { heldSaves: [] });
+  await expect.poll(() => answered(page, "savesAnswered")).toContain(DB_NAME);
+}
+
+/** The reopened form says why it waits, and offers no Save. */
+async function expectWaitsForSave(page: Page, section: Locator): Promise<void> {
+  await expect(section.getByText("A save of this policy is still under way.")).toBeVisible();
+  await expect(saveButton(section)).toBeDisabled();
+  expect(await answered(page, "savesAnswered")).not.toContain(DB_NAME);
+}
+
+/** The form shows what the server holds once the save is over. */
+async function expectPolicyAfterSave(page: Page, section: Locator, failed: boolean): Promise<void> {
+  const keep = failed ? 5 : 7;
+  await expect(section.getByRole("combobox")).toHaveValue("revision");
+  await expect(section.getByLabel("Revisions to keep")).toHaveValue(String(keep));
+  await expect(saveButton(section)).toBeEnabled();
+  expect(await storedPolicy(page)).toEqual({ mode: "revision", retainRevisions: keep });
+}
+
 test.describe("Database settings - the compaction policy the server holds", () => {
   test.use({ mockState: state });
 
@@ -295,6 +329,35 @@ test.describe("Database settings - the compaction policy the server holds", () =
       await saveButton(section).click();
       await expect(section.getByTestId("outcome-success")).toBeVisible();
       await expect.poll(() => answered(page, "savesAnswered")).toEqual([DB_NAME, OTHER_DB]);
+    });
+
+    test(`back on a database whose save is under way, the form waits until it ${fails ? "fails" : "ends"}`, async ({ page }) => {
+      await startHeldSave(page);
+
+      // Another database does not wait for it.
+      const other = await moveSettingsTo(page, DB_NAME, OTHER_DB);
+      await expect(other.getByLabel("Retention period")).toHaveValue("24h");
+      await saveButton(other).click();
+      await expect(other.getByTestId("outcome-success")).toBeVisible();
+      expect(await answered(page, "savesAnswered")).toEqual([OTHER_DB]);
+
+      const section = await moveSettingsTo(page, OTHER_DB, DB_NAME);
+      await expectWaitsForSave(page, section);
+      await endHeldSave(page, fails);
+      await expectPolicyAfterSave(page, section, fails);
+    });
+
+    test(`a tab opened again during a save waits until it ${fails ? "fails" : "ends"}`, async ({ page }) => {
+      const left = await startHeldSave(page);
+      const tabs = page.locator("main");
+      await tabs.getByRole("tab", { name: "Data", exact: true }).click();
+      await expect(left).toHaveCount(0);
+      await tabs.getByRole("tab", { name: "Settings" }).click();
+
+      const section = tabs.getByTestId("db-settings-compaction");
+      await expectWaitsForSave(page, section);
+      await endHeldSave(page, fails);
+      await expectPolicyAfterSave(page, section, fails);
     });
   }
 });
