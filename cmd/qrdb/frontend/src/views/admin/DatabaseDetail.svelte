@@ -31,7 +31,12 @@
   import DatabaseEtcdSettings from "../../components/database/DatabaseEtcdSettings.svelte";
   import DatabaseSealControls from "../../components/database/DatabaseSealControls.svelte";
 
-  let { client, databaseName, onBack }: { client: Client; databaseName: string; onBack: () => void } = $props();
+  let {
+    client,
+    databaseName,
+    onBack,
+    onDropped,
+  }: { client: Client; databaseName: string; onBack: () => void; onDropped: (name: string) => void } = $props();
 
   const STATUS_TONES: Record<string, Tone> = { open: "ok", closed: "warn", error: "danger" };
 
@@ -84,7 +89,7 @@
       removeDatabase(databaseName);
       showToast("success", `Database "${databaseName}" dropped`);
       confirmDrop = false;
-      onBack();
+      onDropped(databaseName);
     } catch (err: unknown) {
       showToast("error", errMessage(err, "Failed to drop database"));
     } finally {

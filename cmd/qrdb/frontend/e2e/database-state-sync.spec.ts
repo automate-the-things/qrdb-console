@@ -101,6 +101,18 @@ test.describe("Database state shared with the navigation and the workspace", () 
     await expect(page.locator("main").getByText("Database Not Found")).toBeVisible({ timeout: LOAD_TIMEOUT });
   });
 
+  test("a dropped database leaves the list when the list cannot be read again", async ({ page }) => {
+    await openApp(page);
+    await openDetail(page, "orders");
+    await injectError(page, "DatabaseBinding.List", "list refused");
+    await drop(page);
+
+    await expect(page.getByTestId("database-list-error")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    const table = page.getByTestId("database-table");
+    await expect(table.getByText("stock", { exact: true })).toBeVisible();
+    await expect(table.getByText("orders", { exact: true })).toHaveCount(0);
+  });
+
   test("a database whose drop is refused stays in the rail", async ({ page }) => {
     await openApp(page);
     await openDetail(page, "orders");
