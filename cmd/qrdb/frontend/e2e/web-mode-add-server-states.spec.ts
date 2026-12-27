@@ -68,6 +68,23 @@ async function mockSecond(
   });
 }
 
+/**
+ * Counts the activations the page makes: each one saves the active server's
+ * ID. Call it before the page loads; the result reads the count so far.
+ */
+async function countActivations(page: Page): Promise<() => Promise<number>> {
+  await page.addInitScript((key) => {
+    const w = window as unknown as { activations: number };
+    w.activations = 0;
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k: string, v: string): void {
+      if (k === key && v !== "self") w.activations += 1;
+      setItem.call(this, k, v);
+    };
+  }, ACTIVE_KEY);
+  return () => page.evaluate(() => (window as unknown as { activations: number }).activations);
+}
+
 /** Loads the shell and adds SECOND through the Add Server form. */
 async function addSecond(page: Page): Promise<void> {
   await page.goto("/");
@@ -82,6 +99,7 @@ async function addSecond(page: Page): Promise<void> {
 }
 
 test("adding a sealed server activates it and opens its Seal Manager", async ({ page }) => {
+  const activations = await countActivations(page);
   await mockSecond(page, true);
   await addSecond(page);
 
@@ -91,6 +109,7 @@ test("adding a sealed server activates it and opens its Seal Manager", async ({ 
   await expect(crumbs.getByText("Seal Manager")).toBeVisible({ timeout: LOAD_TIMEOUT });
   await expect(page.getByText("Server is sealed. Use Seal Manager to unseal.")).toBeVisible();
   await expect(page.getByTestId("workspace-not-connected")).toHaveCount(0);
+  expect(await activations()).toBe(1);
   // The activation is saved, so a reload returns to the same server.
   expect(await page.evaluate((k) => localStorage.getItem(k), ACTIVE_KEY)).not.toBe("self");
 });
@@ -109,6 +128,7 @@ test("adding a server that was never initialized names the init command, not an 
 });
 
 test("a server that seals between the connect and its activation opens its Seal Manager", async ({ page }) => {
+  const activations = await countActivations(page);
   await mockSecond(page, false, true, "sealed");
   await addSecond(page);
 
@@ -117,6 +137,7 @@ test("a server that seals between the connect and its activation opens its Seal 
   const crumbs = page.locator(".breadcrumbs");
   await expect(crumbs.getByText("Second")).toBeVisible();
   await expect(crumbs.getByText("Seal Manager")).toBeVisible();
+  expect(await activations()).toBe(1);
 });
 
 test("a server lost between the connect and its activation keeps the form open with the error", async ({ page }) => {
@@ -126,6 +147,32 @@ test("a server lost between the connect and its activation keeps the form open w
   const form = page.locator(".modal-box").getByTestId("add-server-form");
   await expect(form.getByRole("alert")).toHaveText("Unreachable", { timeout: LOAD_TIMEOUT });
   await expect(form.locator("#ext-address")).toHaveValue(SECOND);
+});
+
+test("a sealed server lost before its activation keeps the form open with the error", async ({ page }) => {
+  await mockSecond(page, true, true, "unreachable");
+  await addSecond(page);
+
+  const form = page.locator(".modal-box").getByTestId("add-server-form");
+  await expect(form.getByRole("alert")).toHaveText("Unreachable", { timeout: LOAD_TIMEOUT });
+  await expect(form.locator("#ext-address")).toHaveValue(SECOND);
+  await expect(page.getByText("Server is sealed. Use Seal Manager to unseal.")).toHaveCount(0);
+});
+
+test("connecting a saved sealed server that is lost before its activation reports the error", async ({ page }) => {
+  await mockSecond(page, true, true, "unreachable");
+  await page.addInitScript((address) => {
+    const profile = { id: "second", name: "Second", type: "external", external: { transport: "rest", address } };
+    localStorage.setItem("qrdb:profiles:v1", JSON.stringify([profile]));
+  }, SECOND);
+  await page.goto("/");
+  await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await page.locator("aside").getByTitle("Add server").first().click();
+  const card = page.locator(".modal-box").getByTestId("connection-profile").filter({ hasText: SECOND });
+  await card.getByRole("button", { name: "Connect", exact: true }).click();
+
+  await expect(page.locator(".toast").getByText("Unreachable")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(page.getByText("Server is sealed. Use Seal Manager to unseal.")).toHaveCount(0);
 });
 
 test("adding a connected server opens its dashboard", async ({ page }) => {

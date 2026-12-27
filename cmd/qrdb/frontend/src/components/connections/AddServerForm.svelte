@@ -20,10 +20,8 @@
   import { AlertCircle } from "@lucide/svelte";
   import { Button, Field, Select, TextInput } from "../ui/index.ts";
   import {
-    connectProfile,
-    connManagerStore,
+    connectAndActivate,
     saveProfile,
-    setActiveProfile,
   } from "$stores/connection-manager.svelte.ts";
   import type {
     ConnectionProfile,
@@ -92,12 +90,7 @@
         createdAt: new Date().toISOString(),
       };
       await saveProfile(client, profile);
-      let state = await connectProfile(client, profile.id);
-      if (state.status === "connected") {
-        // The activation probes the server again; what it stored is newer.
-        await setActiveProfile(client, profile.id);
-        state = connManagerStore.states.get(profile.id) ?? state;
-      }
+      const state = await connectAndActivate(client, profile.id);
       if (state.status === "connected" || state.status === "needs-init" || state.status === "sealed") {
         onclose();
         onConnect(state);

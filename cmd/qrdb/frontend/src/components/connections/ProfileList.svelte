@@ -23,7 +23,7 @@
   import type { Tone } from "../ui/types.ts";
   import {
     connManagerStore,
-    connectProfile,
+    connectAndActivate,
     deleteProfile,
     disconnectProfile,
     setActiveProfile,
@@ -84,9 +84,7 @@
 
   async function handleConnect(profileId: string): Promise<void> {
     try {
-      const state = await connectProfile(client, profileId);
-      if (state.status === "connected") await setActiveProfile(client, profileId);
-      onConnect(state);
+      onConnect(await connectAndActivate(client, profileId));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Connection failed";
       const errState: ConnectionState = {
@@ -109,10 +107,10 @@
   }
 
   async function handleOpen(profile: ConnectionProfile): Promise<void> {
-    const state = stateFor(profile.id);
-    if (state.status !== "connected") return;
+    if (stateFor(profile.id).status !== "connected") return;
     await setActiveProfile(client, profile.id);
-    onConnect(state);
+    // The activation reads the server again: hand on what it found.
+    onConnect(stateFor(profile.id));
   }
 
   function confirmDelete(profileId: string): void {

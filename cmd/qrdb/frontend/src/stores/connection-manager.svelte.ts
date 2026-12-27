@@ -1065,6 +1065,25 @@ export async function setActiveProfile(
 }
 
 /**
+ * Connects a profile and makes it the active one when its server answers
+ * connected or, in web mode, sealed: the switch left the previous server
+ * disconnected, so the sealed one is activated to keep its Seal Manager
+ * reachable.
+ *
+ * @returns The state to act on. The activation reads the server again, so it
+ *   is what the activation found, not the first answer.
+ */
+export async function connectAndActivate(
+    client: Client,
+    profileId: string,
+): Promise<ConnectionState> {
+    const first = await connectProfile(client, profileId);
+    if (first.status !== 'connected' && (isDesktop() || first.status !== 'sealed')) return first;
+    await setActiveProfile(client, profileId);
+    return connManagerStore.states.get(profileId) ?? first;
+}
+
+/**
  * markProfileActive records profileId as the active profile in local state:
  * the active id, its lastUsed timestamp and its server topology metadata.
  */

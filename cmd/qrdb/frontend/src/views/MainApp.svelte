@@ -53,7 +53,7 @@
   import {
     connManagerStore,
     loadProfiles,
-    connectProfile,
+    connectAndActivate,
     disconnectProfile,
     setActiveProfile,
     isMultiNodeServer,
@@ -323,9 +323,8 @@
 
   async function handleConnect(profileId: string): Promise<void> {
     try {
-      const state = await connectProfile(client, profileId);
+      const state = await connectAndActivate(client, profileId);
       if (state.status === 'connected') {
-        await setActiveProfile(client, profileId);
         await loadDatabases();
         await loadMetadata();
         expandServer(profileId);
@@ -341,10 +340,8 @@
   /** Reports a connect that ended sealed, uninitialized or failed. */
   async function handleNotConnected(profileId: string, state: ConnectionState): Promise<void> {
     if (state.status === 'sealed') {
-      // Web mode: the switch left the previous profile disconnected, so
-      // activate the sealed server to keep its Seal Manager reachable. It
-      // cannot list databases: its list is empty and owned by it.
-      if (!isDesktop()) await setActiveProfile(client, profileId);
+      // Web mode: connectAndActivate made the sealed server the active one.
+      // It cannot list databases: its list is empty and owned by it.
       if (!isDesktop() && connManagerStore.activeProfileId === profileId) {
         setDatabases([], profileId);
         expandServer(profileId);
@@ -385,14 +382,18 @@
   async function handleAddServerComplete(state: ConnectionState): Promise<void> {
     showAddServerModal = false;
     await loadProfiles(client, connManagerStore.activeProfileId);
-    if (state.status === 'connected') {
+    // The reload read the active server again: what it found is newer. A
+    // server that was not activated keeps the state its connect ended in.
+    const { profileId } = state;
+    const active = !isDesktop() && connManagerStore.activeProfileId === profileId;
+    const newest = (active ? connManagerStore.states.get(profileId) : undefined) ?? state;
+    if (newest.status === 'connected') {
       await loadDatabases();
       await loadMetadata();
-      expandServer(state.profileId);
-      navigateToAdmin(state.profileId, 'dashboard');
+      expandServer(profileId);
+      navigateToAdmin(profileId, 'dashboard');
     } else {
-      // After loadProfiles, which resets the active profile and the states.
-      await handleNotConnected(state.profileId, state);
+      await handleNotConnected(profileId, newest);
     }
   }
 
