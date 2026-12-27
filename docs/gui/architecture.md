@@ -1,6 +1,6 @@
 # Web UI architecture
 
-> **Status: NORMATIVE** · Scope: qrdb-console · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: qrdb-console · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The console is the graphical front end of qrdb: an encrypted, multi-tenant
@@ -165,8 +165,9 @@ and Settings.
 - The server decides every permission. Hiding a page is a convenience, not a
   control.
 - A browser authenticates with an mTLS client certificate in the TLS
-  handshake. The console never sees that private key, and has no login form.
-- SDK calls that carry a secret refuse an origin that is not https.
+  handshake. The browser never gives the console that private key, and the
+  console has no login form.
+- SDK calls that send a secret refuse an origin that is not https.
 - Redeeming an invitation in a browser always goes to the server that served
   the page, so the token and the certificate request reach no other server.
 
