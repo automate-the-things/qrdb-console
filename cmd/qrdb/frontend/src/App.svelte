@@ -39,7 +39,7 @@
    *   unseal        - Connected server is sealed. A passphrase barrier is
    *                   unsealed here; a Shamir barrier opens through a quorum
    *                   of its share holders, who submit from the CLI or the
-   *                   desktop app, and this screen waits for them.
+   *                   desktop app, and this screen polls until they have.
    *   held          - Node barrier unsealed, but a cluster seal holds the node
    *                   (status refused with 503 SEALED). The Seal Manager is
    *                   shown alone and offers the cluster unseal.
@@ -75,6 +75,18 @@
     sealStatus !== null &&
       (sealStatus.strategy === "shamir" || sealStatus.sharesRequired > 0),
   );
+
+  /**
+   * Whether the sealed server names no strategy, as qrdbd does while sealed.
+   * The screen then offers the passphrase and the share-holder instructions
+   * both, since it cannot know which applies.
+   */
+  let unsealStrategyUnknown = $derived(
+    sealStatus !== null && !unsealIsShamir && sealStatus.strategy === "",
+  );
+
+  /** How often the unseal screen reads the seal status (as the Seal Manager). */
+  const UNSEAL_POLL_MS = 5000;
 
   // ---------------------------------------------------------------------------
   // Initialization
@@ -258,6 +270,44 @@
     }
   }
 
+  /**
+   * Whether the server has left the state the unseal screen is for: it is
+   * unsealed, or it refuses the status read in a way initialize() routes (a
+   * cluster hold, 401 or 403). Any other failure is left to the next poll.
+   */
+  async function sealedStateEnded(sdk: Client): Promise<boolean> {
+    try {
+      return !(await sdk.seal.status()).sealed;
+    } catch (err: unknown) {
+      return isClusterHeldError(err) || isAuthRefusal(err) || isStatusForbidden(err);
+    }
+  }
+
+  /**
+   * Polls while the unseal screen is shown, one read at a time and never
+   * during a passphrase submit. The answer is not stored: the screen, and a
+   * passphrase being typed, stay untouched until there is a reason to leave.
+   */
+  $effect(() => {
+    if (appState !== "unseal" || client === null) return;
+    const sdk = client;
+    let shown = true;
+    let reading = false;
+    const poll = async (): Promise<void> => {
+      if (reading || unsealSubmitting) return;
+      reading = true;
+      const ended = await sealedStateEnded(sdk);
+      reading = false;
+      // Check again or a submit may have taken over while the read ran.
+      if (ended && shown && !unsealSubmitting) await initialize();
+    };
+    const timer = setInterval(() => void poll(), UNSEAL_POLL_MS);
+    return () => {
+      shown = false;
+      clearInterval(timer);
+    };
+  });
+
   // ---------------------------------------------------------------------------
   // Lifecycle
   // ---------------------------------------------------------------------------
@@ -295,26 +345,7 @@
           </p>
         </div>
 
-        {#if unsealIsShamir}
-          <!-- A Shamir barrier opens through a holder quorum. Holders claim
-               and submit with their own keys, which never enter this page. -->
-          <div class="mt-4 space-y-3 text-sm">
-            {#if sealStatus !== null && sealStatus.sharesRequired > 0}
-              <p class="text-base-content/80">
-                Unsealing needs <span class="font-mono">{sealStatus.sharesRequired}</span>
-                of <span class="font-mono">{sealStatus.sharesTotal}</span> share holders.
-              </p>
-            {/if}
-            <p class="text-base-content/60">
-              Each holder submits from the qrdb CLI
-              (<code class="font-mono">qrdb barrier quorum submit --op unseal</code>)
-              or the desktop app. This page continues once the quorum is met.
-            </p>
-            <button class="btn btn-outline btn-block" onclick={initialize}>
-              Check again
-            </button>
-          </div>
-        {:else}
+        {#if !unsealIsShamir}
           <!-- Passphrase input -->
           <form
             class="mt-4 space-y-3"
@@ -355,6 +386,36 @@
               Unseal
             </button>
           </form>
+        {/if}
+
+        {#if unsealIsShamir || unsealStrategyUnknown}
+          <!-- A Shamir barrier opens through a holder quorum. Holders claim
+               and submit with their own keys, which never enter this page. -->
+          <div class="mt-4 space-y-3 text-sm">
+            {#if sealStatus !== null && sealStatus.sharesRequired > 0}
+              <p class="text-base-content/80">
+                Unsealing needs <span class="font-mono">{sealStatus.sharesRequired}</span>
+                of <span class="font-mono">{sealStatus.sharesTotal}</span> share holders.
+              </p>
+            {/if}
+            {#if unsealStrategyUnknown}
+              <p class="text-base-content/80">
+                If share holders hold this barrier, no passphrase is needed here.
+              </p>
+            {/if}
+            <p class="text-base-content/60">
+              Each holder submits from the qrdb CLI
+              (<code class="font-mono">qrdb barrier quorum submit --op unseal</code>)
+              or the desktop app. This page continues once the quorum is met.
+            </p>
+            <button
+              class="btn btn-outline btn-block"
+              onclick={initialize}
+              disabled={unsealSubmitting}
+            >
+              Check again
+            </button>
+          </div>
         {/if}
       </div>
     </div>

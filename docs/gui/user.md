@@ -71,8 +71,9 @@ A sealed server cannot read its data.
 - **Passphrase**: enter it on the unseal screen or in **Seal Manager**.
 - **Shamir**: the share holders each submit their share with
   `qrdb barrier quorum submit --op unseal`, naming their user name, envelope
-  file and key. The unseal screen shows how many holders are needed. Choose
-  **Check again** when they have submitted.
+  file and key. The unseal screen shows how many holders are needed when the
+  server reports it, and continues by itself within a few seconds once enough
+  have submitted. **Check again** checks at once.
 
 A sealed server does not serve the web UI, so reloading its page fails until it
 is unsealed.
