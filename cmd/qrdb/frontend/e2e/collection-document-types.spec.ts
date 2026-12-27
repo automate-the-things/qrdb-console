@@ -258,6 +258,15 @@ test.describe("Document field types", () => {
     await expect.poll(() => updated(page)).toEqual([{ price: 2.5 }]);
   });
 
+  test("a DOUBLE the schema does not name stays one while it is retyped", async ({ page }) => {
+    const sheet = await openEditSheet(page, { price: 1.5 });
+    // Typed a key at a time, the text is "2" on the way to "2.5".
+    await retype(sheet.locator("#field-price"), "2.5");
+    await expect(sheet.getByRole("alert")).toHaveCount(0);
+    await saveButton(sheet).click();
+    await expect.poll(() => updated(page)).toEqual([{ price: 2.5 }]);
+  });
+
   const changedNumbers: { literal: string; text: string }[] = [
     { literal: "9007199254740993", text: '{"id": 9007199254740993}' },
     { literal: "-9007199254740993", text: '[{"deep": [1, -9007199254740993]}]' },
