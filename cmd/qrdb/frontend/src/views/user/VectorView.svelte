@@ -65,6 +65,13 @@
 
   let tab = $state("browse");
   let namespaces: string[] = $state([]);
+  /** How many namespaces the server has, when its answer says so. */
+  let namespaceTotal = $state(0);
+  let namespacesFailed = $state(false);
+  /** Counts the namespace loads: an answer applies only while its load is the newest. */
+  let namespacesGen = 0;
+  /** The client the listed namespaces came from: each database has its own. */
+  let namespacesSource: typeof vector = null;
   let selected = $state("");
   let info: NamespaceInfoView | null = $state(null);
   let loading = $state(false);
@@ -87,17 +94,33 @@
   let infoGen = 0;
 
   async function loadNamespaces(): Promise<void> {
-    if (vector === null) return;
+    const source = vector;
+    if (source === null) return;
+    const g = ++namespacesGen;
     loading = true;
     try {
-      const resp = await vector.listNamespaces({});
+      const resp = await source.listNamespaces({});
+      if (g !== namespacesGen) return;
       namespaces = resp.namespaces.map((ns) =>
         typeof ns === "string" ? ns : String((ns as unknown as Record<string, unknown>).namespace ?? JSON.stringify(ns)),
       );
+      // The server lists its first 100 and counts them all; the SDK's type
+      // does not declare the count.
+      const counted = resp as unknown as Record<string, unknown>;
+      namespaceTotal = Number(counted.totalCount ?? counted.total_count ?? 0);
+      namespacesSource = source;
+      namespacesFailed = false;
     } catch (err: unknown) {
+      if (g !== namespacesGen) return;
       showToast("error", errMessage(err));
+      // The old list stays only for the database it came from.
+      if (namespacesSource !== source) {
+        namespaces = [];
+        namespaceTotal = 0;
+      }
+      namespacesFailed = true;
     } finally {
-      loading = false;
+      if (g === namespacesGen) loading = false;
     }
   }
 
@@ -242,6 +265,15 @@
       {/if}
     </div>
 
+    {#if namespaceTotal > namespaces.length}
+      <p class="text-sm text-lichen" role="status">
+        The first {namespaces.length} namespaces are listed. The server has {namespaceTotal}.
+      </p>
+    {/if}
+    {#if namespacesFailed && namespaces.length > 0}
+      <p class="text-sm text-lichen" role="status">Could not refresh the namespaces. This is the last list that loaded.</p>
+    {/if}
+
     {#if selected !== "" && info !== null}
       <dl class="grid grid-cols-2 gap-4 rounded-lg border border-pewter bg-felt p-4 md:grid-cols-4" data-testid="vector-namespace-info">
         <div>
@@ -276,7 +308,15 @@
               data-testid="vector-namespace-table"
             >
               {#snippet empty()}
-                {#if !loading}
+                {#if namespacesFailed}
+                  <EmptyState
+                    icon={Hexagon}
+                    title="Could not load namespaces"
+                    description="The server did not return the list, so it is not known which namespaces exist."
+                    actionLabel="Retry"
+                    onaction={() => void loadNamespaces()}
+                  />
+                {:else if !loading}
                   <EmptyState
                     icon={Hexagon}
                     title="No namespaces found"
