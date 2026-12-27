@@ -180,7 +180,11 @@
   $effect(() => {
     void loadLocks();
     if (!autoRefresh) return;
-    const timer = setInterval(() => void loadLocks(), 3000);
+    // A tick waits for a pending read: a newer one would drop its answer, and
+    // a server slower than the period would never update the list.
+    const timer = setInterval(() => {
+      if (!loading) void loadLocks();
+    }, 3000);
     return () => clearInterval(timer);
   });
 </script>
