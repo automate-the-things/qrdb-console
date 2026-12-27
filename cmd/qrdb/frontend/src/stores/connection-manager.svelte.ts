@@ -23,7 +23,7 @@
  * tab can manage multiple qrdbd servers without any desktop dependency.
  */
 
-import type { Client } from "@qrdb/sdk";
+import type { Client, ImbalanceReport, PeersResponse } from "@qrdb/sdk";
 import { isDesktop, TransportError } from "@qrdb/sdk";
 import { isEmbeddingServiceAbsent } from "../lib/embeddingService.ts";
 
@@ -439,17 +439,23 @@ function refusedViewsOf(
  * cluster would always present the standalone UI. We derive the mode from the
  * live topology: a server whose topology loads with at least one replica is
  * "raft", so a single-node Raft server still exposes the Cluster surfaces
- * (minting its first join token is how it grows). Only a server with no
- * readable topology (a minimal embeddable server, forbidden or unreachable)
- * resolves to "standalone". The database wizard keys its multi-node steps on
- * the node count, not on this mode (see isMultiNodeServer).
+ * (minting its first join token is how it grows). A caller refused the
+ * topology may still read the peers or the rebalance report, and either one
+ * shows a Raft server too (see clusterReadAnswered); that answer comes later,
+ * in `clusterAnswered`, so the connect does not wait for it. The database wizard
+ * keys its multi-node steps on the node count, not on this mode (see
+ * isMultiNodeServer).
  *
  * @returns The detected mode and the distinct cluster node count (0 when the
  *   topology could not be read).
  */
-async function detectWebServerMode(
-    client: Client,
-): Promise<{ serverMode: 'standalone' | 'raft'; nodeCount: number; topologyRefused: boolean; refusedViews: Promise<string[]> }> {
+async function detectWebServerMode(client: Client): Promise<{
+    serverMode: 'standalone' | 'raft';
+    nodeCount: number;
+    topologyRefused: boolean;
+    refusedViews: Promise<string[]>;
+    clusterAnswered: Promise<boolean>;
+}> {
     let serverMode: 'standalone' | 'raft' = 'standalone';
     let nodeCount = 0;
     let topologyRefused = false;
@@ -460,6 +466,7 @@ async function detectWebServerMode(
     // view's own read route: a refusal (403) hides that view; any other
     // error keeps it, so the view shows its own error.
     const refusedViews = settled.then((results) => refusedViewsOf(probes, results));
+    const clusterAnswered = settled.then((results) => clusterReadAnswered(probes, results));
     try {
         const topology = await client.admin.getTopology();
         const replicaIds = new Set<string>();
@@ -475,7 +482,24 @@ async function detectWebServerMode(
         // unreachable → treat as standalone; cluster surfaces stay hidden.
         if (isRefused(err)) topologyRefused = true;
     }
-    return { serverMode, nodeCount, topologyRefused, refusedViews };
+    return { serverMode, nodeCount, topologyRefused, refusedViews, clusterAnswered };
+}
+
+/**
+ * Whether the peers or the rebalance report read answered with at least one
+ * shard or node, which only a Raft server does.
+ */
+function clusterReadAnswered(
+    probes: ReadonlyArray<readonly [string, unknown]>,
+    results: ReadonlyArray<PromiseSettledResult<unknown>>,
+): boolean {
+    return results.some((r, i) => {
+        if (r.status !== 'fulfilled') return false;
+        const view = probes[i]![0];
+        if (view === 'cluster') return ((r.value as Partial<PeersResponse>).shards ?? []).length > 0;
+        if (view === 'rebalance') return ((r.value as Partial<ImbalanceReport>).nodes ?? []).length > 0;
+        return false;
+    });
 }
 
 /**
@@ -639,13 +663,11 @@ export function isMultiNodeServer(): boolean {
  * reloads without re-probing being strictly required.
  */
 async function applyWebServerMode(client: Client, profileId: string): Promise<void> {
-    const { serverMode, nodeCount, topologyRefused, refusedViews } = await detectWebServerMode(client);
+    const { serverMode, nodeCount, topologyRefused, refusedViews, clusterAnswered } = await detectWebServerMode(client);
     const generation = (viewProbeGeneration.get(profileId) ?? 0) + 1;
     viewProbeGeneration.set(profileId, generation);
     const topologyViews = topologyRefused ? ['topology'] : [];
-    connManagerStore.profiles = connManagerStore.profiles.map((p) =>
-        p.id === profileId ? { ...p, serverMode, clusterNodeCount: nodeCount } : p,
-    );
+    recordServerMode(profileId, serverMode, nodeCount);
     // Views refused by an earlier probe stay hidden until this probe settles.
     // With no earlier probe, the caller holds no admin view until this one
     // settles (see hasAdminViews): a plain user is never shown the admin
@@ -656,23 +678,37 @@ async function applyWebServerMode(client: Client, profileId: string): Promise<vo
         ...connManagerStore.refusedAdminViews,
         [profileId]: [...topologyViews, ...earlierViews, ...pending],
     };
-    if (connManagerStore.activeProfileId === profileId) {
-        connManagerStore.activeServerMode = serverMode;
-        connManagerStore.activeClusterNodeCount = nodeCount;
-    }
     // The view probes settle later; only the newest probe of a profile applies.
-    void refusedViews.then((views) => {
+    void Promise.all([refusedViews, clusterAnswered]).then(async ([views, answered]) => {
         if (viewProbeGeneration.get(profileId) !== generation) return;
+        // Neither read counts the nodes as the topology does, so the count
+        // stays as recorded: 0, unknown.
+        const isRaft = topologyRefused && answered;
+        if (isRaft) recordServerMode(profileId, 'raft', nodeCount);
         connManagerStore.refusedAdminViews = {
             ...connManagerStore.refusedAdminViews,
             [profileId]: [...topologyViews, ...views],
         };
+        if (isRaft) await persistServerMode(client);
     });
-    await persistence.save(client, connManagerStore.profiles).catch(() => {
-        // Persistence is best-effort; the in-memory mode is what the UI reads.
-    });
+    await persistServerMode(client);
 }
 
+/** Records a profile's mode and node count, and the active fields when it is the active one. */
+function recordServerMode(profileId: string, serverMode: 'standalone' | 'raft', nodeCount: number): void {
+    connManagerStore.profiles = connManagerStore.profiles.map((p) =>
+        p.id === profileId ? { ...p, serverMode, clusterNodeCount: nodeCount } : p,
+    );
+    if (connManagerStore.activeProfileId === profileId) {
+        connManagerStore.activeServerMode = serverMode;
+        connManagerStore.activeClusterNodeCount = nodeCount;
+    }
+}
+
+/** Saves the recorded modes. Best-effort: the in-memory mode is what the UI reads. */
+async function persistServerMode(client: Client): Promise<void> {
+    await persistence.save(client, connManagerStore.profiles).catch(() => undefined);
+}
 
 /**
  * Desktop: probe each admin view's read route on the active connection and
