@@ -159,6 +159,76 @@ test.describe("Rebalance page", () => {
     await clearError(page, "RebalanceBinding.GetShardStats");
   });
 
+  test("a Generate that fails drops the older plan", async ({ page }) => {
+    await navigateToRebalance(page);
+    await generatePlan(page);
+
+    await injectError(page, "RebalanceBinding.CreatePlan", "no quorum for a plan");
+    await page.getByTestId("rebalance-generate").click();
+    await expect(page.getByText("no quorum for a plan.")).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByTestId("rebalance-plan-summary")).toHaveCount(0);
+    await expect(page.getByTestId("rebalance-execute")).toHaveCount(0);
+    await clearError(page, "RebalanceBinding.CreatePlan");
+  });
+
+  for (const [label, value] of [
+    ["Max moves", "5"],
+    ["Target balance", "0.2"],
+  ] as const) {
+    test(`an edit of ${label} drops the plan`, async ({ page }) => {
+      await navigateToRebalance(page);
+      await generatePlan(page);
+
+      await page.getByLabel(label).fill(value);
+      await expect(page.getByTestId("rebalance-plan-summary")).toHaveCount(0);
+      await expect(page.getByTestId("rebalance-execute")).toHaveCount(0);
+    });
+  }
+
+  test("a refused Generate drops the older plan", async ({ page }) => {
+    await navigateToRebalance(page);
+    await generatePlan(page);
+
+    await page.getByLabel("Target balance").fill("2");
+    await page.getByTestId("rebalance-generate").click();
+    await expect(page.getByText("Enter at least 1 move, and a target balance from 0 to 1.")).toBeVisible();
+    await expect(page.getByTestId("rebalance-plan-summary")).toHaveCount(0);
+    await expect(page.getByTestId("rebalance-execute")).toHaveCount(0);
+  });
+
+  test("a plan that arrives after the form changed is dropped", async ({ page }) => {
+    await navigateToRebalance(page);
+    // The mock cannot hold CreatePlan, so the spec wraps it.
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        go: { main: { RebalanceBinding: { CreatePlan: (req: unknown) => Promise<unknown> } } };
+        __RELEASE_PLAN__?: () => void;
+      };
+      const binding = w.go.main.RebalanceBinding;
+      const answer = binding.CreatePlan.bind(binding);
+      const gate = new Promise<void>((resolve) => (w.__RELEASE_PLAN__ = resolve));
+      binding.CreatePlan = async (req: unknown) => {
+        await gate;
+        return answer(req);
+      };
+    });
+    await page.getByTestId("rebalance-generate").click();
+    await page.getByLabel("Max moves").fill("3");
+    await page.evaluate(async () => {
+      const w = window as unknown as { __RELEASE_PLAN__?: () => void };
+      if (w.__RELEASE_PLAN__ === undefined) throw new Error("the plan call was not wrapped");
+      w.__RELEASE_PLAN__();
+      // Let the late answer settle before asserting it changed nothing.
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    await expect(page.getByTestId("rebalance-plan-summary")).toHaveCount(0);
+    await expect(page.getByTestId("rebalance-execute")).toHaveCount(0);
+
+    // The form still generates a plan for its new values.
+    await page.getByTestId("rebalance-generate").click();
+    await expect(page.getByTestId("rebalance-execute")).toBeVisible({ timeout: 5_000 });
+  });
+
   test("a response that settles after the sheet closes changes nothing", async ({ page }) => {
     await navigateToRebalance(page);
     await generatePlan(page);
