@@ -253,18 +253,12 @@
         if (currentPhaseIndex >= 0) {
           failPhase(currentPhaseIndex);
         }
-        // Wails errors arrive as strings, not Error instances. Coerce
-        // anything non-null to its string representation so the user
-        // sees the actual cause instead of "An unknown error occurred".
-        if (err instanceof Error) {
-          errorMessage = err.message;
-        } else if (typeof err === "string" && err.length > 0) {
-          errorMessage = err;
-        } else if (err !== null && err !== undefined) {
-          errorMessage = String(err);
-        } else {
-          errorMessage = "An unknown error occurred";
-        }
+        // Wails errors arrive as strings, not Error instances, so anything
+        // that is not an Error is shown as its string representation. The
+        // message must never be blank: it is what ends the spinner and offers
+        // Back and Cancel.
+        const cause = err instanceof Error ? err.message : String(err ?? "");
+        errorMessage = cause.trim() || "An unknown error occurred";
       }
     }
 
