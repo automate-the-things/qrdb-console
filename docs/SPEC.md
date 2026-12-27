@@ -6,4 +6,4 @@ The requirements contract of qrdb-console: the web UI and desktop GUI of [go-qrd
 
 | Feature | Status | Issue | Summary |
 |---|---|---|---|
-| standalone-build | in progress | #1 | The repository builds, lints, type-checks, tests and releases on its own, in the handbook web toolchain image, with a green CI Gate. |
+| standalone-build | in progress | #1 | The repository builds, lints, type-checks, tests and releases on its own, in the handbook web toolchain image, with a green CI Gate. Vector IDs, vector and series values, timestamps, tags and namespace widths are sent exactly as typed or refused. |
