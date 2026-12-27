@@ -40,6 +40,10 @@
   let selectedDatabaseScope: string[] = $state([]);
   let existingRole: Role | null = $state(null);
   let loading: boolean = $state(true);
+  /** Why the record could not be loaded; the form is not shown then. */
+  let loadError: string = $state("");
+  /** Why the database list is missing; the form works without it. */
+  let databasesNote: string = $state("");
   let saving: boolean = $state(false);
   let deleting: boolean = $state(false);
   let confirmDelete: boolean = $state(false);
@@ -54,15 +58,13 @@
   // Data fetching
   // ---------------------------------------------------------------------------
 
-  /** Loads the existing role if editing. */
+  /**
+   * Loads the existing role (if editing), then the database list. Only the
+   * role is needed to edit; a refused list leaves a note.
+   */
   async function loadData(): Promise<void> {
-    try {
-      loading = true;
-
-      const dbs = await client.database.list();
-      databases = dbs;
-
-      if (roleId !== null) {
+    if (roleId !== null) {
+      try {
         const role: Role = await client.roles.get(roleId);
         existingRole = role;
         name = role.name;
@@ -71,19 +73,24 @@
         // Extract database scope from permissions
         const dbScope = new Set<string>();
         for (const perm of role.permissions) {
-          const [kind, name] = perm.split(":");
-          if (kind === "database" && name !== undefined) {
-            dbScope.add(name);
+          const [kind, dbName] = perm.split(":");
+          if (kind === "database" && dbName !== undefined) {
+            dbScope.add(dbName);
           }
         }
-        selectedDatabaseScope = dbScope.size > 0 ? [...dbScope] : [];
+        selectedDatabaseScope = [...dbScope];
+      } catch (err: unknown) {
+        loadError = `The role could not be loaded: ${errorText(err, "the server refused the request")}`;
+        loading = false;
+        return;
       }
-    } catch (err: unknown) {
-      const msg = errorText(err, "Failed to load role data");
-      showToast("error", msg);
-    } finally {
-      loading = false;
     }
+    try {
+      databases = await client.database.list();
+    } catch (err: unknown) {
+      databasesNote = `The databases could not be listed: ${errorText(err, "the server refused the request")}`;
+    }
+    loading = false;
   }
 
   // ---------------------------------------------------------------------------
@@ -186,6 +193,8 @@
     <div class="flex justify-center py-12">
       <span class="loading loading-spinner loading-lg text-primary"></span>
     </div>
+  {:else if loadError !== ""}
+    <p role="alert" class="text-sm" data-testid="role-load-error">{loadError}</p>
   {:else}
     <!-- Role form -->
     <div class="card bg-base-200 shadow">
@@ -245,7 +254,9 @@
     </div>
 
     <!-- Database scope -->
-    {#if databases.length > 0}
+    {#if databasesNote !== ""}
+      <p class="text-sm" data-testid="role-databases-note">{databasesNote}</p>
+    {:else if databases.length > 0}
       <div class="card bg-base-200 shadow">
         <div class="card-body">
           <h3 class="card-title text-base">Database Scope</h3>
