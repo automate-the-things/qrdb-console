@@ -263,7 +263,20 @@ test.describe("Admin - Tenant bulk delete", () => {
     await expect(tickedRows(page)).toHaveCount(3);
     await rowCheckbox(page, 2).click({ modifiers: ["Shift"] });
     await expect(rowCheckbox(page, 2)).not.toBeChecked();
-    await deleteAndExpect(page, [tenantId(1), tenantId(3)]);
+    await expect(tickedRows(page)).toHaveCount(2);
+    // The next range must not bring the unticked row back.
+    await rowCheckbox(page, 5).click({ modifiers: ["Shift"] });
+    await deleteAndExpect(page, [tenantId(1), tenantId(3), tenantId(5)]);
+  });
+
+  test("a range does not start from a row that was unticked", async ({ page }) => {
+    await openTenants(page);
+    await rowCheckbox(page, 1).click();
+    await rowCheckbox(page, 3).click();
+    await rowCheckbox(page, 3).click();
+    await rowCheckbox(page, 5).click({ modifiers: ["Shift"] });
+    await expect(rowCheckbox(page, 3)).not.toBeChecked();
+    await deleteAndExpect(page, [tenantId(1), tenantId(5)]);
   });
 
   test("a refresh of the list clears the ticks and disables Delete Selected", async ({ page }) => {
