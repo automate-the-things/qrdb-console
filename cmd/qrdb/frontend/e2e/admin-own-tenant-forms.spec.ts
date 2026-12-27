@@ -228,4 +228,30 @@ test.describe("Access forms in the caller's own tenant", () => {
       await expectOwnTenantOnly(page);
     });
   });
+
+  test.describe("groups list", () => {
+    test("lists the caller's groups, with no tenant filter", async ({ page }) => {
+      await seed(page, "group", { name: "own-group", tenantID: OWN });
+      await seed(page, "group", { name: "other-group", tenantID: "default" });
+      await openPage(page, "Groups");
+
+      const table = page.getByTestId("groups-table");
+      await expect(table.getByRole("cell", { name: "own-group", exact: true })).toBeVisible();
+      await expect(table).not.toContainText("other-group");
+      await expect(page.getByTestId("groups-tenant")).toHaveCount(0);
+
+      await page.getByTestId("groups-create").click();
+      await page.getByTestId("group-name").fill("fresh-group");
+      await page.getByTestId("group-save").click();
+      await expect(table.getByRole("cell", { name: "fresh-group", exact: true })).toBeVisible();
+      await expectOwnTenantOnly(page);
+    });
+
+    test("a group that is not listed points to a refresh only", async ({ page }) => {
+      await page.goto("/#/access/groups?sheet=group-gone");
+      const missing = page.getByTestId("group-detail-missing");
+      await expect(missing).toContainText("Refresh the list", { timeout: LOAD_TIMEOUT });
+      await expect(missing).not.toContainText("tenant above");
+    });
+  });
 });
