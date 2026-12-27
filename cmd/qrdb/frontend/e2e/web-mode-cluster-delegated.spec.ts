@@ -40,10 +40,34 @@ const rebalanceReport = {
   hotspots: [],
 };
 
+/** GET /peers as a three-node server answers it. */
+const peers = {
+  shards: [
+    {
+      shard_id: 1,
+      leader_id: 1,
+      peers: [1, 2, 3].map((n) => ({ replica_id: n, address: `127.0.0.1:6300${n}`, is_leader: n === 1 })),
+    },
+  ],
+};
+
 async function answer(page: Page, pattern: string, status: number, body: unknown): Promise<void> {
   await page.route(pattern, (route) =>
     route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }),
   );
+}
+
+/** The mode and node count saved for the server with this profile id. */
+function recordedMode(page: Page, id = "self"): Promise<unknown> {
+  return page.evaluate((profileId) => {
+    const profiles = JSON.parse(localStorage.getItem("qrdb:profiles:v1") ?? "[]") as Array<{
+      id: string;
+      serverMode?: string;
+      clusterNodeCount?: number;
+    }>;
+    const profile = profiles.find((p) => p.id === profileId);
+    return { mode: profile?.serverMode, nodes: profile?.clusterNodeCount };
+  }, id);
 }
 
 const refuse = (page: Page, pattern: string): Promise<void> => answer(page, pattern, 403, { error: "forbidden" });
@@ -93,19 +117,6 @@ test.describe("Web mode - a known Raft server whose next topology read fails", (
     await expect(aside.getByRole("button", { name: "Audit Log", exact: true })).toHaveCount(0, { timeout: LOAD_TIMEOUT });
   }
 
-  /** The mode and node count saved for the built-in server. */
-  function recordedMode(page: Page): Promise<unknown> {
-    return page.evaluate(() => {
-      const profiles = JSON.parse(localStorage.getItem("qrdb:profiles:v1") ?? "[]") as Array<{
-        id: string;
-        serverMode?: string;
-        clusterNodeCount?: number;
-      }>;
-      const self = profiles.find((p) => p.id === "self");
-      return { mode: self?.serverMode, nodes: self?.clusterNodeCount };
-    });
-  }
-
   test("keeps the Cluster group and the node count on a 503", async ({ page }) => {
     await reloadWithTopologyError(page, 503);
 
@@ -120,4 +131,86 @@ test.describe("Web mode - a known Raft server whose next topology read fails", (
       await expect(page.locator("aside").getByRole("group", { name: "Cluster", exact: true })).toHaveCount(0);
     });
   }
+});
+
+test.describe("Web mode - a late cluster answer after a server switch", () => {
+  const SECOND = "https://second-server.test:9443";
+
+  /** A standalone server at another origin: healthy, open, no topology. */
+  async function mockStandaloneSecond(page: Page): Promise<void> {
+    await page.route(`${SECOND}/**`, async (route) => {
+      const headers = {
+        "access-control-allow-origin": "*",
+        "access-control-allow-headers": "*",
+        "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
+      };
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({ status: 204, headers });
+        return;
+      }
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/admin/topology" || path === "/peers" || path === "/v1/rebalance/report") {
+        await route.fulfill({ status: 404, headers, contentType: "application/json", body: '{"error":"not found"}' });
+        return;
+      }
+      const body = { status: "ok", sealed: false, initialized: true, databases: [] };
+      await route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify(body) });
+    });
+  }
+
+  /** Saves the built-in server, active, and the second one. */
+  async function saveProfiles(page: Page, origin: string): Promise<void> {
+    const profile = (id: string, name: string, address: string): object => ({
+      id,
+      name,
+      type: "external",
+      external: { transport: "rest", address },
+      builtin: id === "self",
+      createdAt: "2026-01-01T00:00:00Z",
+    });
+    await page.addInitScript((value) => {
+      localStorage.setItem("qrdb:profiles:v1", value);
+      localStorage.setItem("qrdb:active-profile:v1", "self");
+    }, JSON.stringify([profile("self", "This Server", origin), profile("second", "Second", SECOND)]));
+  }
+
+  test("changes only the server that was asked", async ({ page, baseURL }) => {
+    await saveProfiles(page, new URL(baseURL ?? "").origin);
+    await refuse(page, TOPOLOGY);
+    await refuse(page, REPORT);
+    await mockStandaloneSecond(page);
+    // This Server holds its peers answer until the user is on Second.
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      (url) => url.origin !== SECOND && url.pathname === "/peers",
+      async (route) => {
+        await held;
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(peers) });
+      },
+    );
+    await page.goto("/");
+    await expect.poll(() => recordedMode(page), { timeout: LOAD_TIMEOUT }).toEqual({ mode: "standalone", nodes: 0 });
+
+    const aside = page.locator("aside");
+    await aside.getByText("Second", { exact: true }).first().click();
+    await expect
+      .poll(() => recordedMode(page, "second"), { timeout: LOAD_TIMEOUT })
+      .toEqual({ mode: "standalone", nodes: 0 });
+
+    release();
+    await expect.poll(() => recordedMode(page), { timeout: LOAD_TIMEOUT }).toEqual({ mode: "raft", nodes: 0 });
+    expect(await recordedMode(page, "second")).toEqual({ mode: "standalone", nodes: 0 });
+    await expect(aside.getByRole("group", { name: "Cluster", exact: true })).toHaveCount(0);
+
+    // The database wizard offers the Raft backend on a cluster only.
+    await aside.getByRole("button", { name: "New Database" }).last().click();
+    const wizard = page.getByRole("region", { name: "Create database step" });
+    await wizard.getByRole("textbox", { name: "Database Name" }).fill("orders");
+    await wizard.getByRole("button", { name: "Next" }).click();
+    await expect(wizard.getByText("Pebble", { exact: true })).toBeVisible();
+    await expect(wizard.getByText("Raft", { exact: true })).toHaveCount(0);
+  });
 });
