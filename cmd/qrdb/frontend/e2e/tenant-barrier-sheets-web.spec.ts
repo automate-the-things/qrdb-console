@@ -287,3 +287,159 @@ test.describe("Tenant unseal sheet over REST", () => {
     await expect(page.getByTestId("tenant-unseal-passphrase")).toHaveValue("other-passphrase");
   });
 });
+
+test.describe("Tenant enable-encryption sheet over REST - late answers", () => {
+  /** Two of the sheet's 1.5 s poll intervals. */
+  const TWO_POLLS_MS = 3_200;
+
+  interface EncryptionMock {
+    /** Status reads per tenant. */
+    readonly reads: Record<string, number>;
+    /** Tenants whose enable request arrived. */
+    readonly enables: string[];
+    /** Holds one tenant's enable answer back. */
+    readonly enableHeld: Map<string, Promise<void>>;
+    /** Holds one tenant's status answer back. */
+    readonly statusHeld: Map<string, Promise<void>>;
+    /** The strategy each tenant's status reports; "none" when absent. */
+    readonly strategies: Record<string, string>;
+  }
+
+  async function installEncryption(page: Page): Promise<EncryptionMock> {
+    const mock: EncryptionMock = {
+      reads: { [TENANT]: 0, [OTHER]: 0 },
+      enables: [],
+      enableHeld: new Map(),
+      statusHeld: new Map(),
+      strategies: {},
+    };
+    await installTenants(page);
+    for (const tenant of [TENANT, OTHER]) {
+      await page.route(`**/v1/tenants/${tenant}/barrier/status`, async (route) => {
+        mock.reads[tenant] = (mock.reads[tenant] ?? 0) + 1;
+        await mock.statusHeld.get(tenant);
+        await json(route, 200, {
+          tenant_id: tenant,
+          sealed: false,
+          initialized: true,
+          strategy: mock.strategies[tenant] ?? "none",
+          hardware_backed: false,
+        });
+      });
+    }
+    await page.route("**/v1/barrier/enable-encryption", async (route) => {
+      const tenant = (route.request().postDataJSON() as { tenant_id: string }).tenant_id;
+      mock.enables.push(tenant);
+      await mock.enableHeld.get(tenant);
+      await json(route, 200, { status: "migration_started", scope: "tenant" });
+    });
+    // The poll runs on the page's clock, so the tests step it, not wait for it.
+    await page.clock.install();
+    await page.goto(`/#/access/tenants?sheet=enable-encryption-${TENANT}`);
+    await expect(page.getByTestId("tenant-enable-encryption-submit")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    return mock;
+  }
+
+  async function submit(page: Page): Promise<void> {
+    await page.getByTestId("tenant-enable-encryption-passphrase").fill(PASSPHRASE);
+    await page.getByTestId("tenant-enable-encryption-submit").click();
+  }
+
+  async function submitAndConfirm(page: Page): Promise<void> {
+    await submit(page);
+    await page.getByTestId("tenant-enable-encryption-confirm-confirm").click();
+  }
+
+  async function showOther(page: Page): Promise<void> {
+    await showSheet(page, `enable-encryption-${OTHER}`);
+    await expect(
+      page.getByTestId("tenant-enable-encryption-wizard").getByRole("heading", { name: `Enable Encryption — ${OTHER}` }),
+    ).toBeVisible();
+  }
+
+  async function expectStartedToast(page: Page, tenant: string): Promise<void> {
+    await expect(
+      page.locator(".toast .alert").filter({ hasText: `Encryption migration started for tenant "${tenant}"` }),
+    ).toBeVisible({ timeout: LOAD_TIMEOUT });
+  }
+
+  test("a late reply starts no poll in another tenant's sheet", async ({ page }) => {
+    const mock = await installEncryption(page);
+    const held = hold();
+    mock.enableHeld.set(TENANT, held.released);
+    await submitAndConfirm(page);
+    await expect.poll(() => mock.enables).toEqual([TENANT]);
+    await showOther(page);
+
+    held.release();
+    await expectStartedToast(page, TENANT);
+    await expect(page.getByTestId("tenant-enable-encryption-passphrase")).toBeVisible();
+    await expect(page.getByTestId("tenant-enable-encryption-progress")).toHaveCount(0);
+    await page.clock.runFor(TWO_POLLS_MS);
+    await expect(page.getByTestId("tenant-enable-encryption-passphrase")).toBeVisible();
+    expect(mock.reads[TENANT]).toBe(0);
+  });
+
+  test("a late reply starts no poll once the sheet is closed", async ({ page }) => {
+    const mock = await installEncryption(page);
+    const held = hold();
+    mock.enableHeld.set(TENANT, held.released);
+    await submitAndConfirm(page);
+    await expect.poll(() => mock.enables).toEqual([TENANT]);
+    await showSheet(page, "");
+    await expect(page.getByTestId("tenant-enable-encryption-wizard")).toHaveCount(0);
+    await expect(page.getByTestId("tenant-enable-encryption-confirm")).not.toBeVisible();
+
+    held.release();
+    await expectStartedToast(page, TENANT);
+    await page.clock.runFor(TWO_POLLS_MS);
+    // A round trip through the page, so a read the poll sent has arrived.
+    await page.evaluate(() => fetch("/health"));
+    expect(mock.reads[TENANT]).toBe(0);
+  });
+
+  test("a status answer in flight for one tenant does not complete another", async ({ page }) => {
+    const mock = await installEncryption(page);
+    const held = hold();
+    mock.statusHeld.set(TENANT, held.released);
+    mock.strategies[TENANT] = "passphrase";
+    await submitAndConfirm(page);
+    const progress = page.getByTestId("tenant-enable-encryption-progress");
+    await expect(progress).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await page.clock.runFor(1_600);
+    await expect.poll(() => mock.reads[TENANT]).toBeGreaterThan(0);
+
+    await showOther(page);
+    await submitAndConfirm(page);
+    await expect(progress).toBeVisible({ timeout: LOAD_TIMEOUT });
+
+    const answered = page.waitForResponse((r) => r.url().includes(`/${TENANT}/barrier/status`));
+    held.release();
+    await (await answered).finished();
+    // The other tenant's own poll goes on, and reports "none".
+    const before = mock.reads[OTHER] ?? 0;
+    await page.clock.runFor(TWO_POLLS_MS);
+    await expect.poll(() => mock.reads[OTHER]).toBeGreaterThan(before);
+    await expect(progress).toBeVisible();
+    await expect(page.getByTestId("tenant-enable-encryption-success")).toHaveCount(0);
+  });
+
+  test("a late reply leaves another tenant's confirm dialog open", async ({ page }) => {
+    const mock = await installEncryption(page);
+    const held = hold();
+    mock.enableHeld.set(TENANT, held.released);
+    await submitAndConfirm(page);
+    await expect.poll(() => mock.enables).toEqual([TENANT]);
+
+    await showOther(page);
+    await submit(page);
+    const confirm = page.getByTestId("tenant-enable-encryption-confirm");
+    await expect(confirm).toBeVisible();
+
+    held.release();
+    await expectStartedToast(page, TENANT);
+    await expect(confirm).toBeVisible();
+    await page.getByTestId("tenant-enable-encryption-confirm-confirm").click();
+    await expect.poll(() => mock.enables).toEqual([TENANT, OTHER]);
+  });
+});
