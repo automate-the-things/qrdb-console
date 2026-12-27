@@ -263,6 +263,8 @@ test.describe("Document field types", () => {
     { literal: "-9007199254740993", text: '[{"deep": [1, -9007199254740993]}]' },
     { literal: "9007199254740993.0", text: '{"id": 9007199254740993.0}' },
     { literal: "9.007199254740993e15", text: '{"id": 9.007199254740993e15}' },
+    { literal: "9007199254740993e0", text: '{"id": 9007199254740993e0}' },
+    { literal: "90071992547409930e-1", text: '{"id": 90071992547409930e-1}' },
     { literal: "1e400", text: '{"id": 1e400}' },
     { literal: "-1e400", text: "-1e400" },
     { literal: "1e-400", text: '{"id": 1e-400}' },
@@ -288,6 +290,24 @@ test.describe("Document field types", () => {
       expect(await inserted(page)).toEqual([
         { meta: { id: "9007199254740993", q: 'a " 1e400', n: 9007199254740991, d: [0.1, -2500] } },
       ]);
+    });
+  }
+
+  // Each is read as a whole number outside the safe range, but is not one.
+  const largeFractions: { literal: string; read: number }[] = [
+    { literal: "9007199254740991.5", read: 9007199254740992 },
+    { literal: "-9007199254740991.50", read: -9007199254740992 },
+    { literal: "90071992547409915e-1", read: 9007199254740992 },
+    { literal: "900719925474099.15e1", read: 9007199254740992 },
+  ];
+  for (const { literal, read } of largeFractions) {
+    test(`the fraction ${literal} in a JSON field is accepted, and rounded`, async ({ page }) => {
+      const sheet = await openInsertSheet(page);
+      await (await addField(sheet, "meta", "JSON")).fill(`{"n": ${literal}}`);
+      await insertButton(sheet).click();
+
+      await expect(page.getByText("Document inserted").first()).toBeVisible();
+      expect(await inserted(page)).toEqual([{ meta: { n: read } }]);
     });
   }
 
