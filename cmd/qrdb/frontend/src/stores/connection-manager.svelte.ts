@@ -703,9 +703,9 @@ async function applyWebServerMode(client: Client, profileId: string): Promise<vo
             ...connManagerStore.refusedAdminViews,
             [profileId]: [...topologyViews, ...views],
         };
-        if (isRaft) await persistServerMode(client);
+        if (isRaft) await persistServerMode(client, profile, 'raft', nodeCount);
     });
-    await persistServerMode(client);
+    await persistServerMode(client, profile, serverMode, nodeCount);
 }
 
 /** Records a profile's mode and node count, and the active fields when it is the active one. */
@@ -719,9 +719,30 @@ function recordServerMode(profileId: string, serverMode: 'standalone' | 'raft', 
     }
 }
 
-/** Saves the recorded modes. Best-effort: the in-memory mode is what the UI reads. */
-async function persistServerMode(client: Client): Promise<void> {
-    await persistence.save(client, connManagerStore.profiles).catch(() => undefined);
+/**
+ * Saves the mode of the server that was asked. The saved list may have changed
+ * in another tab since this one read it, so only that entry is changed, and
+ * only while it still names the address that was asked. Best-effort: the
+ * in-memory mode is what the UI reads.
+ */
+async function persistServerMode(
+    client: Client,
+    asked: ConnectionProfile | undefined,
+    serverMode: 'standalone' | 'raft',
+    nodeCount: number,
+): Promise<void> {
+    try {
+        const saved = await persistence.load(client);
+        const isAsked = (p: ConnectionProfile): boolean =>
+            p.id === asked?.id && p.external?.address === asked.external?.address;
+        if (!saved.some(isAsked)) return;
+        await persistence.save(
+            client,
+            saved.map((p) => (isAsked(p) ? { ...p, serverMode, clusterNodeCount: nodeCount } : p)),
+        );
+    } catch {
+        // Storage is blocked or full: the mode is detected again on the next load.
+    }
 }
 
 /**

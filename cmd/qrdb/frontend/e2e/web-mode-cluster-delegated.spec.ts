@@ -259,4 +259,63 @@ test.describe("Web mode - a late cluster answer while the page is in use", () =>
     await wizard.getByRole("button", { name: "Back" }).click();
     await expect(name).toHaveValue("orders");
   });
+
+  /** Another tab's edit of the saved profiles: what this page holds in memory is not told. */
+  async function editSavedProfiles(page: Page, edit: { remove?: string; add?: object }): Promise<void> {
+    await page.evaluate(({ remove, add }) => {
+      const key = "qrdb:profiles:v1";
+      const saved = JSON.parse(localStorage.getItem(key) ?? "[]") as Array<{ id: string }>;
+      const next: object[] = saved.filter((p) => p.id !== remove);
+      if (add !== undefined) next.push(add);
+      localStorage.setItem(key, JSON.stringify(next));
+    }, edit);
+  }
+
+  const savedIds = (page: Page): Promise<string[]> =>
+    page.evaluate(() =>
+      (JSON.parse(localStorage.getItem("qrdb:profiles:v1") ?? "[]") as Array<{ id: string }>).map((p) => p.id).sort(),
+    );
+
+  const savedProfile = (id: string, address: string): object => ({
+    id,
+    name: id,
+    type: "external",
+    external: { transport: "rest", address },
+    builtin: id === "self",
+    createdAt: "2026-01-01T00:00:00Z",
+  });
+
+  test("keeps a server another tab saved in the meantime", async ({ page }) => {
+    const release = await openWithPeersHeld(page);
+    await editSavedProfiles(page, { add: savedProfile("other", "https://other.test:9443") });
+
+    release();
+    await expect.poll(() => recordedMode(page), { timeout: LOAD_TIMEOUT }).toEqual({ mode: "raft", nodes: 0 });
+    expect(await savedIds(page)).toEqual(["other", "self"]);
+  });
+
+  test("does not bring back a server another tab deleted in the meantime", async ({ page }) => {
+    await page.addInitScript((value) => {
+      localStorage.setItem("qrdb:profiles:v1", value);
+    }, JSON.stringify([savedProfile("other", "https://other.test:9443")]));
+    const release = await openWithPeersHeld(page);
+    expect(await savedIds(page)).toEqual(["other", "self"]);
+    await editSavedProfiles(page, { remove: "other" });
+
+    release();
+    await expect.poll(() => recordedMode(page), { timeout: LOAD_TIMEOUT }).toEqual({ mode: "raft", nodes: 0 });
+    expect(await savedIds(page)).toEqual(["self"]);
+  });
+
+  test("leaves the saved entry alone once another tab gave it another address", async ({ page }) => {
+    const release = await openWithPeersHeld(page);
+    await editSavedProfiles(page, { remove: "self", add: savedProfile("self", "https://moved.test:9443") });
+
+    release();
+    // This page still talks to the server that answered, and shows its cluster.
+    await expect(page.locator("aside").getByRole("group", { name: "Cluster", exact: true })).toBeVisible({
+      timeout: LOAD_TIMEOUT,
+    });
+    expect(await recordedMode(page)).toEqual({ mode: undefined, nodes: undefined });
+  });
 });
