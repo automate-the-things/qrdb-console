@@ -288,6 +288,42 @@ test.describe("Tenant unseal sheet over REST", () => {
   });
 });
 
+test.describe("Tenant holders sheet over REST", () => {
+  test("a late failure for one tenant says nothing about another's holders", async ({ page }) => {
+    const first = hold();
+    const second = hold();
+    let reads = 0;
+    await installTenants(page);
+    await page.route(`**/${TENANT}/**/officers`, async (route) => {
+      reads += 1;
+      await first.released;
+      await json(route, 503, { error: "unavailable" });
+    });
+    await page.route(`**/${OTHER}/**/officers`, async (route) => {
+      reads += 1;
+      await second.released;
+      await json(route, 503, { error: "other unavailable" });
+    });
+    await page.goto(`/#/access/tenants?sheet=holders-${TENANT}`);
+    await expect.poll(() => reads).toBe(1);
+    await showSheet(page, `holders-${OTHER}`);
+    await expect.poll(() => reads).toBe(2);
+
+    const answered = page.waitForResponse((r) => r.url().includes(`/${TENANT}/`) && r.url().endsWith("/officers"));
+    first.release();
+    await (await answered).finished();
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    // The read for the shown tenant is still out: the sheet waits for it.
+    const sheet = page.getByTestId("tenant-holders-panel");
+    await expect(sheet.getByRole("status")).toContainText("Loading share holders");
+    await expect(sheet).not.toContainText("No share holders enrolled.");
+    await expect(page.getByTestId("tenant-holders-error")).toHaveCount(0);
+
+    second.release();
+    await expect(page.getByTestId("tenant-holders-error")).toContainText("other unavailable", { timeout: LOAD_TIMEOUT });
+  });
+});
+
 test.describe("Tenant enable-encryption sheet over REST - late answers", () => {
   /** Two of the sheet's 1.5 s poll intervals. */
   const TWO_POLLS_MS = 3_200;
