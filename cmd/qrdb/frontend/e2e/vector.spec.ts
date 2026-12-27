@@ -313,11 +313,9 @@ async function injectStatefulVectorBinding(
         const vecs = vectorStore.get(r.namespace);
         const info = namespaceStore.get(r.namespace);
         return {
-          total_vectors: vecs ? vecs.size : 0,
-          dimensions: info?.dimension ?? 0,
+          vector_count: vecs ? vecs.size : 0,
+          dimension: info?.dimension ?? 0,
           index_type: "flat",
-          distance_metric: "cosine",
-          last_rebuilt: "2026-01-01T00:00:00Z",
         };
       },
 
@@ -882,8 +880,9 @@ test.describe("Vector View - Maintenance", () => {
     await expect(stats.getByText("Total vectors")).toBeVisible({ timeout: 5_000 });
     await expect(stats.getByText("Dimensions", { exact: true })).toBeVisible();
     await expect(stats.getByText("Index type", { exact: true })).toBeVisible();
-    await expect(stats.getByText("Distance metric", { exact: true })).toBeVisible();
-    await expect(stats.getByText("Last rebuilt")).toBeVisible();
+    // The desktop answer has no distance metric, and no transport sends a rebuild time.
+    await expect(stats.getByText("Distance metric", { exact: true })).toHaveCount(0);
+    await expect(stats.getByText("Last rebuilt")).toHaveCount(0);
   });
 
   test("rebuild error shows error toast", async ({ page }) => {
