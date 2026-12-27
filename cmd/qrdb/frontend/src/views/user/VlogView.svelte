@@ -65,6 +65,7 @@
 
   let logs: LogRow[] = $state([]);
   let loading = $state(false);
+  let logsFailed = $state(false);
 
   // Create sheet
   let createName = $state("");
@@ -77,6 +78,7 @@
 
   // Log sheet
   let head: VlogHead | null = $state(null);
+  let headFailed = $state(false);
   let appendText = $state("");
   let getFrom = $state("0");
   let getLimit = $state("100");
@@ -132,6 +134,7 @@
 
   function resetLogState(): void {
     head = null;
+    headFailed = false;
     entries = [];
     inclusionProof = null;
     consistencyProof = null;
@@ -142,21 +145,28 @@
 
   async function loadLogs(): Promise<void> {
     loading = true;
+    logsFailed = false;
     try {
       const result = await client.vlog.list();
       logs = result.logs.map((name) => ({ name }));
     } catch (err: unknown) {
+      logsFailed = true;
       showToast("error", errorText(err));
     } finally {
       loading = false;
     }
   }
 
+  // The sheet shows only the open log's answers: every handler below drops an
+  // answer that arrives after another log was opened.
   async function loadHead(log: string): Promise<void> {
+    if (selectedLog !== log) return;
+    headFailed = false;
     try {
       const next = await client.vlog.head(log);
       if (selectedLog === log) head = next;
     } catch (err: unknown) {
+      if (selectedLog === log) headFailed = true;
       showToast("error", errorText(err));
     }
   }
@@ -218,7 +228,7 @@
     if (limit === null) return;
     try {
       const result = await client.vlog.get({ log, from, limit });
-      entries = [...result.entries];
+      if (selectedLog === log) entries = [...result.entries];
     } catch (err: unknown) {
       showToast("error", errorText(err));
     }
@@ -230,7 +240,8 @@
     const size = parseCount(inclusionSize, "Size");
     if (size === null) return;
     try {
-      inclusionProof = await client.vlog.proveInclusion({ log, index, size });
+      const proof = await client.vlog.proveInclusion({ log, index, size });
+      if (selectedLog === log) inclusionProof = proof;
     } catch (err: unknown) {
       showToast("error", errorText(err));
     }
@@ -242,7 +253,8 @@
     const size2 = parseCount(consistencySize2, "Size 2");
     if (size2 === null) return;
     try {
-      consistencyProof = await client.vlog.proveConsistency({ log, size1, size2 });
+      const proof = await client.vlog.proveConsistency({ log, size1, size2 });
+      if (selectedLog === log) consistencyProof = proof;
     } catch (err: unknown) {
       showToast("error", errorText(err));
     }
@@ -250,7 +262,9 @@
 
   async function handleSignHead(log: string): Promise<void> {
     try {
-      signedHead = await client.vlog.signHead(log);
+      const signed = await client.vlog.signHead(log);
+      if (selectedLog !== log) return;
+      signedHead = signed;
       await loadHead(log);
     } catch (err: unknown) {
       showToast("error", errorText(err));
@@ -260,7 +274,7 @@
   async function handleRotate(log: string): Promise<void> {
     try {
       const result = await client.vlog.rotateKey({ log, signingKeyType: rotateKeyType as VlogSignatureType });
-      rotatedKeyVersion = result.key.version;
+      if (selectedLog === log) rotatedKeyVersion = result.key.version;
       showToast("success", `Head-signing key rotated to version ${result.key.version}.`);
     } catch (err: unknown) {
       showToast("error", errorText(err));
@@ -302,6 +316,7 @@
     void client;
     untrack(() => {
       resetLogState();
+      logs = [];
       void loadLogs();
     });
   });
@@ -329,13 +344,23 @@
     data-testid="vlog-list"
   >
     {#snippet empty()}
-      <EmptyState
-        icon={ScrollText}
-        title={loading ? "Loading logs" : "No logs"}
-        description="Create a log to append entries and prove them."
-        actionLabel="Create log"
-        onaction={() => openSheet(CREATE_SHEET)}
-      />
+      {#if logsFailed}
+        <EmptyState
+          icon={ScrollText}
+          title="Could not load the logs"
+          description="The logs of this database are not known until the list loads."
+          actionLabel="Retry"
+          onaction={() => void loadLogs()}
+        />
+      {:else}
+        <EmptyState
+          icon={ScrollText}
+          title={loading ? "Loading logs" : "No logs"}
+          description="Create a log to append entries and prove them."
+          actionLabel="Create log"
+          onaction={() => openSheet(CREATE_SHEET)}
+        />
+      {/if}
     {/snippet}
   </Table>
 </div>
@@ -405,6 +430,13 @@
                 {head.checkpoint !== undefined ? decodeBody(head.checkpoint) : "none"}
               </dd>
             </dl>
+          {:else if headFailed}
+            <EmptyState
+              title="Could not read the head"
+              description="The size and root of this log are not known until the head loads."
+              actionLabel="Retry"
+              onaction={() => void loadHead(log)}
+            />
           {:else}
             <p class="text-sm text-lichen">Reading the head…</p>
           {/if}
@@ -513,6 +545,7 @@
 
       <section class="flex flex-col gap-2" aria-labelledby="vlog-expire-title">
         <h3 id="vlog-expire-title" class="text-sm font-medium text-bone">Expire bodies</h3>
+        <p class="text-xs text-lichen">Only for logs created with Allow expiring bodies.</p>
         <div class="flex items-end gap-3">
           <Field label="Cutoff index">
             {#snippet control(a)}<TextInput {...a} inputmode="numeric" class="w-28" bind:value={expireCutoff} />{/snippet}
