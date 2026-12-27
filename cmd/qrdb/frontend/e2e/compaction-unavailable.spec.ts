@@ -26,7 +26,8 @@ import {
   clearError,
   type MockState,
 } from "./fixtures/wails-mock.ts";
-import type { Locator, Page } from "@playwright/test";
+import { webTest } from "./fixtures/web-mode-mock.ts";
+import type { Locator, Page, Route } from "@playwright/test";
 
 const LOAD_TIMEOUT = 10_000;
 
@@ -375,4 +376,108 @@ test.describe("Database settings - the compaction policy the server holds", () =
       await expectPolicyAfterSave(page, section, fails);
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Web mode: one REST client serves every connection profile
+// ---------------------------------------------------------------------------
+
+const SECOND = "https://second-server.test:9443";
+const UNPREFIXED = /^\/(health|healthz|livez|readyz|ready|version)$/;
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "*",
+  "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+};
+
+/**
+ * Answers every API call to origin as a healthy server that holds DB_NAME with
+ * a policy of `keep` revisions. A compaction save waits for holdSave.
+ */
+async function mockServer(
+  page: Page,
+  origin: string,
+  keep: number,
+  holdSave: Promise<void> = Promise.resolve(),
+): Promise<void> {
+  const info = { name: DB_NAME, backend: "pebble", status: "open" };
+  let compaction: unknown = { mode: "revision", retainRevisions: keep };
+  await page.route(
+    (url) =>
+      url.origin === origin &&
+      (url.pathname.startsWith("/v1/") || url.pathname.startsWith("/kv/") || UNPREFIXED.test(url.pathname)),
+    async (route: Route) => {
+      const request = route.request();
+      if (request.method() === "OPTIONS") {
+        await route.fulfill({ status: 204, headers: CORS });
+        return;
+      }
+      const path = new URL(request.url()).pathname;
+      let body: unknown = { sealed: false, initialized: true, strategy: "none", hardware_backed: false };
+      if (path === "/kv/scan") body = { pairs: {} };
+      else if (path === "/kv/revision") body = { revision: 1 };
+      else if (path === "/v1/databases/list") body = { databases: [info] };
+      else if (path.endsWith("/compaction")) {
+        await holdSave;
+        ({ compaction } = request.postDataJSON() as { compaction: unknown });
+        body = { ...info, compaction };
+      } else if (path.includes("database")) body = { ...info, compaction };
+      else if (path.includes("credentials")) body = { names: [], strategy: "manual" };
+      else if (path.includes("health")) body = { status: "ok" };
+      await route.fulfill({ status: 200, contentType: "application/json", headers: CORS, body: JSON.stringify(body) });
+    },
+  );
+}
+
+/** Persists the built-in profile (the page origin, active) and "Second". */
+async function saveProfiles(page: Page, pageOrigin: string): Promise<void> {
+  const profile = (id: string, name: string, address: string): Record<string, unknown> => ({
+    id,
+    name,
+    type: "external",
+    external: { transport: "rest", address },
+    createdAt: "2026-01-01T00:00:00Z",
+  });
+  const profiles = [
+    { ...profile("self", "This Server", pageOrigin), builtin: true },
+    profile("second", "Second", SECOND),
+  ];
+  await page.addInitScript((value: string) => {
+    localStorage.setItem("qrdb:profiles:v1", value);
+    localStorage.setItem("qrdb:active-profile:v1", "self");
+  }, JSON.stringify(profiles));
+}
+
+webTest("a save under way on one connection does not hold the same-named database of another", async ({
+  page,
+  baseURL,
+}) => {
+  const pageOrigin = new URL(baseURL ?? "https://127.0.0.1:5173").origin;
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await mockServer(page, pageOrigin, 5, held);
+  await mockServer(page, SECOND, 9);
+  await saveProfiles(page, pageOrigin);
+  await page.goto("/");
+
+  const first = await openSettings(page, DB_NAME);
+  await expectStoredPolicyShown(first);
+  await first.getByLabel("Revisions to keep").fill("7");
+  const saveSent = page.waitForRequest((r) => r.method() === "PATCH" && r.url().startsWith(pageOrigin));
+  await saveButton(first).click();
+  await saveSent;
+
+  await page.locator("aside").getByText("Second", { exact: true }).first().click();
+  await expect(page.locator(".breadcrumbs").getByText("Second")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  const section = await openSettings(page, DB_NAME);
+  await expect(section.getByLabel("Revisions to keep")).toHaveValue("9");
+  await expect(saveButton(section)).toBeEnabled();
+
+  // The first connection's save ends: the open form keeps its own policy.
+  release();
+  await expect(page.getByText(`(database "${DB_NAME}")`)).toBeVisible();
+  await expect(section.getByLabel("Revisions to keep")).toHaveValue("9");
+  await expect(saveButton(section)).toBeEnabled();
 });
