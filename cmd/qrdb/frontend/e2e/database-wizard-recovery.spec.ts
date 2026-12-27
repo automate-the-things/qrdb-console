@@ -35,9 +35,13 @@ interface CapturedRequest {
   readonly barrier?: { readonly mode: string; readonly secret?: string };
 }
 
-/** Records every create request, then lets the mock answer it. */
+/**
+ * Records every create request, then lets the mock answer it. Like
+ * `holdCreates`, it wraps the mock's bindings, so it is called once the app is
+ * loaded: Playwright does not define the order of init scripts.
+ */
 async function captureCreates(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+  await page.evaluate(() => {
     const w = window as unknown as {
       __createRequests: unknown[];
       go: { main: { DatabaseBinding: { Create: (req: unknown) => Promise<unknown> } } };
@@ -58,7 +62,7 @@ async function captureCreates(page: Page): Promise<void> {
  * the wizard reloads the database list.
  */
 async function holdCreates(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+  await page.evaluate(() => {
     const w = window as unknown as {
       __heldCreate?: { open: () => void; done: Promise<unknown> };
       __listCalls: number;
@@ -170,8 +174,8 @@ test.describe("Database Wizard - a refused create", () => {
   test.use({ mockState: secondLaunchEmbeddedState });
 
   test("Back returns to the review, and the corrected request is sent", async ({ page }) => {
-    await captureCreates(page);
     await walkToReview(page, "taken-name");
+    await captureCreates(page);
     await injectError(page, CREATE, 'database: database already exists: "taken-name"');
     await submit(page);
 
@@ -226,9 +230,32 @@ test.describe("Database Wizard - a refused create", () => {
     await expect(page.locator("#db-name")).toHaveValue("");
   });
 
+  for (const [kind, asError] of [
+    ["an Error without a message", true],
+    ["an empty string", false],
+  ] as const) {
+    test(`refused with ${kind}, it still offers Back and Cancel`, async ({ page }) => {
+      await walkToReview(page, "silent-db");
+      await page.evaluate((rejectWithError) => {
+        const w = window as unknown as {
+          go: { main: { DatabaseBinding: { Create: () => Promise<unknown> } } };
+        };
+        w.go.main.DatabaseBinding.Create = () => Promise.reject(rejectWithError ? new Error("") : "");
+      }, asError);
+      await submit(page);
+
+      const main = page.locator("main");
+      await expect(main.getByRole("alert")).toHaveText("An unknown error occurred", { timeout: STEP_TIMEOUT });
+      await expect(main.locator(".loading-spinner")).toHaveCount(0);
+      await expect(main.getByRole("button", { name: "Cancel" })).toBeVisible();
+      await main.getByRole("button", { name: "Back" }).click();
+      await expectStep(page, "Review Configuration");
+    });
+  }
+
   test("with a passphrase barrier, Back asks for the passphrase again", async ({ page }) => {
-    await captureCreates(page);
     await walkToReview(page, "sealed-db", "first passphrase");
+    await captureCreates(page);
     await injectError(page, CREATE, 'database: database already exists: "sealed-db"');
     await submit(page);
 
@@ -257,8 +284,8 @@ test.describe("Database Wizard - leaving while the create runs", () => {
   test.use({ mockState: secondLaunchEmbeddedState });
 
   test("the finished create does not move the user from where they went", async ({ page }) => {
-    await holdCreates(page);
     await walkToReview(page, "slow-db");
+    await holdCreates(page);
     await submit(page);
     await expectCreateHeld(page);
 
@@ -271,8 +298,8 @@ test.describe("Database Wizard - leaving while the create runs", () => {
   });
 
   test("the finished create does not advance a wizard opened meanwhile", async ({ page }) => {
-    await holdCreates(page);
     await walkToReview(page, "slow-db");
+    await holdCreates(page);
     await submit(page);
     await expectCreateHeld(page);
 
@@ -291,8 +318,8 @@ test.describe("Database Wizard - the create progress list", () => {
   test.use({ mockState: secondLaunchEmbeddedState });
 
   test("names only the work the create does", async ({ page }) => {
-    await holdCreates(page);
     await walkToReview(page, "listed-db", "a passphrase");
+    await holdCreates(page);
     await submit(page);
     await expectCreateHeld(page);
 
