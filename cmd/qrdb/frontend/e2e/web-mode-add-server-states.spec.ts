@@ -38,7 +38,7 @@ async function mockSecond(
   page: Page,
   sealed: boolean,
   initialized = true,
-  then?: "sealed" | "unreachable",
+  then?: "sealed" | "unreachable" | "uninitialized",
 ): Promise<void> {
   let changed = false;
   await page.route(`${SECOND}/**`, async (route) => {
@@ -53,7 +53,11 @@ async function mockSecond(
     const path = new URL(route.request().url()).pathname;
     let body: unknown = {};
     if (path.endsWith("/barrier/status")) {
-      body = { sealed: sealed || (changed && then === "sealed"), initialized };
+      const uninitialized = changed && then === "uninitialized";
+      body = {
+        sealed: sealed || uninitialized || (changed && then === "sealed"),
+        initialized: initialized && !uninitialized,
+      };
       changed = then !== undefined;
     }
     if (path.includes("database")) body = { databases: [] };
@@ -174,6 +178,26 @@ test("connecting a saved sealed server that is lost before its activation report
   await expect(page.locator(".toast").getByText("Unreachable")).toBeVisible({ timeout: LOAD_TIMEOUT });
   await expect(page.getByText("Server is sealed. Use Seal Manager to unseal.")).toHaveCount(0);
 });
+
+for (const first of ["connected", "sealed"]) {
+  test(`a ${first} server found uninitialized by its activation is not made active`, async ({ page }) => {
+    const activations = await countActivations(page);
+    await mockSecond(page, first === "sealed", true, "uninitialized");
+    await addSecond(page);
+
+    await expect(page.getByText("Server needs initialization. Use the CLI: qrdb init")).toBeVisible({
+      timeout: LOAD_TIMEOUT,
+    });
+    await expect(page.locator(".modal-box")).toHaveCount(0);
+    // The page's own server stays the active one, here and after a reload.
+    await expect(page.getByTestId("scope-server")).toContainText("This Server");
+    expect(await activations()).toBe(0);
+    expect(await page.evaluate((k) => localStorage.getItem(k), ACTIVE_KEY)).toBe("self");
+    await page.reload();
+    await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("scope-server")).toContainText("This Server");
+  });
+}
 
 test("adding a connected server opens its dashboard", async ({ page }) => {
   await mockSecond(page, false);

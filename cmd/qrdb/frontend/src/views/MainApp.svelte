@@ -249,6 +249,7 @@
     void (async () => {
       if (status === 'connected') {
         await handleActivate(profileId);
+        if (connManagerStore.activeProfileId !== profileId) return;
         navigateToAdmin(profileId, 'dashboard');
         expandServer(profileId);
       } else {
@@ -371,6 +372,11 @@
 
   async function handleActivate(profileId: string): Promise<void> {
     await setActiveProfile(client, profileId);
+    const state = connManagerStore.states.get(profileId);
+    if (connManagerStore.activeProfileId !== profileId && state !== undefined) {
+      await handleNotConnected(profileId, state);
+      return;
+    }
     await loadDatabases();
     await loadMetadata();
   }
