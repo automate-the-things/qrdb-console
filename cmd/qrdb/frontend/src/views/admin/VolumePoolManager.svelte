@@ -147,18 +147,24 @@
   // Actions
   // ---------------------------------------------------------------------------
 
+  /** Bumped on every catalog read: only the latest one's outcome is applied. */
+  let poolsRead = 0;
+
   /** Fetches the pool catalog. */
   async function fetchPools(): Promise<void> {
+    const read = ++poolsRead;
     try {
       loading = true;
       const resp = await client.volumePools.list();
+      if (read !== poolsRead) return;
       pools = [...(resp.pools ?? [])];
       loadFailed = false;
     } catch (err: unknown) {
+      if (read !== poolsRead) return;
       loadFailed = true;
       showToast("error", errMessage(err, "Failed to list volume pools"));
     } finally {
-      loading = false;
+      if (read === poolsRead) loading = false;
     }
   }
 

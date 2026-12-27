@@ -222,4 +222,53 @@ test.describe("Volume pool page", () => {
       await expect(names).toHaveText(["below"]);
     });
   }
+
+  for (const fails of [false, true]) {
+    test(`an older list read that ${fails ? "fails" : "answers"} last does not replace the newer one`, async ({ page }) => {
+      await openApp(page);
+      await seedPools(page, ["bulk", "fast"]);
+      await gotoVolumePools(page);
+      await openPool(page, "fast");
+
+      await hold(page, "Update");
+      await page.locator("#volume-pool-edit-capacity").fill("2048");
+      await page.getByTestId("volume-pool-save").click();
+      await waitHeld(page, "Update");
+
+      // The next list read takes its rows now, before the save, and answers
+      // only when released. The one after it is not held.
+      await page.evaluate((fail) => {
+        const w = window as unknown as MockWindow;
+        const binding = w.go.main.VolumePoolBinding;
+        const original = binding.List;
+        const calls = (w.heldCalls ??= {});
+        calls.List = 0;
+        const gate = new Promise<void>((resolve) => ((w.releaseHeld ??= {}).List = resolve));
+        binding.List = async (...args) => {
+          const first = calls.List++ === 0;
+          const rows = JSON.parse(JSON.stringify(await original(...args))) as unknown;
+          if (!first) return rows;
+          await gate;
+          if (fail) throw new Error("old read refused");
+          return rows;
+        };
+      }, fails);
+      await page.getByTestId("volume-pool-back").click();
+      await waitHeld(page, "List");
+      await release(page, "Update");
+
+      const main = page.locator("main");
+      const fast = main.locator("tr").filter({ hasText: "fast" });
+      await expect(fast).toContainText("2.0 KiB", { timeout: LOAD_TIMEOUT });
+
+      await release(page, "List");
+      // Two frames: the released answer has been handled and drawn.
+      await page.evaluate(
+        () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+      );
+      await expect(fast).toContainText("2.0 KiB");
+      await expect(page.getByTestId("volume-pool-list-error")).toHaveCount(0);
+      await expect(page.getByText("old read refused")).toHaveCount(0);
+    });
+  }
 });
