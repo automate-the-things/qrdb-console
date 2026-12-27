@@ -914,9 +914,10 @@ export async function connectProfile(
     // Web mode: resolve state by probing the REST endpoint.
     const profile = connManagerStore.profiles.find((p) => p.id === profileId);
     if (profile === undefined) {
-        const errState: ConnectionState = { profileId, status: 'error', isEmbedded: false, error: 'Profile not found' };
-        connManagerStore.states = new Map(connManagerStore.states).set(profileId, errState);
-        return errState;
+        const states = new Map(connManagerStore.states);
+        states.delete(profileId);
+        connManagerStore.states = states;
+        return profileGoneState(profileId);
     }
     // Point the REST client at the profile's saved server address; without
     // this the probe below and every later read would go to whichever
@@ -926,6 +927,8 @@ export async function connectProfile(
     return serializeWebSwitch(async () => {
         await retargetWebClient(client, profile);
         const state = await resolveWebConnectionState(client, profile);
+        // Deleted while the server was read: its state went with it.
+        if (!isSavedProfile(profileId)) return profileGoneState(profileId);
         connManagerStore.states = new Map(connManagerStore.states).set(profileId, state);
 
         // Probe live topology on a successful connect so cluster surfaces appear
@@ -1060,6 +1063,7 @@ export async function setActiveProfile(
         await retargetWebClient(client, target);
         const before = connManagerStore.states.get(profileId)?.status;
         const state = await resolveWebConnectionState(client, target);
+        if (!isSavedProfile(profileId)) return;
         connManagerStore.states = new Map(connManagerStore.states).set(profileId, state);
         // A server that is uninitialized or lost has nothing to work with: a
         // reload would open its setup wizard or an error, so it is not saved.
@@ -1079,7 +1083,9 @@ export async function setActiveProfile(
  * reachable.
  *
  * @returns The state to act on. The activation reads the server again, so it
- *   is what the activation found, not the first answer.
+ *   is what the activation found, not the first answer. In web mode connected
+ *   and sealed mean that the profile is the active one; a profile deleted
+ *   meanwhile is an error.
  */
 export async function connectAndActivate(
     client: Client,
@@ -1088,7 +1094,15 @@ export async function connectAndActivate(
     const first = await connectProfile(client, profileId);
     if (first.status !== 'connected' && (isDesktop() || first.status !== 'sealed')) return first;
     await setActiveProfile(client, profileId);
-    return connManagerStore.states.get(profileId) ?? first;
+    const state = connManagerStore.states.get(profileId);
+    if (isDesktop()) return state ?? first;
+    // Web mode: a profile deleted meanwhile has no state and was not activated.
+    if (state === undefined || !isSavedProfile(profileId)) return profileGoneState(profileId);
+    const usable = state.status === 'connected' || state.status === 'sealed';
+    if (usable && connManagerStore.activeProfileId !== profileId) {
+        return { profileId, status: 'error', isEmbedded: false, error: 'The server was not activated' };
+    }
+    return state;
 }
 
 /**
@@ -1114,6 +1128,16 @@ function markProfileActive(profileId: string): void {
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
+
+/** Whether the profile is still in the store: a connect can outlive it. */
+function isSavedProfile(profileId: string): boolean {
+    return connManagerStore.profiles.some((p) => p.id === profileId);
+}
+
+/** What a connect returns for a profile that is not saved. Never stored. */
+function profileGoneState(profileId: string): ConnectionState {
+    return { profileId, status: 'error', isEmbedded: false, error: 'Profile not found' };
+}
 
 /**
  * Returns true when the identified profile is of type 'embedded'.
