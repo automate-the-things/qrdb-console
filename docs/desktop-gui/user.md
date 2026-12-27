@@ -65,10 +65,11 @@ certificate's user.
 ## Control a local server process
 
 With an external server selected, **Daemon** under Operations starts, stops and
-restarts `qrdbd` on this machine and shows its log. To start or restart it, give
-the path of its configuration file; `/etc/qrdb/qrdbd.yaml` is filled in. The
-application stops only a `qrdbd` that it started itself since it was opened, and
-stops that one when you close it. The page is not shown for an embedded server.
+restarts `qrdbd` on this machine and shows the end of its log. To start or
+restart it, give the path of its configuration file; `/etc/qrdb/qrdbd.yaml` is
+filled in. The application stops only a `qrdbd` that it started itself since it
+was opened, and stops that one when you close it. The page is not shown for an
+embedded server.
 
 ## Import a file
 
