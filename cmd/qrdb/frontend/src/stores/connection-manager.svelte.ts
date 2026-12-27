@@ -1034,6 +1034,8 @@ export async function deleteProfile(
  * Sets the active profile that the rest of the application operates against.
  *
  * Populates activeServerMode and activeClusterNodeCount from the profile.
+ * In web mode the server is read first: one that answers neither connected
+ * nor sealed is not made active, and the profile active before stays so.
  *
  * @param client    - The SDK client singleton.
  * @param profileId - ID of the profile to make active.
@@ -1053,13 +1055,15 @@ export async function setActiveProfile(
     // serialized switch queue as connectProfile, so the client target, the
     // probed state and the active label always name one profile.
     await serializeWebSwitch(async () => {
-        webSetActiveProfileId(profileId);
         const target = connManagerStore.profiles.find((p) => p.id === profileId);
-        if (target !== undefined) {
-            await retargetWebClient(client, target);
-            const state = await resolveWebConnectionState(client, target);
-            connManagerStore.states = new Map(connManagerStore.states).set(profileId, state);
-        }
+        if (target === undefined) return;
+        await retargetWebClient(client, target);
+        const state = await resolveWebConnectionState(client, target);
+        connManagerStore.states = new Map(connManagerStore.states).set(profileId, state);
+        // A server that is uninitialized or lost has nothing to work with: a
+        // reload would open its setup wizard or an error, so it is not saved.
+        if (state.status !== 'connected' && state.status !== 'sealed') return;
+        webSetActiveProfileId(profileId);
         markProfileActive(profileId);
     });
 }
