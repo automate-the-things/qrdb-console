@@ -46,6 +46,10 @@
   let passphrase = $state("");
   let busy = $state(false);
 
+  const submitCommand = $derived(
+    `qrdb tenant barrier-quorum submit --op unseal --tenant-id ${tenantId} --username <holder> --envelope <envelope-file> --key <key-file>`,
+  );
+
   // Every opening (or a switch to another tenant) re-reads the barrier status.
   $effect(() => {
     const id = tenantId;
@@ -150,8 +154,7 @@
       <p class="text-sm text-bone" data-testid="tenant-unseal-quorum">
         This barrier is held by its share holders:
         {status.shamirThreshold ?? 0} of {status.shamirTotal ?? 0} must submit. Each holder submits from
-        the qrdb CLI (<span class="font-mono">qrdb tenant barrier-quorum submit --op unseal</span>)
-        or the desktop app.
+        the qrdb CLI (<span class="font-mono">{submitCommand}</span>) or the desktop app.
       </p>
       <div>
         {@render checkAgain()}

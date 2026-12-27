@@ -80,6 +80,9 @@
     { id: "claim", label: "Status", value: (o) => (o.claimedAt ? "Claimed" : "Pending") },
   ];
 
+  /** The server refuses a Shamir threshold below this. */
+  const MIN_THRESHOLD = 2;
+
   let strategy = $state<SealMode>("passphrase");
   let passphrase = $state("");
   let passphraseConfirm = $state("");
@@ -99,7 +102,7 @@
       ? true
       : strategy === "passphrase"
         ? passphrase.length >= 8 && passphrase === passphraseConfirm
-        : Number(threshold) > 0 && Number(shares) > 0 && Number(threshold) <= Number(shares),
+        : Number(threshold) >= MIN_THRESHOLD && Number(threshold) <= Number(shares),
   );
 
   // Every opening (or a switch to another tenant) starts from an empty form;
@@ -169,10 +172,7 @@
             : "Passphrases do not match.",
         );
       } else {
-        showToast(
-          "error",
-          "Shares required must be greater than zero and not exceed total shares.",
-        );
+        showToast("error", "Shares required must be at least 2 and not exceed total shares.");
       }
       return;
     }
@@ -344,12 +344,12 @@
         <div class="grid grid-cols-2 gap-4">
           <Field id="barrier-threshold" label="Shares required (M)">
             {#snippet control(a)}
-              <TextInput {...a} type="number" min="1" max="10" bind:value={threshold} />
+              <TextInput {...a} type="number" min={MIN_THRESHOLD} max="10" bind:value={threshold} />
             {/snippet}
           </Field>
           <Field id="barrier-shares" label="Total shares (N)">
             {#snippet control(a)}
-              <TextInput {...a} type="number" min="1" max="10" bind:value={shares} />
+              <TextInput {...a} type="number" min={MIN_THRESHOLD} max="10" bind:value={shares} />
             {/snippet}
           </Field>
         </div>
