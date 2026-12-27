@@ -15,14 +15,21 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { Client } from "@qrdb/sdk";
+  import { Button } from "../../ui/index.ts";
   import { dbWizardStore, takeBarrierPassphrase } from "$stores/database-wizard.svelte.ts";
 
   let {
     client,
     onComplete,
+    onBack,
+    onCancel,
   }: {
     client: Client;
     onComplete: () => void;
+    /** Offered once the create has failed: returns to correct the request. */
+    onBack: () => void;
+    /** Offered once the create has failed: leaves the wizard. */
+    onCancel: () => void;
   } = $props();
 
   interface CreatePhase {
@@ -383,6 +390,10 @@
           />
         </svg>
         <span>{errorMessage}</span>
+      </div>
+      <div class="flex justify-between">
+        <Button variant="ghost" onclick={onCancel}>Cancel</Button>
+        <Button variant="primary" onclick={onBack}>Back</Button>
       </div>
     {/if}
   </div>
