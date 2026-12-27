@@ -177,4 +177,49 @@ test.describe("Volume pool page", () => {
     await expect(row("zero")).toContainText("derived");
     await expect(row("zero")).toContainText("0 B");
   });
+
+  for (const [column, key] of [
+    ["Capacity", "capacityBytes"],
+    ["Reserved", "reservedBytes"],
+    ["Used", "usedBytes"],
+  ]) {
+    test(`${column} filters by bytes across a unit border`, async ({ page }) => {
+      const MIB = 1024 * 1024;
+      await openApp(page);
+      await page.evaluate(
+        ({ k, mib }) => {
+          const w = window as unknown as MockWindow;
+          const pool = (name: string, bytes: number): Record<string, unknown> => ({
+            name,
+            provider: "dir",
+            capacityBytes: 1,
+            reservedBytes: 1,
+            usedBytes: 1,
+            tenantCount: 0,
+            overcommit: 1,
+            nodes: { ready: 1, locked: 0, unavailable: 0, unmapped: 0 },
+            [k]: bytes,
+          });
+          const pools = [pool("below", 900 * mib), pool("above", 1024 * mib)];
+          w.go.main.VolumePoolBinding.List = () => Promise.resolve(pools);
+        },
+        { k: key, mib: MIB },
+      );
+      await gotoVolumePools(page);
+
+      const main = page.locator("main");
+      const names = main.locator("tbody tr").getByText(/^(below|above)$/);
+      await expect(names).toHaveText(["below", "above"]);
+      const filter = async (min: number, max: number): Promise<void> => {
+        await main.getByRole("columnheader", { name: column }).getByTitle("Filter this column").click();
+        await main.getByPlaceholder("Min").fill(String(min));
+        await main.getByPlaceholder("Max").fill(String(max));
+        await main.getByPlaceholder("Max").press("Enter");
+      };
+      await filter(1000 * MIB, 2048 * MIB);
+      await expect(names).toHaveText(["above"]);
+      await filter(900 * MIB, 1000 * MIB);
+      await expect(names).toHaveText(["below"]);
+    });
+  }
 });
