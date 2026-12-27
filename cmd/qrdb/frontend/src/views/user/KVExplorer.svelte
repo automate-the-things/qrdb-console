@@ -879,14 +879,15 @@
   // a new client prop after a database switch.
   // A database switch (a new client, scope or store fingerprint) closes the
   // open entry and drops its metadata, per-key reads still in flight are
-  // discarded (scopeGeneration), and revision support is re-read from the
-  // shared cache for the new store. Runs before the reload below.
+  // discarded (scopeGeneration), the old store's revision goes with it, and
+  // revision support is re-read from the shared cache for the new store. Runs before the reload below.
   $effect.pre(() => {
     void client;
     const scope = revisionScope;
     const fingerprint = revisionFingerprint;
     untrack(() => {
       resetSelection();
+      currentRevision = null;
       currentRevisionError = "";
       revisionsUnsupported = cachedUnsupported(scope, fingerprint);
     });
