@@ -23,8 +23,8 @@ shape of the application is in [architecture.md](architecture.md).
 names the [go-qrdb](https://github.com/automate-the-things/go-qrdb) release
 whose npm tarball is `@qrdb/sdk`. `scripts/tool-pins.sh` pins Node, npm and
 Playwright. `scripts/core-pins.sh` pins the go-qrdb server release for the
-end-to-end tests. While its `CORE_SERVER_VERSION` is `none`, no server is
-pinned and CI skips the end-to-end job.
+tests that need a server. CI downloads that release for its end-to-end job, but
+the job runs only the mocked tests.
 
 ## Source layout
 
@@ -32,7 +32,7 @@ pinned and CI skips the end-to-end job.
 |---|---|
 | `src/App.svelte` | root component and application states |
 | `src/views/` | pages: `home/`, `admin/`, `keys/`, `cluster/`, `ops/`, and `user/` for the database tools |
-| `src/components/shell/` | rail, context bar, scope switcher, command palette, seal sheet |
+| `src/components/shell/` | rail (`railGroups()` in `nav.ts` builds its page groups; `RailServer.svelte` adds the server's databases and New Database), context bar, scope switcher, command palette, seal sheet |
 | `src/components/ui/` | the shared component set |
 | `src/components/` (rest) | parts of the views, wizards and connection forms |
 | `src/stores/` | shared state |
@@ -202,12 +202,8 @@ in [api.md](api.md) change with it.
 
 ## Build
 
-The root `Makefile` sets the unit and includes `build/web.mk`. While it also
-sets `WEB_SKIP.qrdb-console`, the SDK release cannot be installed. The targets
-then skip the unit, `make dist` fails, and so does `npm ci`, so nothing on this
-page that needs the dependencies can run.
-
-Run the targets in the toolchain image, which needs Docker:
+The root `Makefile` sets the unit and includes `build/web.mk`, which holds the
+targets. Run them in the toolchain image, which needs Docker:
 
 ```sh
 make docker-build-toolchain
@@ -216,8 +212,15 @@ IN_IMAGE_NETWORK=bridge scripts/in-toolchain-image.sh \
 ```
 
 Each run gets a new copy of the checkout, and the copy is deleted at the end.
-So put `deps` in the same run as the targets that need it, and `deps build`
-before `e2e`. Do not expect `dist/` or the release files in your checkout.
+So put `deps` in the same run as the targets that need it. Do not expect
+`dist/`, the release files or an updated `package-lock.json` in your checkout.
+To get the release files, use `make dist-tar`, which writes them to standard
+output:
+
+```sh
+IN_IMAGE_NETWORK=bridge scripts/in-toolchain-image.sh "$(make -s toolchain-image)" \
+  make -s deps dist-tar VERSION=0.0.0 | tar -xf - -C build
+```
 
 | Target | Result |
 |---|---|
@@ -227,37 +230,47 @@ before `e2e`. Do not expect `dist/` or the release files in your checkout.
 | `make build` | production bundle in `cmd/qrdb/frontend/dist/` |
 | `make e2e` | mocked browser tests; needs the network to download the browsers |
 | `make dist VERSION=<x.y.z>` | release tarball and its SHA-256 file in `build/` |
+| `make dist-tar VERSION=<x.y.z>` | the two release files as one tar stream on standard output |
+| `make lock` | updated `package-lock.json`; needs the network |
 
 For interactive work, install the Node and npm versions that
 `scripts/tool-pins.sh` pins. Then run `npm ci` and `npm run dev` in
 `cmd/qrdb/frontend/`. The dev server uses port 5173, or the next free port, and
 forwards API calls to `QRDB_PROXY_TARGET` (default `https://localhost:63002`).
-It speaks plain http unless `QRDB_VITE_TLS_CERT` and `QRDB_VITE_TLS_KEY` are
-set, and SDK calls that carry a secret refuse an http origin.
+If the server requires a client certificate, set `QRDB_PROXY_CLIENT_TLS_DIR` to
+a directory that holds `client.crt` and `client.key`. The dev server speaks
+plain http unless `QRDB_VITE_TLS_CERT` and `QRDB_VITE_TLS_KEY` are both set.
+They hold PEM text, not file paths. SDK calls that carry a secret refuse an http
+origin.
 
 ## Tests
 
 | Tier | Config | Tests | Backend | Run in `cmd/qrdb/frontend/` |
 |---|---|---|---|---|
 | Unit | `playwright.unit.config.ts` | `src/**/*.test.ts` | none | `npm test` |
-| Mocked | `playwright.config.ts` | `e2e/` | mocks | `npm run build && npm run e2e` |
-| Real API | `playwright.real.config.ts` | `e2e/real-backend/` | `qrdbd`, called without the UI | `npm run test:e2e:real` |
+| Mocked | `playwright.config.ts` | `e2e/` | mocks | `npm run e2e` |
+| Real API | `playwright.real.config.ts` | `e2e/real-backend/` | `qrdbd`, mostly called without the UI; `database-etcd-real` and `embeddings-real` open the built app | `npm run build && npm run test:e2e:real` |
 | DOM | `playwright.dom.config.ts` | `e2e/dom/` | `qrdbd`, driven through the UI | `npx playwright test --config=playwright.dom.config.ts` |
 | Desktop | `playwright.desktop.config.ts` | `e2e/desktop/` | the Go shell under `wails dev` | `npx playwright test --config=playwright.desktop.config.ts` |
 
 The Make targets run the unit and mocked tiers only. The real API and DOM
 tiers need `qrdbd`, and the real API tier also needs `qrdb`. Name the binaries in
-`QRDBD_BIN` and `QRDB_BIN`. The header of
-`e2e/real-backend/fixtures/officer-bootstrap.ts` says where the tests look when
-these are not set. The desktop tier needs the Go shell, which is in
+`QRDBD_BIN` and `QRDB_BIN`, or unpack the pinned go-qrdb server release and set
+`CORE_SERVER_DIR` to the directory you unpacked it in and `CORE_SERVER_ASSET` to
+the archive's file name. With neither, the tests fail. The desktop tier needs
+the Go shell, which is in
 [go-qrdb](https://github.com/automate-the-things/go-qrdb), so it cannot run
 from this repository alone.
 
 ### Mocked tier
 
 `vite preview` serves the production bundle over https with a certificate made
-for the run (`playwright.tls.ts`). Build the bundle first: Playwright refuses to
-start when `dist/` is missing or older than its inputs (`playwright.bundle.ts`).
+for the run (`playwright.tls.ts`). `npm run e2e` builds the bundle first. If you
+start Playwright another way, it refuses to run when `dist/` is missing or older
+than its inputs (`playwright.bundle.ts`).
+
+`make e2e` downloads the browsers. Outside the toolchain image, run
+`npx playwright install --with-deps` once before `npm run e2e`.
 
 Tests of this tier that open a page extend `test` from
 `e2e/fixtures/api-guard.ts`, which fails a test that sends an API request no
