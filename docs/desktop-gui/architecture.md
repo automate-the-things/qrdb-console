@@ -50,8 +50,9 @@ The front end relies on this from the shell:
 
 ## Start
 
-The desktop application goes from `loading` straight to `app`; it has no
-`init`, `unseal`, `held` or `unauthenticated` state. `MainApp` then handles:
+The desktop application goes from `loading` straight to `app`, or to `error`
+when startup fails; it has no `init`, `unseal`, `held` or `unauthenticated`
+state. `MainApp` then handles:
 
 | Situation | Shown |
 |---|---|
