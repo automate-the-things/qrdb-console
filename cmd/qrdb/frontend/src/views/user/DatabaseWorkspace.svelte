@@ -185,7 +185,7 @@
       {:else if tool === 'batch'}
         <BatchView client={dbClient} />
       {:else if tool === 'watch'}
-        <WatchView client={dbClient} />
+        <WatchView client={dbClient} database={database.name} />
       {:else if tool === 'leases'}
         <LeaseManager client={dbClient} />
       {:else if tool === 'locks'}
