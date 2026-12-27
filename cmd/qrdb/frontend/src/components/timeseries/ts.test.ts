@@ -52,6 +52,16 @@ test("a tag without an equals sign or a key is an error that names it", () => {
   }
 });
 
+test("a repeated tag key is an error that names it", () => {
+  for (const raw of ["host=a,host=b", "host=a,region=eu, host =a"]) {
+    assert.equal(parseTags(raw), 'tag key "host" is repeated.', raw);
+  }
+  assert.equal(
+    parseBatch("m", "1700000000000000000,1,host=a\n1700000060000000000,2,host=a;host=b"),
+    'Line 2: tag key "host" is repeated.',
+  );
+});
+
 test("batch errors name the line", () => {
   assert.equal(parseBatch("m", "1700000000000000000,1\n1700000060000000000,12oops"), "Line 2: value must be a valid number.");
   assert.equal(parseBatch("m", "2026-01-01,1"), "Line 1: timestamp must be Unix nanoseconds.");

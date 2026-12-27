@@ -117,6 +117,7 @@ test.describe("Time series strict input (web mode)", () => {
       message: "Timestamp 1700000000000000001 cannot be represented exactly (nearest is 1700000000000000000).",
     },
     { name: "tag without =", point: { tags: "host=a,region" }, message: 'Tag "region" must be key=value.' },
+    { name: "a repeated tag key", point: { tags: "host=a,host=b" }, message: 'Tag key "host" is repeated.' },
   ];
   for (const { name, point, message } of refused) {
     test(`refuses ${name} and keeps the form`, async ({ page }) => {

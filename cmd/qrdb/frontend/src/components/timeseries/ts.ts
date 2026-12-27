@@ -74,8 +74,10 @@ export function fromDateTimeLocal(s: string): number {
 
 /**
  * Parses "k=v,k=v" tag pairs, or returns an error naming the first pair
- * without "=" or without a key. Empty pairs ("k=v,") are ignored. Like the
- * other parsers' errors it starts in lower case, for a "Line N: " prefix.
+ * without "=" or without a key, or the first repeated key: the wire carries
+ * tags as an object, which would keep only one of its values. Empty pairs
+ * ("k=v,") are ignored. Like the other parsers' errors it starts in lower
+ * case, for a "Line N: " prefix.
  */
 export function parseTags(raw: string): TSTag[] | string {
   const tags: TSTag[] = [];
@@ -84,6 +86,7 @@ export function parseTags(raw: string): TSTag[] | string {
     const idx = pair.indexOf("=");
     const key = pair.substring(0, idx).trim();
     if (idx < 0 || key === "") return `tag "${pair.trim()}" must be key=value.`;
+    if (tags.some((tag) => tag.key === key)) return `tag key "${key}" is repeated.`;
     tags.push({ key, value: pair.substring(idx + 1).trim() });
   }
   return tags;
