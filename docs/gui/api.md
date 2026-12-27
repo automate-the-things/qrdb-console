@@ -76,9 +76,9 @@ from the share holders panel.
 
 `DatabaseWorkspace.svelte` narrows the client with `databaseScoped`, so the
 tools work on the open database. Collections, SQL browser and Settings get the
-client as it is and name the database in each call. The index operations of the
-Indexes tab in Collections are the exception: they pass no database, and only
-the index name, `<database>.<collection>.<field>`, holds it.
+client as it is and name the database in each call. The Indexes tab in
+Collections is the exception: its calls name no database, so
+`CollectionView.svelte` gives it a client narrowed with `databaseScoped`.
 
 | Service: operations | Screen in `views/user/` | Specs |
 |---|---|---|
