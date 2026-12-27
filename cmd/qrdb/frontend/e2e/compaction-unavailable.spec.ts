@@ -174,11 +174,22 @@ function saveButton(section: Locator): Locator {
   return section.getByRole("button", { name: "Save compaction policy" });
 }
 
+/**
+ * While the policy is not known the fields cannot be edited. Mode is the only
+ * one on the form then: it stands on "Off", which has no number to set.
+ */
+async function expectFieldsLocked(section: Locator): Promise<void> {
+  await expect(section.getByRole("combobox")).toBeDisabled();
+}
+
+/** The stored policy is on the form, and can be edited. */
 async function expectStoredPolicyShown(section: Locator): Promise<void> {
   const mode = section.getByRole("combobox");
   await expect(mode).toHaveValue("revision");
   await expect(mode.locator("option:checked")).toHaveText("Keep last N revisions");
+  await expect(mode).toBeEnabled();
   await expect(section.getByLabel("Revisions to keep")).toHaveValue("5");
+  await expect(section.getByLabel("Revisions to keep")).toBeEnabled();
 }
 
 /** The compaction policy the mock server holds for the test database. */
@@ -212,6 +223,7 @@ async function endHeldSave(page: Page, fails: boolean): Promise<void> {
 async function expectWaitsForSave(page: Page, section: Locator): Promise<void> {
   await expect(section.getByText("A save of this policy is still under way.")).toBeVisible();
   await expect(saveButton(section)).toBeDisabled();
+  await expectFieldsLocked(section);
   expect(await answered(page, "savesAnswered")).not.toContain(DB_NAME);
 }
 
@@ -245,6 +257,7 @@ test.describe("Database settings - the compaction policy the server holds", () =
     await control(page, { held: [DB_NAME] });
     const section = await openSettings(page, DB_NAME);
     await expect(saveButton(section)).toBeDisabled();
+    await expectFieldsLocked(section);
 
     await control(page, { held: [] });
     await expectStoredPolicyShown(section);
@@ -257,6 +270,7 @@ test.describe("Database settings - the compaction policy the server holds", () =
     await expect(section.getByText("The current policy could not be read")).toBeVisible();
     await expect(section.getByText("database read refused")).toBeVisible();
     await expect(saveButton(section)).toBeDisabled();
+    await expectFieldsLocked(section);
 
     await clearError(page, "DatabaseBinding.Get");
     await section.getByRole("button", { name: "Reload" }).click();
@@ -269,6 +283,7 @@ test.describe("Database settings - the compaction policy the server holds", () =
     const section = await openSettings(page, DB_NAME);
     await expect(section.getByText("The current policy could not be read")).toBeVisible();
     await expect(saveButton(section)).toBeDisabled();
+    await expectFieldsLocked(section);
     expect(await storedPolicy(page)).toEqual(POLICY);
 
     await control(page, { unavailable: false });
