@@ -205,8 +205,9 @@
   }
 
   async function drain(): Promise<void> {
-    await run(() => client.admin.drain(), "Node drained");
+    const ok = await run(() => client.admin.drain(), "Node drained");
     confirmDrain = false;
+    if (ok) await refresh();
   }
 
   onMount(() => {
@@ -286,8 +287,8 @@
     {#if selected !== null}
       {@const m = selected}
       <div class="flex flex-wrap gap-2">
-        <Button {busy} onclick={() => void promote(m)} data-testid="cluster-member-promote">Promote</Button>
         {#if !m.isLeader}
+          <Button {busy} onclick={() => void promote(m)} data-testid="cluster-member-promote">Promote</Button>
           <Button {busy} onclick={() => void transfer(m)} data-testid="cluster-member-transfer"
             >Transfer leadership</Button
           >

@@ -125,6 +125,134 @@ test.describe("Topology shard sheet (web/REST transport)", () => {
   });
 });
 
+/** Opens the Cluster page, which also reads the node compaction policy: unset. */
+async function openCluster(page: Page): Promise<void> {
+  await page.route("**/admin/node-compaction", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+  );
+  await page.goto("/");
+  await page.locator("aside").getByRole("button", { name: "Cluster", exact: true }).click();
+  await expect(page.getByTestId("cluster-members")).toBeVisible({ timeout: LOAD_TIMEOUT });
+}
+
+test.describe("Join token (web/REST transport)", () => {
+  test.use({ webMockState: { ...defaultWebMockState, topology: twoShards } });
+
+  /** Answers a mint with a token, or 503 while `refuse` is set; waits for `held` first. */
+  async function routeMint(page: Page): Promise<{ refuse: boolean; held: Promise<void> | null }> {
+    const mint = { refuse: false, held: null as Promise<void> | null };
+    await page.route("**/v1/cluster/join-tokens", async (route) => {
+      if (mint.held !== null) await mint.held;
+      await route.fulfill({
+        status: mint.refuse ? 503 : 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          mint.refuse
+            ? { error: "no leader to mint" }
+            : { token: "token-for-node-4", expires_at: "2026-12-02T00:00:00Z" },
+        ),
+      });
+    });
+    return mint;
+  }
+
+  async function mintToken(page: Page): Promise<void> {
+    await page.getByTestId("join-node-id").fill("node-4");
+    await page.getByTestId("join-token-mint").click();
+    await expect(page.getByTestId("join-token-result")).toContainText("token-for-node-4", { timeout: LOAD_TIMEOUT });
+  }
+
+  test("a mint that fails drops the token before it", async ({ page }) => {
+    const mint = await routeMint(page);
+    await openCluster(page);
+    await mintToken(page);
+
+    mint.refuse = true;
+    await page.getByTestId("join-token-mint").click();
+    await expect(page.getByText("no leader to mint")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("join-token-result")).toHaveCount(0);
+  });
+
+  test("a mint the form refuses drops the token before it", async ({ page }) => {
+    await routeMint(page);
+    await openCluster(page);
+    await mintToken(page);
+
+    await page.getByTestId("join-ttl").fill("0");
+    await page.getByTestId("join-token-mint").click();
+    await expect(page.getByText("Enter the new node's id, and a TTL in whole seconds or none.")).toBeVisible();
+    await expect(page.getByTestId("join-token-result")).toHaveCount(0);
+  });
+
+  test("an edit of the node id drops the token", async ({ page }) => {
+    await routeMint(page);
+    await openCluster(page);
+    await mintToken(page);
+
+    await page.getByTestId("join-node-id").fill("node-5");
+    await expect(page.getByTestId("join-token-result")).toHaveCount(0);
+  });
+
+  test("a token that arrives after the node id changed is not shown", async ({ page }) => {
+    const mint = await routeMint(page);
+    let release: () => void = () => {};
+    mint.held = new Promise<void>((resolve) => (release = resolve));
+    await openCluster(page);
+    await page.getByTestId("join-node-id").fill("node-4");
+    const asked = page.waitForRequest("**/v1/cluster/join-tokens");
+    await page.getByTestId("join-token-mint").click();
+    await asked;
+
+    await page.getByTestId("join-node-id").fill("node-5");
+    release();
+    await expect(page.getByText("The node id changed while the token for node-4 was minted")).toBeVisible({
+      timeout: LOAD_TIMEOUT,
+    });
+    await expect(page.getByTestId("join-token-result")).toHaveCount(0);
+  });
+});
+
+test.describe("Drain (web/REST transport)", () => {
+  test.use({ webMockState: { ...defaultWebMockState, topology: twoShards } });
+
+  test("the member table shows the new leader after a drain", async ({ page }) => {
+    let drained = false;
+    await page.route("**/drain", async (route) => {
+      drained = true;
+      await route.fulfill({ status: 204, body: "" });
+    });
+    await page.route("**/peers", (route) => {
+      const leader = drained ? 2 : 1;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          shards: [
+            {
+              shard_id: 1,
+              leader_id: leader,
+              peers: [1, 2].map((id) => ({
+                replica_id: id,
+                address: `10.0.0.${id}:63001`,
+                is_leader: id === leader,
+              })),
+            },
+          ],
+        }),
+      });
+    });
+    await openCluster(page);
+    const row = (address: string) => page.getByTestId("cluster-member-row").filter({ hasText: address });
+    await expect(row("10.0.0.1:63001")).toContainText("Leader", { timeout: LOAD_TIMEOUT });
+
+    await page.getByTestId("cluster-drain").click();
+    await page.getByTestId("cluster-drain-confirm").getByRole("button", { name: "Drain node" }).click();
+    await expect(page.getByText("Node drained")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(row("10.0.0.2:63001")).toContainText("Leader", { timeout: LOAD_TIMEOUT });
+    await expect(row("10.0.0.1:63001")).toContainText("Follower");
+  });
+});
+
 test.describe("Join request approval (web/REST transport)", () => {
   test.use({ webMockState: { ...defaultWebMockState, topology: twoShards } });
 
