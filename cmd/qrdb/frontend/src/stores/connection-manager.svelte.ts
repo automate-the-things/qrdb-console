@@ -1058,6 +1058,7 @@ export async function setActiveProfile(
         const target = connManagerStore.profiles.find((p) => p.id === profileId);
         if (target === undefined) return;
         await retargetWebClient(client, target);
+        const before = connManagerStore.states.get(profileId)?.status;
         const state = await resolveWebConnectionState(client, target);
         connManagerStore.states = new Map(connManagerStore.states).set(profileId, state);
         // A server that is uninitialized or lost has nothing to work with: a
@@ -1065,6 +1066,9 @@ export async function setActiveProfile(
         if (state.status !== 'connected' && state.status !== 'sealed') return;
         webSetActiveProfileId(profileId);
         markProfileActive(profileId);
+        // Unsealed since the connect, which reads the topology of a connected
+        // server only.
+        if (state.status === 'connected' && before !== 'connected') await applyWebServerMode(client, profileId);
     });
 }
 
