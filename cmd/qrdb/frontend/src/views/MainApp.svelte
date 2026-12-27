@@ -391,22 +391,23 @@
   // ---------------------------------------------------------------------------
 
   /**
-   * Initialises the wizard store whenever the nav context transitions to
+   * Resets the wizard store whenever the nav context transitions to
    * create-database. DatabaseList calls navigateToCreateDatabase directly
-   * (pure nav), and this effect handles the wizard setup side-effect.
+   * (pure nav), and this effect handles the wizard setup side-effect. It
+   * depends on the nav context alone: a server mode learned while the wizard
+   * is open must not clear what the user has entered.
    */
+  $effect(() => {
+    if (navStore.context.type !== 'create-database') return;
+    untrack(resetDatabaseWizard);
+  });
+
+  /** Keeps the open wizard's modes current. Runs after the reset above. */
   $effect(() => {
     const ctx = navStore.context;
     if (ctx.type !== 'create-database') return;
-    const profileId = ctx.profileId;
-    resetDatabaseWizard();
-    const profile = connManagerStore.profiles.find((p) => p.id === profileId);
-    if (profile?.type === 'external' || !isDesktop()) {
-      dbWizardStore.mode = 'remote';
-      dbWizardStore.raftConfig = null;
-    } else {
-      dbWizardStore.mode = 'embedded';
-    }
+    const profile = connManagerStore.profiles.find((p) => p.id === ctx.profileId);
+    dbWizardStore.mode = profile?.type === 'external' || !isDesktop() ? 'remote' : 'embedded';
     dbWizardStore.serverMode = isMultiNodeServer() ? 'raft' : 'standalone';
   });
 
