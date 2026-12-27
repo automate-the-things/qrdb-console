@@ -117,6 +117,36 @@ test.describe("KV Explorer revision status", () => {
     });
   }
 
+  test("a fault that says something else is not implemented keeps the history on", async ({ page }) => {
+    const message = "failed to read revision: value codec not implemented";
+    await page.goto("/");
+    await injectError(page, CURRENT_REVISION, message);
+    await openDatabase(page, "kv-mvcc");
+    const line = page.getByTestId("kv-current-revision");
+    await expect(line).toContainText(message, { timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("kv-revisions-unavailable")).toHaveCount(0);
+    for (const control of historyControls(page)) await expect(control).toBeEnabled();
+
+    // The fault is not remembered as an answer: the next refresh asks again.
+    await clearError(page, CURRENT_REVISION);
+    await page.getByRole("button", { name: "Refresh" }).first().click();
+    await expect(line).toHaveText(/^\s*Current revision:\s*0\s*$/);
+  });
+
+  for (const message of [
+    "not implemented",
+    "transport: method not implemented: mvcc.currentRevision",
+    "rpc error: code = Unimplemented desc = the store keeps no revisions",
+  ]) {
+    test(`"${message}" is a store without revisions`, async ({ page }) => {
+      await page.goto("/");
+      await injectError(page, CURRENT_REVISION, message);
+      await openDatabase(page, "kv-mvcc");
+      await expect(page.getByTestId("kv-revisions-unavailable")).toBeVisible({ timeout: LOAD_TIMEOUT });
+      for (const control of historyControls(page)) await expect(control).toBeDisabled();
+    });
+  }
+
   test("a fault of one database is not shown for the next", async ({ page }) => {
     await page.goto("/");
     await injectError(page, CURRENT_REVISION, "permission denied");
