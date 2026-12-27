@@ -21,8 +21,11 @@ import { defaultWebMockState, webTest as test, expect } from "./fixtures/web-mod
 const LOAD_TIMEOUT = 15_000;
 const NAMESPACE = "docs";
 
-/** Both databases hold the namespace; returns the databases asked for one. */
-async function stubVectors(page: Page): Promise<string[]> {
+/**
+ * Both databases hold the namespace, with the vectors of the given IDs;
+ * returns the databases asked for one.
+ */
+async function stubVectors(page: Page, vectorIds: readonly number[] = []): Promise<string[]> {
   const listed: string[] = [];
   // The workspace opens on the Data tab, which lists keys.
   await page.route("**/kv/scan**", (route) => route.fulfill({ json: { kvs: [], more: false } }));
@@ -33,10 +36,12 @@ async function stubVectors(page: Page): Promise<string[]> {
   });
   await page.route("**/vector/namespace/info**", (route) =>
     route.fulfill({
-      json: { namespace: NAMESPACE, dimension: 3, distance_metric: "cosine", index_type: "hnsw", vector_count: 0 },
+      json: { namespace: NAMESPACE, dimension: 3, distance_metric: "cosine", index_type: "hnsw", vector_count: vectorIds.length },
     }),
   );
-  await page.route("**/vector/list**", (route) => route.fulfill({ json: { vectors: [], total_count: 0 } }));
+  await page.route("**/vector/list**", (route) =>
+    route.fulfill({ json: { vectors: vectorIds.map((id) => ({ id })), total_count: vectorIds.length } }),
+  );
   return listed;
 }
 
@@ -78,5 +83,28 @@ test.describe("Vectors across databases", () => {
 
     await expect(select).toHaveValue("");
     await expect(deleteButton).toHaveCount(0);
+  });
+
+  test("a vector ticked in one database is not ticked in the next, where its ID exists too", async ({ page }) => {
+    const listed = await stubVectors(page, [7]);
+    await page.goto("/");
+    await openVectors(page, "orders");
+    const ordersUrl = page.url();
+    await openVectors(page, "billing");
+    const select = page.getByTestId("vector-namespace-select");
+    const row = page.getByRole("checkbox", { name: "Select 7", exact: true });
+    const selection = page.getByTestId("vector-selection");
+    await select.selectOption(NAMESPACE);
+    await row.check();
+    await expect(selection).toContainText("1 selected");
+
+    listed.length = 0;
+    await page.evaluate(() => window.history.go(-2));
+    await expect(page).toHaveURL(ordersUrl);
+    await expect.poll(() => listed).toContain("orders");
+    await select.selectOption(NAMESPACE);
+    await expect(row).toBeVisible();
+    await expect(row).not.toBeChecked();
+    await expect(selection).not.toContainText("selected");
   });
 });
