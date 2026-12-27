@@ -35,7 +35,7 @@
   import type { Column, Option } from "../ui/index.ts";
   import { showToast } from "../../stores/toast.svelte.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
-  import { CREATE_INDEX_SHEET, extractDocId } from "./types.ts";
+  import { CREATE_INDEX_SHEET, documentIdInKey } from "./types.ts";
 
   let {
     client,
@@ -97,7 +97,6 @@
 
   // An index covers the whole database, so an answer can name documents of
   // other collections and plain keys.
-  const documentPrefix = $derived(`__col:${database}:${collection}`);
   const queryIds = $derived.by(() => (queryResults === null ? null : documentIds(queryResults.keys)));
   const scanRows = $derived.by(() =>
     (scanResults?.entries ?? [])
@@ -107,9 +106,7 @@
 
   /** The IDs of this collection's documents among the keys of an index answer. */
   function documentIds(keys: readonly string[]): string[] {
-    return keys
-      .filter((k) => k.startsWith(`${documentPrefix}#`) || k.startsWith(`${documentPrefix}/`))
-      .map(extractDocId);
+    return keys.map((k) => documentIdInKey(k, database, collection)).filter((id) => id !== null);
   }
 
   const indexColumns: Column<IndexRow>[] = [

@@ -26,6 +26,13 @@ const FOREIGN = [
   "__col:shop:orders2#1/longer-name",
   "__col:shop:orders2/longer-name-too",
   "__col:other:orders#1/other-database",
+  "__col:shop:orders",
+  "__col:shop:orders#notes",
+  "__col:shop:orders#1",
+  "__col:shop:orders#1/",
+  "__col:shop:orders#/no-version",
+  "__col:shop:orders#notes/no-number",
+  "__col:shop:orders/",
   "config/plain-key",
   "plain",
 ];
@@ -116,6 +123,18 @@ test.describe("Index results of a collection", () => {
 
     await expect(indexes.getByText("No matching entries found.")).toBeVisible();
     await expect(indexes.getByTestId("collection-index-query-results")).toHaveCount(0);
+  });
+
+  test("a document ID that holds a slash is shown whole", async ({ page }) => {
+    const indexes = await openIndexes(page, { keys: ["__col:shop:orders#1/2026/ord-1", "__col:shop:orders/2026/ord-2"] });
+    await runQuery(indexes);
+
+    await expect(cells(indexes.getByTestId("collection-index-query-results"))).toHaveText([
+      "1",
+      "2026/ord-1",
+      "2",
+      "2026/ord-2",
+    ]);
   });
 
   test("a scan lists only this collection's documents, and no value without one", async ({ page }) => {
