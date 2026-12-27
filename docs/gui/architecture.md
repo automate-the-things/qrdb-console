@@ -88,7 +88,8 @@ described in [../desktop-gui/](../desktop-gui/architecture.md).
 A wizard leaves out the steps that do not apply. In a browser, the
 database wizard offers its Raft steps only on a cluster of more than one node; a
 single-node Raft server gets the single-node steps. The desktop does not know
-the node count, so every Raft profile gets the Raft steps.
+the node count, so every Raft profile gets the Raft steps. In both, the Raft step
+is part of the wizard only when the chosen storage backend is Raft.
 
 ## Shell
 
