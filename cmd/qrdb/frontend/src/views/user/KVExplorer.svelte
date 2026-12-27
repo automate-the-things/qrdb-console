@@ -118,6 +118,9 @@
 
   // Store-wide revision (mvcc.currentRevision) and compaction (mvcc.compact).
   let currentRevision: number | null = $state(null);
+  // Why the open database's revision could not be read; "" when it could, or
+  // when its store keeps none.
+  let currentRevisionError: string = $state("");
   let compactRevisionInput: string = $state("");
   let compactTarget: number | null = $state(null);
   // Scope generation and store revision the pending compaction confirmation
@@ -203,6 +206,10 @@
   // Derived
   // ---------------------------------------------------------------------------
 
+  /** Why the controls that need a revision are disabled, as their title. */
+  const revisionControlTitle = $derived(
+    revisionsUnsupported ? "This database's store keeps no revision history" : undefined,
+  );
   const isHistorical = $derived(asOfRevision !== null);
 
   // Keys-only listing has no values, so the Value column is dropped; a
@@ -281,6 +288,7 @@
     const probeFingerprint = revisionFingerprint;
     if (revisionsUnsupported) {
       currentRevision = null;
+      currentRevisionError = "";
       return;
     }
     // Loads of one database that overlap share one request instead of
@@ -292,31 +300,41 @@
       });
       revisionProbes.set(probeClient, probe);
     }
-    const revision = await probe;
+    const answer = await probe;
     if (client !== probeClient || !isCurrentScope(gen)) return;
-    currentRevision = revision;
+    currentRevision = answer.revision;
+    currentRevisionError = answer.error;
     revisionsUnsupported = cachedUnsupported(probeScope, probeFingerprint);
   }
 
-  const revisionProbes = new Map<Client, Promise<number | null>>();
+  /** What a probe found: a revision, or why there is none ("" for a 501). */
+  interface RevisionAnswer {
+    revision: number | null;
+    error: string;
+  }
+
+  const revisionProbes = new Map<Client, Promise<RevisionAnswer>>();
 
   /**
-   * Reads probeClient's current revision; null when it has none. A 501 is
-   * remembered for probeScope, the database the probe was sent to, under
+   * Reads probeClient's current revision. A 501 is no fault: the store keeps
+   * no revisions, which is remembered for probeScope, the database the probe was sent to, under
    * the fingerprint of the store it reached.
    */
   async function probeCurrentRevision(
     probeClient: Client,
     probeScope: RevisionSupportScope,
     probeFingerprint: string,
-  ): Promise<number | null> {
+  ): Promise<RevisionAnswer> {
     try {
-      return await probeClient.mvcc.currentRevision();
+      return { revision: await probeClient.mvcc.currentRevision(), error: "" };
     } catch (err: unknown) {
-      if (isNotImplemented(err) && probeScope.database !== "") {
+      if (!isNotImplemented(err)) {
+        return { revision: null, error: err instanceof Error ? err.message : String(err) };
+      }
+      if (probeScope.database !== "") {
         revisionSupportCache.rememberUnsupported(probeScope, probeFingerprint);
       }
-      return null;
+      return { revision: null, error: "" };
     }
   }
 
@@ -864,6 +882,7 @@
     const fingerprint = revisionFingerprint;
     untrack(() => {
       resetSelection();
+      currentRevisionError = "";
       revisionsUnsupported = cachedUnsupported(scope, fingerprint);
     });
   });
@@ -884,7 +903,9 @@
       <p class="mt-1 text-sm text-lichen">Browse, write and restore key-value pairs and their revisions.</p>
     </div>
     <div class="flex items-center gap-3">
-      <Button icon={History} onclick={() => openRestoreModal()}>Restore...</Button>
+      <Button icon={History} disabled={revisionsUnsupported} title={revisionControlTitle} onclick={() => openRestoreModal()}>
+        Restore...
+      </Button>
       <Button icon={RefreshCw} busy={loading} onclick={() => void loadEntries()}>Refresh</Button>
       {#if !isHistorical}
         <Button variant="primary" icon={Plus} onclick={openCreatePanel}>Create entry</Button>
@@ -920,12 +941,21 @@
         <div class="w-32">
           <Field label="As of revision">
             {#snippet control(a)}
-              <TextInput {...a} type="number" min="1" mono placeholder="live" bind:value={asOfRevisionInput} />
+              <TextInput
+                {...a}
+                type="number"
+                min="1"
+                mono
+                placeholder="live"
+                disabled={revisionsUnsupported}
+                title={revisionControlTitle}
+                bind:value={asOfRevisionInput}
+              />
             {/snippet}
           </Field>
         </div>
         {#if !isHistorical}
-          <Button type="submit" disabled={loading}>View</Button>
+          <Button type="submit" disabled={loading || revisionsUnsupported} title={revisionControlTitle}>View</Button>
         {:else}
           <Button variant="ghost" icon={RotateCcw} disabled={loading} onclick={() => void clearAsOf()}>Back to live</Button>
         {/if}
@@ -981,7 +1011,7 @@
         <Button
           type="submit"
           disabled={revisionsUnsupported}
-          title={revisionsUnsupported ? "This database's store keeps no revision history" : undefined}
+          title={revisionControlTitle}
         >
           Compact to revision
         </Button>
@@ -993,7 +1023,12 @@
 
     <div class="flex flex-wrap items-center gap-3 text-sm">
       <span class="text-lichen" data-testid="kv-current-revision">
-        Current revision: <strong class="font-mono text-bone tabular-nums">{currentRevision ?? "—"}</strong>
+        Current revision:
+        {#if currentRevisionError !== ""}
+          <span class="text-bone">could not be read: {currentRevisionError}</span>
+        {:else}
+          <strong class="font-mono text-bone tabular-nums">{currentRevision ?? "—"}</strong>
+        {/if}
       </span>
       {#if revisionsUnsupported}
         <span class="rounded-full border border-pewter px-2 py-0.5 text-xs text-lichen" data-testid="kv-revisions-unavailable">

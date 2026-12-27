@@ -1,0 +1,119 @@
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
+
+// The KV explorer's revision status: a store without revisions disables every
+// control that needs one, and a revision that could not be read is a fault
+// with a message, not a store without revisions.
+
+import type { Page } from "@playwright/test";
+import { test, expect, secondLaunchEmbeddedState, injectError, clearError } from "./fixtures/wails-mock.ts";
+
+const LOAD_TIMEOUT = 10_000;
+const CURRENT_REVISION = "MVCCBinding.CurrentRevision";
+const NO_HISTORY = "This database's store keeps no revision history";
+
+async function openDatabase(page: Page, name: string): Promise<void> {
+  await page.locator("aside").getByText(name, { exact: true }).click();
+  await expect(page.locator(".breadcrumbs").getByText(name, { exact: false })).toBeVisible({ timeout: LOAD_TIMEOUT });
+}
+
+/** The controls that read history: as-of browsing and restore. */
+function historyControls(page: Page) {
+  return [
+    page.getByLabel("As of revision"),
+    page.getByRole("button", { name: "View", exact: true }),
+    page.getByRole("button", { name: "Restore...", exact: true }),
+  ];
+}
+
+test.describe("KV Explorer revision status", () => {
+  test.use({
+    mockState: {
+      ...secondLaunchEmbeddedState,
+      databases: [
+        { name: "kv-plain", backend: "memory", status: "open" },
+        { name: "kv-mvcc", backend: "pebble", status: "open" },
+      ],
+      noRevisionDatabases: ["kv-plain"],
+    },
+  });
+
+  test("a store without revisions disables as-of browsing and restore", async ({ page }) => {
+    await page.goto("/");
+    await openDatabase(page, "kv-plain");
+    await expect(page.getByTestId("kv-revisions-unavailable")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    for (const control of historyControls(page)) {
+      await expect(control).toBeDisabled();
+      await expect(control).toHaveAttribute("title", NO_HISTORY);
+    }
+    // It is no fault: the line keeps its dash.
+    await expect(page.getByTestId("kv-current-revision")).toHaveText(/^\s*Current revision:\s*—\s*$/);
+
+    await openDatabase(page, "kv-mvcc");
+    await expect(page.getByTestId("kv-current-revision")).toHaveText(/Current revision:\s*0/);
+    for (const control of historyControls(page)) {
+      await expect(control).toBeEnabled();
+      await expect(control).not.toHaveAttribute("title");
+    }
+  });
+
+  test("Back to live works on a store without revisions", async ({ page }) => {
+    await page.goto("/");
+    await openDatabase(page, "kv-mvcc");
+    await expect(page.getByTestId("kv-current-revision")).toHaveText(/Current revision:\s*0/, { timeout: LOAD_TIMEOUT });
+    await page.getByLabel("As of revision").fill("1");
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await expect(page.getByText("Viewing historical state as of revision")).toBeVisible();
+
+    // The revision being viewed stays across the switch.
+    await openDatabase(page, "kv-plain");
+    await expect(page.getByTestId("kv-revisions-unavailable")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await page.getByRole("button", { name: "Back to live" }).click();
+    await expect(page.getByText("Viewing historical state as of revision")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "View", exact: true })).toBeDisabled();
+  });
+
+  test("a revision that could not be read shows the fault until it is gone", async ({ page }) => {
+    await page.goto("/");
+    await injectError(page, CURRENT_REVISION, "permission denied");
+    await openDatabase(page, "kv-mvcc");
+
+    const line = page.getByTestId("kv-current-revision");
+    await expect(line).toHaveText(/Current revision:\s*could not be read.*permission denied/, { timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("kv-revisions-unavailable")).toHaveCount(0);
+    for (const control of historyControls(page)) await expect(control).toBeEnabled();
+
+    await clearError(page, CURRENT_REVISION);
+    await page.getByRole("button", { name: "Refresh" }).first().click();
+    await expect(line).toHaveText(/^\s*Current revision:\s*0\s*$/);
+  });
+
+  test("a fault of one database is not shown for the next", async ({ page }) => {
+    await page.goto("/");
+    await injectError(page, CURRENT_REVISION, "permission denied");
+    await openDatabase(page, "kv-mvcc");
+    const line = page.getByTestId("kv-current-revision");
+    await expect(line).toHaveText(/could not be read/, { timeout: LOAD_TIMEOUT });
+
+    await openDatabase(page, "kv-plain");
+    await expect(page.getByTestId("kv-revisions-unavailable")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(line).toHaveText(/^\s*Current revision:\s*—\s*$/);
+
+    // Coming back to a store known to keep no revisions asks nothing, and
+    // must drop the other database's fault all the same.
+    await openDatabase(page, "kv-mvcc");
+    await expect(line).toHaveText(/could not be read/);
+    await openDatabase(page, "kv-plain");
+    await expect(line).toHaveText(/^\s*Current revision:\s*—\s*$/);
+  });
+});
