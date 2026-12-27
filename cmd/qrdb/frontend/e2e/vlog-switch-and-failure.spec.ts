@@ -1,0 +1,293 @@
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
+
+/**
+ * The verifiable-logs page shows only the answer for the open log, and says
+ * when a load failed: an answer for log "a" that arrives while log "b" is open
+ * is dropped, a failed list is not "No logs", and a failed head offers Retry.
+ */
+
+import type { Page } from "@playwright/test";
+import { test, expect, secondLaunchEmbeddedState, clearError } from "./fixtures/wails-mock.ts";
+
+const LOAD_TIMEOUT = 10_000;
+const LIST_FAILED = "Could not load the logs";
+const HEAD_FAILED = "Could not read the head";
+
+const vlogState = {
+  ...secondLaunchEmbeddedState,
+  databases: [{ name: "vlog-db", backend: "pebble", status: "open" }],
+};
+
+interface VlogGate {
+  /** Makes calls of key ("Method:log") wait until release. */
+  hold(key: string): void;
+  /** Lets the held calls of key answer, and waits until the page has drawn. */
+  release(key: string): Promise<void>;
+  /** Makes calls of key reject with message; null lifts it. */
+  fail(key: string, message: string | null): void;
+  /** Keys of the held calls that reached the binding. */
+  readonly arrived: string[];
+}
+
+type GatedWindow = Window & { __VLOG_GATE__: VlogGate };
+
+/**
+ * Creates logs "a" and "b", puts a gate in front of the binding's per-log
+ * methods, and gives them answers that are not empty.
+ */
+async function gateVlogBinding(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    type Request = { log: string };
+    type Method = (db: string, r: Request) => Promise<unknown>;
+    const w = window as unknown as {
+      go: { main: { VlogBinding: Record<string, Method> } };
+      __VLOG_GATE__: VlogGate;
+    };
+    const binding = w.go.main.VlogBinding;
+    for (const log of ["a", "b"]) await binding.Create?.("vlog-db", { log });
+
+    const gates = new Map<string, { wait: Promise<void>; open: () => void }>();
+    const failures = new Map<string, string>();
+    const arrived: string[] = [];
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+    w.__VLOG_GATE__ = {
+      arrived,
+      hold(key) {
+        let open = (): void => {};
+        const wait = new Promise<void>((resolve) => {
+          open = resolve;
+        });
+        gates.set(key, { wait, open });
+      },
+      async release(key) {
+        gates.get(key)?.open();
+        gates.delete(key);
+        await frame();
+        await frame();
+      },
+      fail(key, message) {
+        if (message === null) failures.delete(key);
+        else failures.set(key, message);
+      },
+    };
+
+    const hashes = ["aGFzaA=="];
+    const answers: Record<string, Method> = {
+      Get: async (_db, r) => ({ entries: [{ index: 0, body: btoa(`entry of ${r.log}`) }] }),
+      ProveInclusion: async () => ({ index: 0, size: 1, hashes }),
+      ProveConsistency: async () => ({ size1: 1, size2: 1, hashes }),
+    };
+    for (const method of ["Head", "Append", "Get", "ProveInclusion", "ProveConsistency", "SignHead", "RotateKey"]) {
+      const answer = answers[method] ?? binding[method];
+      if (!answer) throw new Error(`the mock has no VlogBinding.${method}`);
+      binding[method] = async (db, r) => {
+        const key = `${method}:${r.log}`;
+        const failure = failures.get(key);
+        const gate = gates.get(key);
+        if (gate) {
+          arrived.push(key);
+          await gate.wait;
+        }
+        if (failure !== undefined) throw new Error(failure);
+        return answer(db, r);
+      };
+    }
+  });
+}
+
+const hold = (page: Page, key: string) =>
+  page.evaluate((k) => (window as unknown as GatedWindow).__VLOG_GATE__.hold(k), key);
+
+const release = (page: Page, key: string) =>
+  page.evaluate((k) => (window as unknown as GatedWindow).__VLOG_GATE__.release(k), key);
+
+const fail = (page: Page, key: string, message: string | null) =>
+  page.evaluate(([k, m]) => (window as unknown as GatedWindow).__VLOG_GATE__.fail(k, m), [key, message] as const);
+
+const expectArrived = (page: Page, key: string) =>
+  expect
+    .poll(() => page.evaluate(() => (window as unknown as GatedWindow).__VLOG_GATE__.arrived), {
+      timeout: LOAD_TIMEOUT,
+    })
+    .toContain(key);
+
+async function openVlogTab(page: Page): Promise<void> {
+  await page.goto("/");
+  await page.locator("aside").getByText("vlog-db").click();
+  const tab = page.getByRole("tab", { name: "Verifiable logs", exact: true });
+  await expect(tab).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await gateVlogBinding(page);
+  await tab.click();
+}
+
+/** Closes the open log's sheet, if any, and opens name's from the table. */
+async function openLog(page: Page, name: string): Promise<void> {
+  const sheet = page.getByTestId("vlog-sheet");
+  if (await sheet.isVisible()) {
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+  }
+  await page.getByTestId("vlog-list").getByRole("row", { name, exact: true }).click();
+  await expect(sheet.getByRole("heading", { name, exact: true })).toBeVisible({ timeout: LOAD_TIMEOUT });
+}
+
+const LATE_ANSWERS = [
+  { what: "entries", method: "Get", button: "vlog-get-submit", shown: "vlog-entries", text: "entry of a" },
+  {
+    what: "inclusion proof",
+    method: "ProveInclusion",
+    button: "vlog-inclusion-submit",
+    shown: "vlog-inclusion-proof",
+    text: "1 hashes",
+  },
+  {
+    what: "consistency proof",
+    method: "ProveConsistency",
+    button: "vlog-consistency-submit",
+    shown: "vlog-consistency-proof",
+    text: "1 hashes",
+  },
+  {
+    what: "signed head",
+    method: "SignHead",
+    button: "vlog-sign-head",
+    shown: "vlog-signed-head",
+    text: "Key version 1",
+  },
+  {
+    what: "rotated key",
+    method: "RotateKey",
+    button: "vlog-rotate-submit",
+    shown: "vlog-rotated-key",
+    text: "Key version 2",
+  },
+] as const;
+
+test.describe("An answer for a log that is no longer open", () => {
+  test.use({ mockState: vlogState });
+
+  for (const { what, method, button, shown, text } of LATE_ANSWERS) {
+    test(`does not show its ${what} under the open log`, async ({ page }) => {
+      await openVlogTab(page);
+      await hold(page, `${method}:a`);
+      await openLog(page, "a");
+      await page.getByTestId(button).click();
+      await expectArrived(page, `${method}:a`);
+
+      await openLog(page, "b");
+      await expect(page.getByTestId("vlog-head-size")).toBeVisible({ timeout: LOAD_TIMEOUT });
+      await release(page, `${method}:a`);
+      await expect(page.getByTestId(shown).filter({ hasText: /\S/ })).toHaveCount(0);
+
+      // The same call for the open log is still shown.
+      await openLog(page, "a");
+      await page.getByTestId(button).click();
+      await expect(page.getByTestId(shown)).toContainText(text, { timeout: LOAD_TIMEOUT });
+    });
+  }
+
+  test("does not mark the open log's head as failed", async ({ page }) => {
+    await openVlogTab(page);
+    await fail(page, "Head:a", "permission denied");
+    await hold(page, "Head:a");
+    await hold(page, "Head:b");
+    await openLog(page, "a");
+    await expectArrived(page, "Head:a");
+    await openLog(page, "b");
+    await expectArrived(page, "Head:b");
+
+    await release(page, "Head:a");
+    const head = page.getByTestId("vlog-head");
+    await expect(head).toHaveText("Reading the head…");
+    await release(page, "Head:b");
+    await expect(page.getByTestId("vlog-head-size")).toHaveText("0");
+  });
+
+  test("does not clear the open log's failed head", async ({ page }) => {
+    await openVlogTab(page);
+    await hold(page, "Append:a");
+    await fail(page, "Head:b", "permission denied");
+    await openLog(page, "a");
+    await page.getByLabel("Entries to append").fill("late");
+    await page.getByTestId("vlog-append-submit").click();
+    await expectArrived(page, "Append:a");
+
+    await openLog(page, "b");
+    const failed = page.getByTestId("vlog-head").getByRole("heading", { name: HEAD_FAILED });
+    await expect(failed).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await release(page, "Append:a");
+    await expect(failed).toBeVisible({ timeout: 1_000 });
+  });
+});
+
+test.describe("A failed load on the verifiable-logs page", () => {
+  test.use({ mockState: vlogState });
+
+  test("of a head shows the failed state, for that log only, and Retry reads it again", async ({ page }) => {
+    await openVlogTab(page);
+    await openLog(page, "b");
+    await expect(page.getByTestId("vlog-head-size")).toBeVisible({ timeout: LOAD_TIMEOUT });
+
+    await fail(page, "Head:a", "permission denied");
+    await openLog(page, "a");
+    const head = page.getByTestId("vlog-head");
+    await expect(head.getByRole("heading", { name: HEAD_FAILED })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(head).not.toContainText("Reading the head");
+    await expect(head).not.toContainText("permission denied");
+    await expect(page.getByTestId("vlog-head-size")).toHaveCount(0);
+
+    await hold(page, "Head:b");
+    await openLog(page, "b");
+    await expect(head).toHaveText("Reading the head…");
+    await release(page, "Head:b");
+
+    await openLog(page, "a");
+    await expect(head.getByRole("heading", { name: HEAD_FAILED })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await fail(page, "Head:a", null);
+    await head.getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByTestId("vlog-head-size")).toHaveText("0", { timeout: LOAD_TIMEOUT });
+    await expect(head.getByRole("heading", { name: HEAD_FAILED })).toHaveCount(0);
+  });
+
+  test.describe("of the list", () => {
+    test.use({ mockState: { ...vlogState, errors: { "VlogBinding.List": "permission denied" } } });
+
+    test("shows the failed state and not No logs, and Retry lists them", async ({ page }) => {
+      await openVlogTab(page);
+      const list = page.getByTestId("vlog-list");
+      await expect(list.getByRole("heading", { name: LIST_FAILED })).toBeVisible({ timeout: LOAD_TIMEOUT });
+      await expect(list).not.toContainText("No logs");
+      await expect(list).not.toContainText("permission denied");
+
+      await clearError(page, "VlogBinding.List");
+      await list.getByRole("button", { name: "Retry" }).click();
+      await expect(list.getByRole("row", { name: "a", exact: true })).toBeVisible({ timeout: LOAD_TIMEOUT });
+      await expect(list.getByRole("heading", { name: LIST_FAILED })).toHaveCount(0);
+    });
+  });
+});
+
+test.describe("The Expire control", () => {
+  test.use({ mockState: vlogState });
+
+  test("says which logs it works on", async ({ page }) => {
+    await openVlogTab(page);
+    await openLog(page, "a");
+    await expect(page.getByRole("region", { name: "Expire bodies" })).toContainText(
+      "Only for logs created with Allow expiring bodies",
+    );
+    await expect(page.getByTestId("vlog-expire-submit")).toBeEnabled();
+  });
+});
