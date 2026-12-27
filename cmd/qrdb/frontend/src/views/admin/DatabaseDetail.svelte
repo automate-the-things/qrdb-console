@@ -218,20 +218,19 @@
     <section class="flex flex-col gap-3 rounded-lg border border-pewter bg-felt p-4" aria-labelledby="db-sql-h" data-testid="database-sql-protocols">
       <h2 id="db-sql-h" class="text-sm font-semibold text-bone">SQL wire protocols</h2>
       <p class="text-sm text-lichen">Serve this database over the MySQL or PostgreSQL wire protocol.</p>
+      <!-- Bound to the stored setting: a refused change leaves the switch where it was. -->
       <Toggle
         label="MySQL"
         hint={protocolAbsence(sqlCaps, "mysql")}
-        checked={db.protocol?.mysql ?? false}
+        bind:checked={() => db?.protocol?.mysql ?? false, (on) => void setProtocol("mysql", on)}
         disabled={sqlUpdating || (sqlCaps.mysql === false && !db.protocol?.mysql)}
-        onchange={(on) => void setProtocol("mysql", on)}
         data-testid="database-sql-mysql"
       />
       <Toggle
         label="PostgreSQL"
         hint={protocolAbsence(sqlCaps, "postgresql")}
-        checked={db.protocol?.postgresql ?? false}
+        bind:checked={() => db?.protocol?.postgresql ?? false, (on) => void setProtocol("postgresql", on)}
         disabled={sqlUpdating || (sqlCaps.postgresql === false && !db.protocol?.postgresql)}
-        onchange={(on) => void setProtocol("postgresql", on)}
         data-testid="database-sql-postgresql"
       />
     </section>
