@@ -16,15 +16,24 @@
   import { errorStatus } from "../../lib/embeddingService.ts";
 
   /**
-   * Reports whether err is the server's 501 Not Implemented answer. The status
-   * an error carries decides; only an error without one is judged by its text,
-   * and a bare 501 in that text (a revision, a name) is no such answer.
+   * The whole text of an answer without a status that says the operation is
+   * not supported: the bare refusal, with or without its 501; the SDK's
+   * NotImplementedError; a gRPC error whose code is Unimplemented. The same
+   * words inside a longer text are another fault's.
+   */
+  const NOT_IMPLEMENTED_ANSWER =
+    /^(?:(?:501 )?not implemented|transport: method not implemented: \S+|rpc error: code = Unimplemented desc = .*)$/is;
+
+  /**
+   * Reports whether err says the store keeps no revisions. The status an error
+   * carries decides (501 Not Implemented); an error without one must be a
+   * {@link NOT_IMPLEMENTED_ANSWER}. Anything else is a failed read.
    */
   function isNotImplemented(err: unknown): boolean {
     const status = errorStatus(err);
     if (status !== 0) return status === 501;
     const text = err instanceof Error ? err.message : String(err);
-    return /\b(not implemented|unimplemented)\b/i.test(text);
+    return NOT_IMPLEMENTED_ANSWER.test(text.trim());
   }
 </script>
 
