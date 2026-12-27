@@ -19,7 +19,7 @@
 -->
 <script lang="ts">
   import type { Client, DatabaseInfo, DatabaseProtocolConfig } from "@qrdb/sdk";
-  import { ChevronLeft, Trash2 } from "@lucide/svelte";
+  import { ChevronLeft, RefreshCw, Trash2 } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { Button, ConfirmDialog, Field, Skeleton, StatusDot, TextInput, Toggle } from "../../components/ui/index.ts";
   import type { Tone } from "../../components/ui/index.ts";
@@ -35,6 +35,7 @@
   const STATUS_TONES: Record<string, Tone> = { open: "ok", closed: "warn", error: "danger" };
 
   let loading = $state(true);
+  let loadFailed = $state(false);
   let db: DatabaseInfo | null = $state(null);
   let confirmDrop = $state(false);
   let dropping = $state(false);
@@ -50,7 +51,9 @@
     try {
       db = await client.database.get(databaseName);
       if (db.replicas) targetReplicas = String(db.replicas);
+      loadFailed = false;
     } catch (err: unknown) {
+      loadFailed = true;
       showToast("error", errMessage(err, "Failed to load database"));
     } finally {
       loading = false;
@@ -137,9 +140,17 @@
     {/if}
   </header>
 
-  {#if loading && db === null}
+  {#if db === null && loadFailed}
+    <div
+      class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-pewter bg-felt p-4 text-sm text-bone"
+      data-testid="database-detail-error"
+    >
+      <p>This database could not be loaded.</p>
+      <Button icon={RefreshCw} busy={loading} onclick={() => void load()}>Retry</Button>
+    </div>
+  {:else if db === null}
     <Skeleton lines={4} label="Loading the database" />
-  {:else if db !== null}
+  {:else}
     <section class="rounded-lg border border-pewter bg-felt p-4" aria-labelledby="db-info-h" data-testid="database-info">
       <h2 id="db-info-h" class="text-sm font-semibold text-bone">Database info</h2>
       <dl class="mt-3 grid grid-cols-2 gap-x-6 gap-y-3 text-sm md:grid-cols-3">

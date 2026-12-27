@@ -34,6 +34,8 @@
 
   let databases: DatabaseInfo[] = $state([]);
   let loading = $state(true);
+  /** True when the last list read failed: an unloaded list is not an empty one. */
+  let loadFailed = $state(false);
 
   const detailName = $derived(
     routerStore.sheet.startsWith(DATABASE_SHEET) ? routerStore.sheet.slice(DATABASE_SHEET.length) : null,
@@ -49,7 +51,9 @@
     loading = true;
     try {
       databases = [...(await client.database.list())];
+      loadFailed = false;
     } catch (err: unknown) {
+      loadFailed = true;
       showToast("error", err instanceof Error ? err.message : "Failed to fetch databases");
     } finally {
       loading = false;
@@ -85,6 +89,16 @@
       </div>
     </header>
 
+    {#if loadFailed}
+      <div
+        class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-pewter bg-felt p-4 text-sm text-bone"
+        data-testid="database-list-error"
+      >
+        <p>The database list could not be loaded.</p>
+        <Button icon={RefreshCw} busy={loading} onclick={() => void fetchDatabases()}>Retry</Button>
+      </div>
+    {/if}
+
     <Table
       caption="Databases"
       {columns}
@@ -104,7 +118,7 @@
         {/if}
       {/snippet}
       {#snippet empty()}
-        {#if !loading}
+        {#if !loading && !loadFailed}
           <EmptyState
             icon={Database}
             title="No databases"
