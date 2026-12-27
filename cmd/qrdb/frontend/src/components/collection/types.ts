@@ -49,10 +49,15 @@ export interface CollectionClient {
   get(database: string, name: string): Promise<CollectionInfo>;
 }
 
-/** Internal index keys end in "/{docId}"; this returns the document ID. */
-export function extractDocId(internalKey: string): string {
-  const slash = internalKey.lastIndexOf("/");
-  return slash >= 0 ? internalKey.slice(slash + 1) : internalKey;
+/**
+ * The document ID in an index key, or null when the key names no document of
+ * the collection. The server writes "__col:{database}:{collection}#{version}/{id}",
+ * and "__col:{database}:{collection}/{id}" for a document without a version.
+ */
+export function documentIdInKey(key: string, database: string, collection: string): string | null {
+  const prefix = `__col:${database}:${collection}`;
+  if (!key.startsWith(prefix)) return null;
+  return /^(?:#\d+)?\/(.+)$/s.exec(key.slice(prefix.length))?.[1] ?? null;
 }
 
 /** Sheet names under ?sheet=, all prefixed "coll-". */
