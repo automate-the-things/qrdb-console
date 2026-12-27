@@ -330,25 +330,32 @@
         await loadMetadata();
         expandServer(profileId);
         navigateToAdmin(profileId, 'dashboard');
-      } else if (state.status === 'sealed') {
-        // Web mode: the switch left the previous profile disconnected, so
-        // activate the sealed server to keep its Seal Manager reachable. It
-        // cannot list databases: its list is empty and owned by it.
-        if (!isDesktop()) await setActiveProfile(client, profileId);
-        if (!isDesktop() && connManagerStore.activeProfileId === profileId) {
-          setDatabases([], profileId);
-          expandServer(profileId);
-          navigateToAdmin(profileId, 'seal-manager');
-          await loadMetadata();
-        }
-        showToast('warning', 'Server is sealed. Use Seal Manager to unseal.');
-      } else if (state.status === 'needs-init') {
-        showToast('warning', 'Server needs initialization. Use the CLI: qrdb barrier init');
-      } else if (state.status === 'error') {
-        showToast('error', state.error ?? 'Connection failed');
+      } else {
+        await handleNotConnected(profileId, state);
       }
     } catch (err: unknown) {
       showToast('error', err instanceof Error ? err.message : 'Connection failed');
+    }
+  }
+
+  /** Reports a connect that ended sealed, uninitialized or failed. */
+  async function handleNotConnected(profileId: string, state: ConnectionState): Promise<void> {
+    if (state.status === 'sealed') {
+      // Web mode: the switch left the previous profile disconnected, so
+      // activate the sealed server to keep its Seal Manager reachable. It
+      // cannot list databases: its list is empty and owned by it.
+      if (!isDesktop()) await setActiveProfile(client, profileId);
+      if (!isDesktop() && connManagerStore.activeProfileId === profileId) {
+        setDatabases([], profileId);
+        expandServer(profileId);
+        navigateToAdmin(profileId, 'seal-manager');
+        await loadMetadata();
+      }
+      showToast('warning', 'Server is sealed. Use Seal Manager to unseal.');
+    } else if (state.status === 'needs-init') {
+      showToast('warning', 'Server needs initialization. Use the CLI: qrdb init');
+    } else if (state.status === 'error') {
+      showToast('error', state.error ?? 'Connection failed');
     }
   }
 
@@ -383,6 +390,9 @@
       await loadMetadata();
       expandServer(state.profileId);
       navigateToAdmin(state.profileId, 'dashboard');
+    } else {
+      // After loadProfiles, which resets the active profile and the states.
+      await handleNotConnected(state.profileId, state);
     }
   }
 
