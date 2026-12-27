@@ -65,6 +65,12 @@
     void fetchDatabases();
   }
 
+  /** Leaves a dropped database's page; its row goes even if the read fails. */
+  function dropped(name: string): void {
+    databases = databases.filter((d) => d.name !== name);
+    back();
+  }
+
   onMount(() => {
     void fetchDatabases();
   });
@@ -74,7 +80,7 @@
   <!-- Keyed by name: a hash move from one database's sheet to another's
        mounts a fresh detail, so its reads and saves target the new one. -->
   {#key detailName}
-    <DatabaseDetail {client} databaseName={detailName} onBack={back} />
+    <DatabaseDetail {client} databaseName={detailName} onBack={back} onDropped={dropped} />
   {/key}
 {:else}
   <div class="flex flex-col gap-6">
