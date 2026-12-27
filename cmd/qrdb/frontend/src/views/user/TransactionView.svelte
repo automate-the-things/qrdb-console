@@ -83,6 +83,7 @@
   let response = $state<TransactionResponse | null>(null);
   let loading = $state(false);
 
+  const NUMBER_TEXT = "Enter a whole number, 0 or more.";
   const hasInvalidCompare = $derived(compares.some(invalidNumber));
   const resultRows: ResultRow[] = $derived(
     (response === null ? [] : response.responses).map((r, i) => ({ index: i + 1, response: JSON.stringify(r) })),
@@ -92,8 +93,17 @@
     { id: "response", label: "Response", mono: true, value: (r) => r.response },
   ];
 
+  /** A number property needs a whole number JavaScript holds exactly; a blank one would be sent as null. */
   function invalidNumber(c: CompareRow): boolean {
-    return c.target !== CT_VALUE && c.targetValue.trim() !== "" && !/^-?\d+$/.test(c.targetValue.trim());
+    if (c.target === CT_VALUE) return false;
+    const text = c.targetValue.trim();
+    return !/^\d+$/.test(text) || !Number.isSafeInteger(Number(text));
+  }
+
+  /** The text under an invalid number: a hint while the field is blank, an error for a wrong value. */
+  function numberText(c: CompareRow): { hint: string; error: string } {
+    if (!invalidNumber(c)) return { hint: "", error: "" };
+    return c.targetValue.trim() === "" ? { hint: NUMBER_TEXT, error: "" } : { hint: "", error: NUMBER_TEXT };
   }
 
   function label(options: Option[], value: string): string {
@@ -112,7 +122,7 @@
   function buildCompares(): Compare[] {
     return compares.map((c): Compare => {
       const base = { key: c.key, target: Number(c.target) as CompareTarget, result: Number(c.result) as CompareResult };
-      const n = parseInt(c.targetValue, 10);
+      const n = Number(c.targetValue.trim());
       switch (c.target) {
         case CT_VALUE:
           return { ...base, value: c.targetValue };
@@ -138,11 +148,16 @@
       showToast("warning", "At least one compare is required.");
       return;
     }
+    if (compares.some((c) => c.key.trim() === "")) {
+      showToast("warning", "Every condition needs a key.");
+      return;
+    }
     if (successOps.length === 0 && failureOps.length === 0) {
       showToast("warning", "At least one success or failure operation is required.");
       return;
     }
     loading = true;
+    response = null;
     try {
       const req: TransactionRequest = {
         compares: buildCompares(),
@@ -260,7 +275,7 @@
                 </Field>
               </div>
               <div class="w-full max-w-40">
-                <Field label="Expected value" error={invalidNumber(compare) ? "Must be a whole number." : ""}>
+                <Field label="Expected value" {...numberText(compare)}>
                   {#snippet control(a)}
                     <TextInput {...a} size="sm" mono placeholder="Expected value" bind:value={compare.targetValue} />
                   {/snippet}

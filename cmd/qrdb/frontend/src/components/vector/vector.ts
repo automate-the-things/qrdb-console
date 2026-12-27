@@ -72,22 +72,23 @@ export function namespaceInfoView(raw: unknown): NamespaceInfoView {
 }
 
 export interface IndexStatsView {
-  totalVectors: number;
+  /** Null when the answer carries no count. */
+  totalVectors: number | null;
   dimensions: number;
   indexType: string;
-  distanceMetric: string;
-  lastRebuilt: string;
+  /** Null when the answer carries none: only the REST API sends it. */
+  distanceMetric: string | null;
 }
 
 /** An index stats response in either field spelling. */
 export function indexStatsView(raw: unknown): IndexStatsView {
   const s = (raw ?? {}) as Record<string, unknown>;
+  const metric = s.distanceMetric ?? s.distance_metric ?? null;
   return {
-    totalVectors: (s.totalVectors as number) ?? (s.total_vectors as number) ?? 0,
+    totalVectors: (s.vectorCount as number) ?? (s.vector_count as number) ?? null,
     dimensions: (s.dimensions as number) ?? (s.dimension as number) ?? 0,
     indexType: enumLabel(s.indexType ?? s.index_type, INDEX_LABELS),
-    distanceMetric: enumLabel(s.distanceMetric ?? s.distance_metric, METRIC_LABELS),
-    lastRebuilt: (s.lastRebuilt as string) ?? (s.last_rebuilt as string) ?? "N/A",
+    distanceMetric: metric === null ? null : enumLabel(metric, METRIC_LABELS),
   };
 }
 
@@ -95,31 +96,20 @@ export function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Comma-separated numbers; entries that are not finite numbers are dropped. */
-export function parseVectorValues(raw: string): number[] {
-  return raw
-    .split(",")
-    .map((v) => parseFloat(v.trim()))
-    .filter((v) => Number.isFinite(v));
-}
-
 /**
  * Comma-separated numbers, strictly: the error names the first entry that
- * is not a number. Empty input is no vector and no error.
+ * is not a finite number, or else the first empty one. `incomplete` marks
+ * the empty entry, which "0.1," has while the next number is being typed.
+ * Empty input is no vector and no error.
  */
-export function parseVectorStrict(raw: string): { value: number[] | null; error: string } {
-  const parts = raw
-    .split(",")
-    .map((v) => v.trim())
-    .filter((v) => v.length > 0);
-  if (parts.length === 0) return { value: null, error: "" };
-  const out: number[] = [];
-  for (const p of parts) {
-    const n = Number(p);
-    if (!Number.isFinite(n)) return { value: null, error: `Invalid number: ${p}` };
-    out.push(n);
-  }
-  return { value: out, error: "" };
+export function parseVectorStrict(raw: string): { value: number[] | null; error: string; incomplete: boolean } {
+  const parts = raw.split(",").map((v) => v.trim());
+  if (parts.every((p) => p === "")) return { value: null, error: "", incomplete: false };
+  const invalid = parts.find((p) => p !== "" && !Number.isFinite(Number(p)));
+  if (invalid !== undefined) return { value: null, error: `Invalid number: ${invalid}`, incomplete: false };
+  const empty = parts.indexOf("");
+  if (empty >= 0) return { value: null, error: `Vector entry ${empty + 1} is empty.`, incomplete: true };
+  return { value: parts.map(Number), error: "", incomplete: false };
 }
 
 /** A JSON object, or an error message naming what. Empty input is an error. */
@@ -152,6 +142,22 @@ export function unsafeNumericId(id: unknown): string | null {
   return null;
 }
 
+/**
+ * Why a typed vector ID cannot be sent, or null when it can. The server's
+ * IDs are uint64 above 0. The transports send an all-digit ID as a JSON
+ * number, which Number() rounds onto a different ID past 2^53 - 1. The
+ * message starts with "id", for the caller to say whose.
+ */
+export function vectorIdError(id: string): string | null {
+  if (!/^[1-9]\d*$/.test(id)) {
+    return `id "${id}" must be a whole number from 1 to ${Number.MAX_SAFE_INTEGER}.`;
+  }
+  if (BigInt(id) > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return `id ${id} exceeds the largest exact numeric id (${Number.MAX_SAFE_INTEGER}).`;
+  }
+  return null;
+}
+
 /** A batch of {id, vector, metadata?} objects, or the first problem found. */
 export function parseBatchVectors(raw: string): VectorData[] | string {
   let parsed: unknown;
@@ -178,11 +184,8 @@ export function parseBatchVectors(raw: string): VectorData[] | string {
     ) {
       return `Batch item ${i + 1} needs a string id and a vector of finite numbers.`;
     }
-    // The transports send all-digit ids as JSON numbers; past 2^53 - 1
-    // Number() rounds them onto a different id, so refuse those here.
-    if (/^\d+$/.test(o.id) && BigInt(o.id) > BigInt(Number.MAX_SAFE_INTEGER)) {
-      return `Batch item ${i + 1} id ${o.id} exceeds the largest exact numeric id (${Number.MAX_SAFE_INTEGER}).`;
-    }
+    const idError = vectorIdError(o.id);
+    if (idError !== null) return `Batch item ${i + 1} ${idError}`;
     const md = o.metadata;
     if (md !== undefined && (typeof md !== "object" || md === null || Array.isArray(md))) {
       return `Batch item ${i + 1} metadata must be a JSON object.`;

@@ -13,16 +13,23 @@
      Contact licensing@automatethethings.com for commercial licensing options.
 -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { Client } from "@qrdb/sdk";
+  import { Button } from "../../ui/index.ts";
   import { dbWizardStore, takeBarrierPassphrase } from "$stores/database-wizard.svelte.ts";
 
   let {
     client,
     onComplete,
+    onBack,
+    onCancel,
   }: {
     client: Client;
     onComplete: () => void;
+    /** Offered once the create has failed: returns to correct the request. */
+    onBack: () => void;
+    /** Offered once the create has failed: leaves the wizard. */
+    onCancel: () => void;
   } = $props();
 
   interface CreatePhase {
@@ -35,6 +42,13 @@
   let progressPercent: number = $state(0);
   let errorMessage: string = $state("");
 
+  /** False once the user has left this step. A create that finishes after that
+   * must not complete the wizard: they are elsewhere, perhaps in a new wizard. */
+  let mounted = true;
+  onDestroy(() => {
+    mounted = false;
+  });
+
   let currentLabel = $derived(
     currentPhaseIndex >= 0 && currentPhaseIndex < phases.length
       ? phases[currentPhaseIndex]?.label ?? "Creating..."
@@ -46,22 +60,13 @@
   function buildPhases(): CreatePhase[] {
     // The active server (embedded or external) is already established by
     // the connection manager — the wizard does NOT start a new server.
-    const steps: CreatePhase[] = [
-      { label: "Saving configuration...", status: "pending" },
+    // The list names only work the wizard waits for: the server sets up the
+    // barrier within the create, and nothing is verified afterwards.
+    return [
+      { label: "Preparing request...", status: "pending" },
       { label: "Creating database...", status: "pending" },
+      { label: "Complete", status: "pending" },
     ];
-    if (dbWizardStore.barrierEnabled) {
-      steps.push({
-        label:
-          dbWizardStore.sealMode === "shamir"
-            ? "Registering the sealed Shamir barrier..."
-            : "Configuring encryption barrier...",
-        status: "pending",
-      });
-    }
-    steps.push({ label: "Verifying database...", status: "pending" });
-    steps.push({ label: "Complete", status: "pending" });
-    return steps;
   }
 
   function advancePhase(index: number): void {
@@ -111,7 +116,7 @@
     });
     let phaseIdx = 0;
 
-    // Phase 1: Save configuration.
+    // Phase 1: Prepare the request.
     advancePhase(phaseIdx);
     // Taken (and cleared from the store) before anything can fail, so the
     // passphrase outlives neither a successful nor a failed request. A Shamir
@@ -143,7 +148,7 @@
             ...(dbWizardStore.dedicatedWal ? { dedicatedWal: true } : {}),
           }
         : {}),
-      ...(isRaftBackend && dbWizardStore.mode === "embedded" && dbWizardStore.raftConfig !== null
+      ...(isRaftBackend && dbWizardStore.raftConfig !== null
         ? {
             raft: {
               clusterMode: dbWizardStore.raftConfig.clusterMode,
@@ -220,24 +225,11 @@
     advancePhase(phaseIdx);
     await client.database.create(req);
     console.debug("[StepDatabaseCreating] database created");
+    if (!mounted) return;
     completePhase(phaseIdx);
     phaseIdx++;
 
-    // Phase 4 (conditional): Configure encryption barrier.
-    if (dbWizardStore.barrierEnabled) {
-      advancePhase(phaseIdx);
-      console.debug("[StepDatabaseCreating] configuring barrier");
-      completePhase(phaseIdx);
-      phaseIdx++;
-    }
-
-    // Phase 5: Verify database.
-    advancePhase(phaseIdx);
-    console.debug("[StepDatabaseCreating] verifying database");
-    completePhase(phaseIdx);
-    phaseIdx++;
-
-    // Phase 6: Complete.
+    // Phase 3: Complete.
     advancePhase(phaseIdx);
     completePhase(phaseIdx);
 
@@ -261,18 +253,12 @@
         if (currentPhaseIndex >= 0) {
           failPhase(currentPhaseIndex);
         }
-        // Wails errors arrive as strings, not Error instances. Coerce
-        // anything non-null to its string representation so the user
-        // sees the actual cause instead of "An unknown error occurred".
-        if (err instanceof Error) {
-          errorMessage = err.message;
-        } else if (typeof err === "string" && err.length > 0) {
-          errorMessage = err;
-        } else if (err !== null && err !== undefined) {
-          errorMessage = String(err);
-        } else {
-          errorMessage = "An unknown error occurred";
-        }
+        // Wails errors arrive as strings, not Error instances, so anything
+        // that is not an Error is shown as its string representation. The
+        // message must never be blank: it is what ends the spinner and offers
+        // Back and Cancel.
+        const cause = err instanceof Error ? err.message : String(err ?? "");
+        errorMessage = cause.trim() || "An unknown error occurred";
       }
     }
 
@@ -311,7 +297,7 @@
     {/if}
 
     <!-- Phase indicators -->
-    <div class="space-y-2">
+    <div class="space-y-2" data-testid="db-create-phases">
       {#each phases as phase (phase.label)}
         <div class="flex items-center gap-3">
           {#if phase.status === "done"}
@@ -383,6 +369,10 @@
           />
         </svg>
         <span>{errorMessage}</span>
+      </div>
+      <div class="flex justify-between">
+        <Button variant="ghost" onclick={onCancel}>Cancel</Button>
+        <Button variant="primary" onclick={onBack}>Back</Button>
       </div>
     {/if}
   </div>

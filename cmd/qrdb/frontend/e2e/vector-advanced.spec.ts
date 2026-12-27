@@ -353,9 +353,9 @@ async function batchUpsert(
 }
 
 const threeVectors = JSON.stringify([
-  { id: "b1", vector: [0.1, 0.2, 0.3], metadata: { color: "red" } },
-  { id: "b2", vector: [0.4, 0.5, 0.6], metadata: { color: "blue" } },
-  { id: "b3", vector: [0.7, 0.8, 0.9] },
+  { id: "5101", vector: [0.1, 0.2, 0.3], metadata: { color: "red" } },
+  { id: "5102", vector: [0.4, 0.5, 0.6], metadata: { color: "blue" } },
+  { id: "5103", vector: [0.7, 0.8, 0.9] },
 ]);
 
 test.describe("Vector View - advanced operations", () => {
@@ -369,9 +369,9 @@ test.describe("Vector View - advanced operations", () => {
   });
 
   test("row click loads the vector with getVector", async ({ page }) => {
-    await upsertVector(page, "v1", "0.1, 0.2, 0.3", '{"label": "first"}');
+    await upsertVector(page, "4201", "0.1, 0.2, 0.3", '{"label": "first"}');
 
-    await page.getByText("v1", { exact: true }).first().click();
+    await page.getByText("4201", { exact: true }).first().click();
     const detail = page.getByTestId("vector-detail-sheet");
     await expect(detail).toBeVisible();
     await expect(detail.getByTestId("vector-detail-version")).toHaveText("1", { timeout: 5_000 });
@@ -381,23 +381,23 @@ test.describe("Vector View - advanced operations", () => {
   });
 
   test("Save metadata calls updateMetadata and refreshes the detail", async ({ page }) => {
-    await upsertVector(page, "v1", "0.1, 0.2, 0.3", '{"label": "first"}');
-    await page.getByText("v1", { exact: true }).first().click();
+    await upsertVector(page, "4201", "0.1, 0.2, 0.3", '{"label": "first"}');
+    await page.getByText("4201", { exact: true }).first().click();
     const detail = page.getByTestId("vector-detail-sheet");
     await expect(detail.getByTestId("vector-detail-version")).toHaveText("1", { timeout: 5_000 });
 
     await detail.getByTestId("vector-detail-metadata-input").fill('{"label": "second", "tier": 2}');
     await detail.getByRole("button", { name: "Save metadata" }).click();
 
-    await expect(page.getByText('Metadata of vector "v1" updated.')).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText('Metadata of vector "4201" updated.')).toBeVisible({ timeout: 5_000 });
     await expect(detail.getByTestId("vector-detail-version")).toHaveText("2");
     await expect(detail.getByTestId("vector-detail-metadata-json")).toContainText('"label": "second"');
     await expect(detail.getByTestId("vector-detail-metadata-json")).toContainText('"tier": 2');
   });
 
   test("Save metadata rejects JSON that is not an object", async ({ page }) => {
-    await upsertVector(page, "v1", "0.1, 0.2, 0.3", "{}");
-    await page.getByText("v1", { exact: true }).first().click();
+    await upsertVector(page, "4201", "0.1, 0.2, 0.3", "{}");
+    await page.getByText("4201", { exact: true }).first().click();
     const detail = page.getByTestId("vector-detail-sheet");
     await expect(detail.getByTestId("vector-detail-version")).toHaveText("1", { timeout: 5_000 });
 
@@ -414,15 +414,15 @@ test.describe("Vector View - advanced operations", () => {
     await expect(page.getByText("Batch upsert: 3 succeeded.")).toBeVisible();
 
     await panel.getByLabel("Close", { exact: true }).click();
-    for (const id of ["b1", "b2", "b3"]) {
+    for (const id of ["5101", "5102", "5103"]) {
       await expect(page.getByText(id, { exact: true })).toBeVisible();
     }
   });
 
   test("batch upsert with a wrong dimension is refused whole", async ({ page }) => {
     const mixed = JSON.stringify([
-      { id: "b1", vector: [0.1, 0.2, 0.3] },
-      { id: "bad", vector: [0.1, 0.2] },
+      { id: "5101", vector: [0.1, 0.2, 0.3] },
+      { id: "5999", vector: [0.1, 0.2] },
     ]);
     await page.getByRole("button", { name: "Batch upsert" }).click();
     const panel = page.getByTestId("vec-batch-sheet");
@@ -433,15 +433,15 @@ test.describe("Vector View - advanced operations", () => {
     await expect(panel.getByTestId("batch-upsert-succeeded")).toHaveCount(0);
 
     await panel.getByLabel("Close", { exact: true }).click();
-    await expect(page.getByText("b1", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("bad", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("5101", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("5999", { exact: true })).toHaveCount(0);
   });
 
   test("batch upsert refuses a numeric id the transport would round", async ({ page }) => {
     // 2^53 + 1 becomes 2^53 through Number(); sending it would overwrite
     // vector 9007199254740992 while reporting success.
     const unsafe = JSON.stringify([
-      { id: "b1", vector: [0.1, 0.2, 0.3] },
+      { id: "5101", vector: [0.1, 0.2, 0.3] },
       { id: "9007199254740993", vector: [0.4, 0.5, 0.6] },
     ]);
     await page.getByRole("button", { name: "Batch upsert" }).click();
@@ -455,14 +455,14 @@ test.describe("Vector View - advanced operations", () => {
     await expect(panel.getByTestId("batch-upsert-succeeded")).toHaveCount(0);
 
     await panel.getByLabel("Close", { exact: true }).click();
-    await expect(page.getByText("b1", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("5101", { exact: true })).toHaveCount(0);
     await expect(page.getByText("9007199254740992", { exact: true })).toHaveCount(0);
     await expect(page.getByText("9007199254740993", { exact: true })).toHaveCount(0);
   });
 
   test("batch upsert refuses a non-finite vector component", async ({ page }) => {
     // JSON.parse reads 1e309 as Infinity, which JSON.stringify would send as null.
-    const nonFinite = '[{"id":"b1","vector":[1e309,0.2,0.3]}]';
+    const nonFinite = '[{"id":"5101","vector":[1e309,0.2,0.3]}]';
     await page.getByRole("button", { name: "Batch upsert" }).click();
     const panel = page.getByTestId("vec-batch-sheet");
     await expect(panel).toBeVisible();
@@ -474,34 +474,34 @@ test.describe("Vector View - advanced operations", () => {
     await expect(panel.getByTestId("batch-upsert-succeeded")).toHaveCount(0);
 
     await panel.getByLabel("Close", { exact: true }).click();
-    await expect(page.getByText("b1", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("5101", { exact: true })).toHaveCount(0);
   });
 
   test("a late getVector response for a closed selection never reaches the editor", async ({ page }) => {
-    await upsertVector(page, "v1", "0.1, 0.2, 0.3", '{"label": "first"}');
-    await upsertVector(page, "v2", "0.4, 0.5, 0.6", '{"label": "second"}');
+    await upsertVector(page, "4201", "0.1, 0.2, 0.3", '{"label": "first"}');
+    await upsertVector(page, "4202", "0.4, 0.5, 0.6", '{"label": "second"}');
     await dismissToasts(page);
     await page.evaluate(() => {
       const s = (window as unknown as Record<string, unknown>).__QRDB_MOCK_STATE__ as Record<string, unknown>;
-      s.holdGetVector = { v1: true };
+      s.holdGetVector = { "4201": true };
     });
 
-    // Open v1 (its getVector stays pending), close it, open v2.
-    await page.getByText("v1", { exact: true }).first().click();
+    // Open 4201 (its getVector stays pending), close it, open 4202.
+    await page.getByText("4201", { exact: true }).first().click();
     const detail = page.getByTestId("vector-detail-sheet");
     await expect(detail).toBeVisible();
     await detail.getByLabel("Close", { exact: true }).click();
-    await page.getByText("v2", { exact: true }).first().click();
+    await page.getByText("4202", { exact: true }).first().click();
     await expect(detail.getByTestId("vector-detail-metadata-json")).toContainText('"label": "second"', {
       timeout: 5_000,
     });
 
-    // Deliver v1's response now, after v2's, and let the page settle.
+    // Deliver 4201's response now, after 4202's, and let the page settle.
     await page.waitForFunction(() => {
       const s = (window as unknown as Record<string, unknown>).__QRDB_MOCK_STATE__ as {
         releaseGetVector?: Record<string, () => void>;
       };
-      return typeof s.releaseGetVector?.v1 === "function";
+      return typeof s.releaseGetVector?.["4201"] === "function";
     });
     await page.evaluate(async () => {
       const s = (window as unknown as Record<string, unknown>).__QRDB_MOCK_STATE__ as {
@@ -509,21 +509,21 @@ test.describe("Vector View - advanced operations", () => {
         releaseGetVector?: Record<string, () => void>;
       };
       s.holdGetVector = {};
-      s.releaseGetVector?.v1?.();
+      s.releaseGetVector?.["4201"]?.();
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     });
 
     await expect(detail.getByTestId("vector-detail-metadata-json")).toContainText('"label": "second"');
     await expect(detail.getByTestId("vector-detail-metadata-input")).toHaveValue(/"second"/);
 
-    // Saving edits v2, the open selection, and leaves v1 as it was.
+    // Saving edits 4202, the open selection, and leaves 4201 as it was.
     await detail.getByTestId("vector-detail-metadata-input").fill('{"label": "edited"}');
     await detail.getByRole("button", { name: "Save metadata" }).click();
-    await expect(page.getByText('Metadata of vector "v2" updated.')).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText('Metadata of vector "4202" updated.')).toBeVisible({ timeout: 5_000 });
     await expect(detail.getByTestId("vector-detail-metadata-json")).toContainText('"label": "edited"');
 
     await detail.getByLabel("Close", { exact: true }).click();
-    await page.getByText("v1", { exact: true }).first().click();
+    await page.getByText("4201", { exact: true }).first().click();
     await expect(detail.getByTestId("vector-detail-metadata-json")).toContainText('"label": "first"', {
       timeout: 5_000,
     });
@@ -535,16 +535,16 @@ test.describe("Vector View - advanced operations", () => {
     await panel.getByLabel("Close", { exact: true }).click();
     await dismissToasts(page);
 
-    for (const id of ["b1", "b3"]) {
+    for (const id of ["5101", "5103"]) {
       await page.getByRole("row").filter({ hasText: id }).getByRole("checkbox").check();
     }
     await page.getByRole("button", { name: "Delete 2 selected" }).click();
     await page.getByTestId("vector-bulk-delete-confirm-confirm").click();
 
     await expect(page.getByText("Deleted 2 vectors")).toBeVisible({ timeout: 5_000 });
-    await expect(page.getByText("b1", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("b3", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("b2", { exact: true })).toBeVisible();
+    await expect(page.getByText("5101", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("5103", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("5102", { exact: true })).toBeVisible();
   });
 
   test("hybrid search keeps only the nearest vectors that match the metadata filter", async ({ page }) => {
@@ -561,13 +561,13 @@ test.describe("Vector View - advanced operations", () => {
     await card.getByTestId("hybrid-k").fill("3");
     await card.getByRole("button", { name: "Hybrid search" }).click();
 
-    const rows = page.getByRole("row").filter({ hasText: /b\d/ });
+    const rows = page.getByRole("row").filter({ hasText: /510[123]/ });
     await expect(rows).toHaveCount(1, { timeout: 5_000 });
-    await expect(rows.first()).toContainText("b2");
+    await expect(rows.first()).toContainText("5102");
   });
 
   test("hybrid search failure shows the error and leaves results empty", async ({ page }) => {
-    await upsertVector(page, "v1", "0.1, 0.2, 0.3", "{}");
+    await upsertVector(page, "4201", "0.1, 0.2, 0.3", "{}");
     await page.getByRole("tab", { name: "Search" }).click();
 
     await injectError(page, "VectorBinding.HybridSearch", "hybrid index offline");
@@ -575,18 +575,18 @@ test.describe("Vector View - advanced operations", () => {
     await card.getByTestId("hybrid-vector").fill("0.1, 0.2, 0.3");
     await card.getByRole("button", { name: "Hybrid search" }).click();
     await expect(page.getByText("hybrid index offline")).toBeVisible({ timeout: 5_000 });
-    await expect(page.getByRole("row").filter({ hasText: "v1" })).toHaveCount(0);
+    await expect(page.getByRole("row").filter({ hasText: "4201" })).toHaveCount(0);
 
     await clearError(page, "VectorBinding.HybridSearch");
     await dismissToasts(page);
     await card.getByRole("button", { name: "Hybrid search" }).click();
-    await expect(page.getByRole("row").filter({ hasText: "v1" })).toHaveCount(1, { timeout: 5_000 });
+    await expect(page.getByRole("row").filter({ hasText: "4201" })).toHaveCount(1, { timeout: 5_000 });
   });
 
   test("getVector failure is shown inside the detail panel", async ({ page }) => {
-    await upsertVector(page, "v1", "0.1, 0.2, 0.3", "{}");
+    await upsertVector(page, "4201", "0.1, 0.2, 0.3", "{}");
     await injectError(page, "VectorBinding.GetVector", "vector store unavailable");
-    await page.getByText("v1", { exact: true }).first().click();
+    await page.getByText("4201", { exact: true }).first().click();
     const detail = page.getByTestId("vector-detail-sheet");
     await expect(detail.getByTestId("vector-detail-error")).toContainText("vector store unavailable", {
       timeout: 5_000,
@@ -595,8 +595,8 @@ test.describe("Vector View - advanced operations", () => {
   });
 
   test("the detail editor is seeded with the stored values and metadata", async ({ page }) => {
-    await upsertVector(page, "v1", "0.1, 0.2, 0.3", '{"color":"red"}');
-    await page.getByText("v1", { exact: true }).first().click();
+    await upsertVector(page, "4201", "0.1, 0.2, 0.3", '{"color":"red"}');
+    await page.getByText("4201", { exact: true }).first().click();
     const detail = page.getByTestId("vector-detail-sheet");
     await expect(detail.getByTestId("vector-detail-version")).toBeVisible({ timeout: 5_000 });
     await expect(detail.getByText("0.1, 0.2, 0.3")).toBeVisible();
@@ -604,9 +604,9 @@ test.describe("Vector View - advanced operations", () => {
   });
 
   test("a failed getVector blocks saving metadata", async ({ page }) => {
-    await upsertVector(page, "v1", "0.1, 0.2, 0.3", '{"keep":true}');
+    await upsertVector(page, "4201", "0.1, 0.2, 0.3", '{"keep":true}');
     await injectError(page, "VectorBinding.GetVector", "vector store unavailable");
-    await page.getByText("v1", { exact: true }).first().click();
+    await page.getByText("4201", { exact: true }).first().click();
     const detail = page.getByTestId("vector-detail-sheet");
     await expect(detail.getByTestId("vector-detail-error")).toContainText("vector store unavailable", {
       timeout: 5_000,
@@ -639,7 +639,7 @@ test.describe("Vector View - advanced operations", () => {
         '{"vectors":[{"id":9007199254740993,"metadata":{"row":"a"}},{"id":9007199254740994,"metadata":{"row":"b"}}]}';
     });
     // Any write relists the namespace through the wire body above.
-    await upsertVector(page, "v1", "0.1, 0.2, 0.3", '{"keep":true}');
+    await upsertVector(page, "4201", "0.1, 0.2, 0.3", '{"keep":true}');
     await expect(page.getByText("9007199254740992", { exact: true })).toBeVisible({ timeout: 5_000 });
     await expect(page.getByText("9007199254740994", { exact: true })).toBeVisible();
 

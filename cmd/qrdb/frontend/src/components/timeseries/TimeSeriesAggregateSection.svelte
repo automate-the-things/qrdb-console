@@ -45,6 +45,10 @@
     count: number;
   }
 
+  // The server's percentile is always the 99th; the shared menu's label does not say so.
+  const PERCENTILE = "6";
+  const FUNCTION_OPTIONS = AGG_OPTIONS.map((o) => (o.value === PERCENTILE ? { ...o, label: "Percentile (p99)" } : o));
+
   let fn = $state("1");
   let interval = $state("1m");
   let results: Bucket[] = $state([]);
@@ -66,17 +70,24 @@
       showToast("warning", "Interval must be a duration like 30s, 5m, 1h or 1d.");
       return;
     }
+    const requestedStartNs = startNs;
     loading = true;
     try {
       const resp = await timeSeries.aggregate({
         metric,
-        startNs,
+        startNs: requestedStartNs,
         endNs,
         function: Number(fn) as AggFunc,
         ...(intervalNs !== null ? { intervalNs } : {}),
       });
       if (!live) return;
-      results = (resp?.results ?? []).map((r) => ({ timestampNs: r.timestampNs, value: r.value, count: r.count }));
+      // Without an interval the server answers one bucket at time 0: it covers
+      // the whole range, so it is dated at the start of the range asked for.
+      results = (resp?.results ?? []).map((r) => ({
+        timestampNs: !intervalNs && r.timestampNs === 0 ? requestedStartNs : r.timestampNs,
+        value: r.value,
+        count: r.count,
+      }));
       ran = true;
     } catch (err: unknown) {
       if (!live) return;
@@ -103,7 +114,7 @@
   >
     <div class="w-40">
       <Field label="Function">
-        {#snippet control(a)}<Select {...a} options={AGG_OPTIONS} bind:value={fn} data-testid="ts-agg-function" />{/snippet}
+        {#snippet control(a)}<Select {...a} options={FUNCTION_OPTIONS} bind:value={fn} data-testid="ts-agg-function" />{/snippet}
       </Field>
     </div>
     <div class="w-56">

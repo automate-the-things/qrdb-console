@@ -313,11 +313,9 @@ async function injectStatefulVectorBinding(
         const vecs = vectorStore.get(r.namespace);
         const info = namespaceStore.get(r.namespace);
         return {
-          total_vectors: vecs ? vecs.size : 0,
-          dimensions: info?.dimension ?? 0,
+          vector_count: vecs ? vecs.size : 0,
+          dimension: info?.dimension ?? 0,
           index_type: "flat",
-          distance_metric: "cosine",
-          last_rebuilt: "2026-01-01T00:00:00Z",
         };
       },
 
@@ -542,17 +540,17 @@ test.describe("Vector View - Vector Upsert", () => {
     await setupVector(page);
     await createNamespace(page, "test-ns");
     await selectNamespace(page, "test-ns");
-    await upsertVector(page, "vec-1", "0.1, 0.5, -0.3, 0.8");
+    await upsertVector(page, "7101", "0.1, 0.5, -0.3, 0.8");
     // Vector should appear in the table
-    await expect(page.getByText("vec-1").first()).toBeVisible();
+    await expect(page.getByText("7101", { exact: true }).first()).toBeVisible();
   });
 
   test("upsert vector with metadata", async ({ page }) => {
     await setupVector(page);
     await createNamespace(page, "meta-ns");
     await selectNamespace(page, "meta-ns");
-    await upsertVector(page, "vec-meta", "1.0, 2.0, 3.0", '{"label": "test", "category": "demo"}');
-    await expect(page.getByText("vec-meta").first()).toBeVisible();
+    await upsertVector(page, "7102", "1.0, 2.0, 3.0", '{"label": "test", "category": "demo"}');
+    await expect(page.getByText("7102", { exact: true }).first()).toBeVisible();
   });
 
   test("upsert without selecting namespace shows warning", async ({ page }) => {
@@ -582,13 +580,13 @@ test.describe("Vector View - Vector Upsert", () => {
     await setupVector(page);
     await createNamespace(page, "detail-ns");
     await selectNamespace(page, "detail-ns");
-    await upsertVector(page, "detail-vec", "0.5, 0.5, 0.5");
+    await upsertVector(page, "7103", "0.5, 0.5, 0.5");
 
     // Click the vector row
-    await page.getByText("detail-vec").first().click();
+    await page.getByText("7103", { exact: true }).first().click();
     const detailPanel = page.getByLabel("Vector Details");
     await expect(detailPanel).toBeVisible();
-    await expect(detailPanel.getByText("detail-vec")).toBeVisible();
+    await expect(detailPanel.getByText("7103")).toBeVisible();
     await expect(detailPanel.getByText("0.5, 0.5, 0.5")).toBeVisible();
   });
 
@@ -596,10 +594,10 @@ test.describe("Vector View - Vector Upsert", () => {
     await setupVector(page);
     await createNamespace(page, "del-vec-ns");
     await selectNamespace(page, "del-vec-ns");
-    await upsertVector(page, "to-delete-vec", "1.0, 2.0");
+    await upsertVector(page, "7104", "1.0, 2.0");
 
     // Click the vector row to open detail
-    await page.getByText("to-delete-vec").first().click();
+    await page.getByText("7104", { exact: true }).first().click();
     const detailPanel = page.getByLabel("Vector Details");
     await expect(detailPanel).toBeVisible();
 
@@ -607,13 +605,13 @@ test.describe("Vector View - Vector Upsert", () => {
     await detailPanel.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Delete vector" })).toBeVisible();
     await expect(
-      page.getByText('Are you sure you want to delete vector "to-delete-vec"'),
+      page.getByText('Are you sure you want to delete vector "7104"'),
     ).toBeVisible();
 
     // Confirm deletion
     await page.getByTestId("vector-delete-confirm-confirm").click();
     await expect(
-      page.getByText('Vector "to-delete-vec" deleted'),
+      page.getByText('Vector "7104" deleted'),
     ).toBeVisible({ timeout: 5_000 });
   });
 
@@ -625,7 +623,7 @@ test.describe("Vector View - Vector Upsert", () => {
 
     await page.getByRole("button", { name: "Upsert vector", exact: true }).first().click();
     const sheet = page.getByTestId("vec-upsert-sheet");
-    await sheet.getByTestId("vec-upsert-id").fill("fail-vec");
+    await sheet.getByTestId("vec-upsert-id").fill("7105");
     await sheet.getByTestId("vec-upsert-values").fill("0.1, 0.2");
     await sheet.getByRole("button", { name: "Upsert", exact: true }).click();
     await expect(page.getByText("dimension mismatch")).toBeVisible({
@@ -649,9 +647,9 @@ test.describe("Vector View - Search", () => {
     await setupVector(page);
     await createNamespace(page, "search-ns");
     await selectNamespace(page, "search-ns");
-    await upsertVector(page, "s-vec-1", "0.1, 0.2, 0.3", '{"color": "red"}');
-    await upsertVector(page, "s-vec-2", "0.4, 0.5, 0.6", '{"color": "blue"}');
-    await upsertVector(page, "s-vec-3", "0.7, 0.8, 0.9", '{"color": "red"}');
+    await upsertVector(page, "7201", "0.1, 0.2, 0.3", '{"color": "red"}');
+    await upsertVector(page, "7202", "0.4, 0.5, 0.6", '{"color": "blue"}');
+    await upsertVector(page, "7203", "0.7, 0.8, 0.9", '{"color": "red"}');
     // Switch to Search tab
     await page.getByRole("tab", { name: "Search" }).click();
     // Wait for the Search tab to render
@@ -667,12 +665,12 @@ test.describe("Vector View - Search", () => {
 
   test("search by ID returns results", async ({ page }) => {
     await setupSearchTab(page);
-    await searchById(page, "s-vec-1");
+    await searchById(page, "7201");
 
-    // Should show results (other vectors similar to s-vec-1)
+    // Should show results (other vectors similar to 7201)
     const results = page.getByTestId("vector-search-results");
-    await expect(results.getByText("s-vec-2").first()).toBeVisible({ timeout: 5_000 });
-    await expect(results.getByText("s-vec-3").first()).toBeVisible({ timeout: 5_000 });
+    await expect(results.getByText("7202", { exact: true }).first()).toBeVisible({ timeout: 5_000 });
+    await expect(results.getByText("7203", { exact: true }).first()).toBeVisible({ timeout: 5_000 });
   });
 
   test("search by metadata returns filtered results", async ({ page }) => {
@@ -683,9 +681,9 @@ test.describe("Vector View - Search", () => {
     await page.getByRole("button", { name: "Search", exact: true }).click();
 
     const results = page.getByTestId("vector-search-results");
-    await expect(results.getByText("s-vec-1").first()).toBeVisible({ timeout: 5_000 });
-    await expect(results.getByText("s-vec-3").first()).toBeVisible();
-    await expect(results.getByText("s-vec-2")).toHaveCount(0);
+    await expect(results.getByText("7201", { exact: true }).first()).toBeVisible({ timeout: 5_000 });
+    await expect(results.getByText("7203", { exact: true }).first()).toBeVisible();
+    await expect(results.getByText("7202", { exact: true })).toHaveCount(0);
   });
 
   test("search by metadata refuses a filter that is not a JSON object", async ({ page }) => {
@@ -705,7 +703,7 @@ test.describe("Vector View - Search", () => {
     await page.getByRole("tab", { name: "Search" }).click();
     await expect(page.getByRole("heading", { name: "Search results" })).toBeVisible();
 
-    await searchById(page, "nonexistent-id");
+    await searchById(page, "7999");
     await expect(page.getByText("No matching vectors found.")).toBeVisible({
       timeout: 5_000,
     });
@@ -715,7 +713,7 @@ test.describe("Vector View - Search", () => {
     await setupSearchTab(page);
 
     await injectError(page, "VectorBinding.SearchByID", "index corrupted");
-    await searchById(page, "s-vec-1");
+    await searchById(page, "7201");
 
     await expect(page.getByText("index corrupted")).toBeVisible({
       timeout: 5_000,
@@ -768,16 +766,16 @@ test.describe("Vector View - Search", () => {
   test("clear button resets search form", async ({ page }) => {
     await setupSearchTab(page);
 
-    await searchById(page, "s-vec-1");
+    await searchById(page, "7201");
     const results = page.getByTestId("vector-search-results");
-    await expect(results.getByText("s-vec-2").first()).toBeVisible({ timeout: 5_000 });
+    await expect(results.getByText("7202", { exact: true }).first()).toBeVisible({ timeout: 5_000 });
 
     // Click Clear
     await page.getByRole("button", { name: "Clear", exact: true }).click();
 
     // The vector ID input and the results should be cleared
     await expect(page.getByTestId("vector-search-id")).toHaveValue("");
-    await expect(results.getByText("s-vec-2")).toHaveCount(0);
+    await expect(results.getByText("7202", { exact: true })).toHaveCount(0);
   });
 });
 
@@ -873,7 +871,7 @@ test.describe("Vector View - Maintenance", () => {
     await setupVector(page);
     await createNamespace(page, "stats-ns");
     await selectNamespace(page, "stats-ns");
-    await upsertVector(page, "stat-vec-1", "0.1, 0.2, 0.3");
+    await upsertVector(page, "7301", "0.1, 0.2, 0.3");
     await page.getByRole("tab", { name: "Maintenance" }).click();
 
     await page.getByRole("button", { name: "Load stats" }).click();
@@ -882,8 +880,9 @@ test.describe("Vector View - Maintenance", () => {
     await expect(stats.getByText("Total vectors")).toBeVisible({ timeout: 5_000 });
     await expect(stats.getByText("Dimensions", { exact: true })).toBeVisible();
     await expect(stats.getByText("Index type", { exact: true })).toBeVisible();
-    await expect(stats.getByText("Distance metric", { exact: true })).toBeVisible();
-    await expect(stats.getByText("Last rebuilt")).toBeVisible();
+    // The desktop answer has no distance metric, and no transport sends a rebuild time.
+    await expect(stats.getByText("Distance metric", { exact: true })).toHaveCount(0);
+    await expect(stats.getByText("Last rebuilt")).toHaveCount(0);
   });
 
   test("rebuild error shows error toast", async ({ page }) => {
@@ -1034,9 +1033,9 @@ test.describe("Vector View - Error Handling", () => {
     await setupVector(page);
     await createNamespace(page, "del-err-ns");
     await selectNamespace(page, "del-err-ns");
-    await upsertVector(page, "del-err-vec", "0.1, 0.2");
+    await upsertVector(page, "7106", "0.1, 0.2");
 
-    await page.getByText("del-err-vec").first().click();
+    await page.getByText("7106", { exact: true }).first().click();
     const detailPanel = page.getByTestId("vector-detail-sheet");
     await expect(detailPanel).toBeVisible();
 

@@ -291,7 +291,7 @@
   {:else}
     <form class="flex flex-wrap items-end gap-3" novalidate onsubmit={scan}>
       <p class="w-full text-xs text-lichen">
-        Scan index range: every document whose indexed value falls in [start, end), in lexicographic order.
+        Scan index range: every document whose indexed value falls in [start, end) in the index's own order.
       </p>
       <div class="w-full max-w-xs">
         <Field label="Index">
@@ -335,6 +335,7 @@
     <p class="rounded-sm bg-basalt px-3 py-2 text-xs text-lichen">
       Index name: <span class="font-mono text-bone">{prefix}<em>fieldName</em>{newType === "numeric" ? " (numeric)" : ""}</span>
     </p>
+    <p class="text-xs text-lichen">The index covers every key of the database, not only this collection.</p>
     <Field label="Field name" hint="The JSON field in your documents to index, such as email." required>
       {#snippet control(a)}
         <TextInput {...a} placeholder="Field name" bind:value={newField} />
@@ -345,7 +346,7 @@
         <Select {...a} options={VALUE_TYPES} bind:value={newType} />
       {/snippet}
     </Field>
-    <Toggle label="Unique" hint="No two documents may share a value for this field" bind:checked={newUnique} />
+    <Toggle label="Unique" hint="No two documents in this database may share a value for this field" bind:checked={newUnique} />
     <Toggle label="Sparse" hint="Only index documents that contain this field" bind:checked={newSparse} />
   </form>
   {#snippet footer()}

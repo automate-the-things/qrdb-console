@@ -21,7 +21,7 @@
   import { Button, Field, Select, Table, TextInput } from "../ui/index.ts";
   import type { Column } from "../ui/index.ts";
   import { showToast } from "../../stores/toast.svelte.ts";
-  import { OPTIONAL_AGG_OPTIONS, errMessage, formatTags, parseDurationNs, parseTags, type TimeSeriesClient } from "./ts.ts";
+  import { OPTIONAL_AGG_OPTIONS, errMessage, formatTags, parseDurationNs, parseTags, sentence, type TimeSeriesClient } from "./ts.ts";
 
   let {
     timeSeries,
@@ -72,8 +72,8 @@
       showToast("warning", "Interval must be a duration like 30s, 5m, 1h or 1d.");
       return;
     }
-    const lim = limit.trim() === "" ? null : parseInt(limit, 10);
-    if (lim !== null && (Number.isNaN(lim) || lim < 0)) {
+    const lim = limit.trim() === "" ? null : Number(limit);
+    if (lim !== null && (!Number.isSafeInteger(lim) || lim < 0)) {
       showToast("warning", "Limit must be a non-negative integer.");
       return;
     }
@@ -84,6 +84,10 @@
       return;
     }
     const filters = parseTags(tags);
+    if (typeof filters === "string") {
+      showToast("warning", sentence(filters));
+      return;
+    }
     const groups = groupBy
       .split(",")
       .map((s) => s.trim())
