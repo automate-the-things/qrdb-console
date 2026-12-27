@@ -1,0 +1,144 @@
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
+
+/**
+ * Leaving a volume pool's page while a save or its reload is still running.
+ */
+
+import { test, expect, secondLaunchEmbeddedState } from "./fixtures/wails-mock.ts";
+import type { Page } from "@playwright/test";
+
+const LOAD_TIMEOUT = 10_000;
+
+type Binding = Record<string, (...args: unknown[]) => Promise<unknown>>;
+type MockWindow = {
+  go: { main: { VolumePoolBinding: Binding } };
+  heldCalls?: Record<string, number>;
+  releaseHeld?: Record<string, () => void>;
+};
+
+async function openApp(page: Page): Promise<void> {
+  await page.goto("/");
+  await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
+}
+
+async function seedPools(page: Page, names: string[]): Promise<void> {
+  await page.evaluate(async (all) => {
+    const w = window as unknown as MockWindow;
+    for (const name of all) await w.go.main.VolumePoolBinding.Create({ name });
+  }, names);
+}
+
+async function gotoVolumePools(page: Page): Promise<void> {
+  await page.locator("aside").getByText("Volume Pools").click();
+  await expect(page.locator(".breadcrumbs").getByText("Volume Pools")).toBeVisible({ timeout: LOAD_TIMEOUT });
+}
+
+async function openPool(page: Page, name: string): Promise<void> {
+  await page.locator("main").getByRole("cell", { name, exact: true }).click();
+  await expect(page.getByTestId("volume-pool-detail-name")).toHaveText(name, { timeout: LOAD_TIMEOUT });
+}
+
+/** Holds every later call of a volume pool method until `release`. */
+async function hold(page: Page, method: string): Promise<void> {
+  await page.evaluate((m) => {
+    const w = window as unknown as MockWindow;
+    const calls = (w.heldCalls ??= {});
+    const releases = (w.releaseHeld ??= {});
+    calls[m] = 0;
+    const gate = new Promise<void>((resolve) => (releases[m] = resolve));
+    const binding = w.go.main.VolumePoolBinding;
+    const original = binding[m];
+    binding[m] = async (...args) => {
+      calls[m]++;
+      await gate;
+      return original(...args);
+    };
+  }, method);
+}
+
+async function waitHeld(page: Page, method: string): Promise<void> {
+  await expect
+    .poll(() => page.evaluate((m) => (window as unknown as MockWindow).heldCalls?.[m] ?? 0, method))
+    .toBeGreaterThan(0);
+}
+
+async function release(page: Page, method: string): Promise<void> {
+  await page.evaluate((m) => (window as unknown as MockWindow).releaseHeld?.[m](), method);
+}
+
+test.describe("Volume pool page", () => {
+  test.use({ mockState: secondLaunchEmbeddedState });
+
+  test("Back during the reload after a save shows the pools", async ({ page }) => {
+    await openApp(page);
+    await seedPools(page, ["bulk", "fast"]);
+    await gotoVolumePools(page);
+    await openPool(page, "fast");
+
+    await hold(page, "Get");
+    await page.locator("#volume-pool-edit-description").fill("nvme");
+    await page.getByTestId("volume-pool-save").click();
+    await waitHeld(page, "Get");
+    await page.getByTestId("volume-pool-back").click();
+    await release(page, "Get");
+
+    const main = page.locator("main");
+    await expect(main.getByRole("cell", { name: "bulk", exact: true })).toBeVisible();
+    await expect(main.getByRole("cell", { name: "fast", exact: true })).toBeVisible();
+    await openPool(page, "bulk");
+  });
+
+  test("Back during a save reports the saved pool and reopens nothing", async ({ page }) => {
+    await openApp(page);
+    await seedPools(page, ["bulk", "fast"]);
+    await gotoVolumePools(page);
+    await openPool(page, "fast");
+
+    await hold(page, "Update");
+    await page.locator("#volume-pool-edit-capacity").fill("2048");
+    await page.getByTestId("volume-pool-save").click();
+    await waitHeld(page, "Update");
+    await page.getByTestId("volume-pool-back").click();
+    const main = page.locator("main");
+    await expect(main.getByRole("cell", { name: "fast", exact: true })).toBeVisible();
+    await release(page, "Update");
+
+    await expect(page.getByText('Volume pool "fast" updated')).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("volume-pool-detail")).toHaveCount(0);
+    // The list was read before the save took effect: it is read again.
+    await expect(main.locator("tr").filter({ hasText: "fast" })).toContainText("2.0 KiB");
+  });
+
+  test("a save that ends with another pool open leaves that pool's page alone", async ({ page }) => {
+    await openApp(page);
+    await seedPools(page, ["bulk", "fast"]);
+    await gotoVolumePools(page);
+    await openPool(page, "fast");
+
+    await hold(page, "Update");
+    await page.locator("#volume-pool-edit-description").fill("nvme");
+    await page.getByTestId("volume-pool-save").click();
+    await waitHeld(page, "Update");
+    await page.getByTestId("volume-pool-back").click();
+    await openPool(page, "bulk");
+    await page.locator("#volume-pool-edit-description").fill("unsaved text");
+    await release(page, "Update");
+
+    await expect(page.getByText('Volume pool "fast" updated')).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByText('Volume pool "bulk" updated')).toHaveCount(0);
+    await expect(page.getByTestId("volume-pool-save")).toBeEnabled();
+    await expect(page.getByTestId("volume-pool-detail-name")).toHaveText("bulk");
+    await expect(page.locator("#volume-pool-edit-description")).toHaveValue("unsaved text");
+  });
+});

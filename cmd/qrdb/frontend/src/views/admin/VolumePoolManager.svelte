@@ -276,6 +276,7 @@
   function closeDetail(): void {
     detailSelection++;
     detail = null;
+    detailLoading = false;
     tenants = [];
     tenantsNextToken = "";
     tenantsLoading = false;
@@ -302,11 +303,15 @@
       showToast("info", "No changes to save");
       return;
     }
+    // The page can be left, and another pool opened, before the update answers.
+    const name = detail.name;
+    const sel = detailSelection;
     try {
       saving = true;
-      await client.volumePools.update(detail.name, req as UpdateVolumePoolRequest);
-      showToast("success", `Volume pool "${detail.name}" updated`);
-      await openDetail(detail.name);
+      await client.volumePools.update(name, req as UpdateVolumePoolRequest);
+      showToast("success", `Volume pool "${name}" updated`);
+      if (sel === detailSelection) await openDetail(name);
+      else if (detail === null && !detailLoading) await fetchPools();
     } catch (err: unknown) {
       showToast("error", errMessage(err, "Failed to update volume pool"));
     } finally {
