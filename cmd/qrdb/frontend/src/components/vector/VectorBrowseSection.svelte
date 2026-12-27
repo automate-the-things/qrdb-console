@@ -48,6 +48,7 @@
     index: number;
     id: string;
     rawId: unknown;
+    /** The width of the values sent, or 0: the list route omits them. */
     dimensions: number;
     metadata: string;
   }
@@ -56,45 +57,87 @@
 
   let rows: VectorRow[] = $state([]);
   let loading = $state(false);
+  let loadingMore = $state(false);
+  /** Whether the newest load failed. */
+  let failed = $state(false);
+  /** The next page's cursor as the server sent it, or null after the last page. */
+  let nextCursor: unknown = $state(null);
+  /** Counts the loads: an answer applies only while its load is the newest. */
+  let gen = 0;
   let selected = $state(new Set<string>());
   let bulkDeleteOpen = $state(false);
   let live = true;
 
+  /** The cursor is a uint64 sent as a JSON number: a rounded one names another place. */
+  const cursorUnsafe = $derived(unsafeNumericId(nextCursor) !== null);
   const allSelected = $derived(rows.length > 0 && rows.every((r) => selected.has(r.id)));
 
   const columns: Column<VectorRow>[] = [
     { id: SELECT_COLUMN, label: "Select", width: "w-10", value: () => "" },
     { id: "index", label: "#", numeric: true, mono: true, width: "w-12", sortable: true, value: (r) => r.index },
     { id: "id", label: "ID", sortable: true, mono: true, value: (r) => r.id },
-    { id: "dimensions", label: "Dimensions", numeric: true, sortable: true, value: (r) => r.dimensions },
+    { id: "dimensions", label: "Dimensions", numeric: true, sortable: true, value: (r) => r.dimensions || dimension },
     { id: "metadata", label: "Metadata", mono: true, value: (r) => r.metadata },
   ];
 
+  function toRows(vectors: readonly unknown[], offset: number): VectorRow[] {
+    return vectors.map((raw, i) => {
+      const v = raw as Record<string, unknown>;
+      return {
+        index: offset + i + 1,
+        id: String(v.id ?? ""),
+        rawId: v.id,
+        dimensions: (v.vector as number[] | null | undefined)?.length ?? 0,
+        metadata: JSON.stringify(v.metadata ?? {}),
+      };
+    });
+  }
+
+  /** The row's key. Rounded IDs can be equal for two vectors, so their place tells them apart. */
+  function rowKey(r: VectorRow): string {
+    return unsafeNumericId(r.rawId) === null ? r.id : `${r.id}#${r.index}`;
+  }
+
+  /** Reads the list from its first page. */
   export async function load(): Promise<void> {
+    const g = ++gen;
     loading = true;
+    loadingMore = false;
     try {
       const resp = await vector.listVectors({ namespace });
-      if (!live) return;
-      rows = resp.vectors.map((raw, i) => {
-        const v = raw as unknown as Record<string, unknown>;
-        const values = v.vector as number[] | null | undefined;
-        return {
-          index: i + 1,
-          id: String(v.id ?? ""),
-          rawId: v.id,
-          dimensions: values?.length || dimension || 0,
-          metadata: JSON.stringify(v.metadata ?? {}),
-        };
-      });
+      if (!live || g !== gen) return;
+      rows = toRows(resp.vectors, 0);
+      nextCursor = resp.nextCursor ?? null;
+      failed = false;
       const ids = new Set(rows.map((r) => r.id));
       selected = new Set([...selected].filter((id) => ids.has(id)));
     } catch (err: unknown) {
-      if (!live) return;
+      if (!live || g !== gen) return;
+      showToast("error", errMessage(err));
+      failed = true;
+    } finally {
+      if (live && g === gen) loading = false;
+    }
+    if (live && g === gen) onlisted();
+  }
+
+  /** Adds the next page. A reload that starts meanwhile drops it. */
+  async function loadMore(): Promise<void> {
+    if (nextCursor === null || cursorUnsafe) return;
+    const g = gen;
+    loadingMore = true;
+    try {
+      const resp = await vector.listVectors({ namespace, cursor: String(nextCursor) });
+      if (!live || g !== gen) return;
+      const known = new Set(rows.map(rowKey));
+      rows = [...rows, ...toRows(resp.vectors, rows.length).filter((r) => !known.has(rowKey(r)))];
+      nextCursor = resp.nextCursor ?? null;
+    } catch (err: unknown) {
+      if (!live || g !== gen) return;
       showToast("error", errMessage(err));
     } finally {
-      if (live) loading = false;
+      if (live && g === gen) loadingMore = false;
     }
-    if (live) onlisted();
   }
 
   /**
@@ -180,11 +223,15 @@
     </div>
   </div>
 
+  {#if failed && rows.length > 0}
+    <p class="text-sm text-lichen" role="status">Could not refresh the vectors. This is the last list that loaded.</p>
+  {/if}
+
   <Table
     caption="Vectors"
     {columns}
     {rows}
-    rowkey={(r) => r.id}
+    rowkey={rowKey}
     filterable
     pageSize={25}
     onrowclick={(r) => onopen(r.rawId)}
@@ -205,7 +252,15 @@
       {/if}
     {/snippet}
     {#snippet empty()}
-      {#if !loading}
+      {#if failed}
+        <EmptyState
+          icon={Hexagon}
+          title="Could not load vectors"
+          description="The server did not return the list, so it is not known which vectors exist."
+          actionLabel="Retry"
+          onaction={() => void load()}
+        />
+      {:else if !loading}
         <EmptyState
           icon={Hexagon}
           title="No vectors"
@@ -217,6 +272,17 @@
       {/if}
     {/snippet}
   </Table>
+
+  {#if nextCursor !== null}
+    <div class="flex flex-wrap items-center gap-3 text-sm text-lichen">
+      {#if cursorUnsafe}
+        <span role="status">{rows.length} vectors are listed. There are more, but this page cannot ask for them exactly.</span>
+      {:else}
+        <span role="status">{rows.length} vectors are listed. There are more.</span>
+        <Button size="sm" busy={loadingMore} disabled={loading} onclick={() => void loadMore()}>Load more</Button>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 <ConfirmDialog
