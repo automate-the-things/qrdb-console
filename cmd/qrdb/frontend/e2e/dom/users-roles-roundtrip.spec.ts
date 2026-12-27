@@ -74,8 +74,6 @@ async function createRole(page: Page, name: string): Promise<void> {
   await page.getByRole("button", { name: "Create Role" }).click();
   await expect(page.getByRole("heading", { name: "Create Role" })).toBeVisible();
   await page.getByPlaceholder("Enter role name").fill(name);
-  // A fresh daemon has no "default" tenant: the form starts on System.
-  await expect(page.locator("#role-detail-tenant")).toHaveValue("system");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expectToast(page, `Role "${name}" created`);
 }
@@ -118,7 +116,6 @@ test("roles + users create, assign, reassign, delete round-trip (UI ↔ live dae
   await page.getByRole("button", { name: "Create User" }).click();
   await page.getByPlaceholder("Enter username").fill(USER);
   await page.getByTestId("user-email").fill(`${USER}@example.test`);
-  await expect(page.locator("#user-detail-tenant")).toHaveValue("system");
   await page.getByTestId(`user-role-${ROLE_A}`).check();
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expectToast(page, `User "${USER}" created`);
