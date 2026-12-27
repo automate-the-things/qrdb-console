@@ -137,7 +137,8 @@
 
   /**
    * The first number of a valid JSON text that a JavaScript number cannot
-   * hold: a whole number outside the safe range, or one that is not finite.
+   * hold: a whole number outside the safe range, however it is written, or one
+   * that is not finite.
    * Strings are matched first, so digits inside them are never read as numbers.
    */
   function unsafeNumber(json: string): string | undefined {
@@ -145,7 +146,7 @@
     return tokens.find((token) => {
       if (token.startsWith('"')) return false;
       const n = Number(token);
-      return !Number.isFinite(n) || (/^-?\d+$/.test(token) && !Number.isSafeInteger(n));
+      return !Number.isFinite(n) || (Number.isInteger(n) && !Number.isSafeInteger(n));
     });
   }
 
