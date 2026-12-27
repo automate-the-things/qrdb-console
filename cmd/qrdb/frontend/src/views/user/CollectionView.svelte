@@ -36,12 +36,17 @@
     (client as unknown as Record<string, unknown>).collection as CollectionClient | undefined,
   );
 
+  // The index calls carry no database of their own, so they need the client
+  // of the open one; document calls name it in each request.
+  const indexClient = $derived(client.databaseScoped(database.name));
+
   let collections: CollectionInfo[] = $state([]);
   let loading = $state(false);
   let selected: CollectionInfo | null = $state(null);
   let dropTarget: CollectionInfo | null = $state(null);
   let tab = $state("documents");
   let documentCount = $state(0);
+  let documentTotal = $state(0);
   let indexCount = $state(0);
 
   const tabs = $derived([
@@ -68,10 +73,11 @@
       if (selected !== null) selected = list.find((c) => c.name === selected?.name) ?? null;
       selectFromSheet(routerStore.sheet);
     } catch (err: unknown) {
+      if (db !== database.name) return;
       showToast("error", errText(err));
       collections = [];
     } finally {
-      loading = false;
+      if (db === database.name) loading = false;
     }
   }
 
@@ -229,7 +235,7 @@
         >
           <div class="flex flex-wrap items-center gap-3">
             <h2 id="collection-detail-h" class="text-base font-semibold text-bone">{selected.name}</h2>
-            <span class="text-xs text-lichen tabular-nums">{documentCount} documents</span>
+            <span class="text-xs text-lichen tabular-nums">{documentTotal > documentCount ? `${documentCount} of ${documentTotal}` : documentCount} documents</span>
             <span class="rounded-sm border border-outline px-1.5 text-xs text-lichen">{selected.id_strategy}</span>
           </div>
           <Tabs label="Collection" {tabs} bind:value={tab}>
@@ -241,11 +247,12 @@
                     database={database.name}
                     collection={selected!}
                     bind:documentCount
+                    bind:documentTotal
                     onchanged={refreshSelected}
                   />
                 {:else if value === "indexes"}
                   <CollectionIndexesSection
-                    {client}
+                    client={indexClient}
                     database={database.name}
                     collection={selected!.name}
                     bind:count={indexCount}
