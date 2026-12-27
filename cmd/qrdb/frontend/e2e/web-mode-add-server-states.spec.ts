@@ -29,16 +29,33 @@ const CORS = {
   "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
 };
 
-/** Answers every call to SECOND as a reachable server in the given barrier state. */
-async function mockSecond(page: Page, sealed: boolean, initialized = true): Promise<void> {
+/**
+ * Answers every call to SECOND as a reachable server in the given barrier
+ * state. `then` is what it becomes after its first status answer, which the
+ * connect reads; the activation reads the next one.
+ */
+async function mockSecond(
+  page: Page,
+  sealed: boolean,
+  initialized = true,
+  then?: "sealed" | "unreachable",
+): Promise<void> {
+  let changed = false;
   await page.route(`${SECOND}/**`, async (route) => {
+    if (changed && then === "unreachable") {
+      await route.abort();
+      return;
+    }
     if (route.request().method() === "OPTIONS") {
       await route.fulfill({ status: 204, headers: CORS });
       return;
     }
     const path = new URL(route.request().url()).pathname;
     let body: unknown = {};
-    if (path.endsWith("/barrier/status")) body = { sealed, initialized };
+    if (path.endsWith("/barrier/status")) {
+      body = { sealed: sealed || (changed && then === "sealed"), initialized };
+      changed = then !== undefined;
+    }
     if (path.includes("database")) body = { databases: [] };
     if (path.includes("credentials")) body = { names: [] };
     if (path.includes("health")) body = { status: "ok" };
@@ -89,6 +106,26 @@ test("adding a server that was never initialized names the init command, not an 
   await expect(page.locator(".modal-box")).toHaveCount(0);
   await expect(page.getByText("Server is sealed. Use Seal Manager to unseal.")).toHaveCount(0);
   await expect(page.locator(".breadcrumbs").getByText("Seal Manager")).toHaveCount(0);
+});
+
+test("a server that seals between the connect and its activation opens its Seal Manager", async ({ page }) => {
+  await mockSecond(page, false, true, "sealed");
+  await addSecond(page);
+
+  await expect(page.locator(".modal-box")).toHaveCount(0, { timeout: LOAD_TIMEOUT });
+  await expect(page.getByText("Server is sealed. Use Seal Manager to unseal.")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  const crumbs = page.locator(".breadcrumbs");
+  await expect(crumbs.getByText("Second")).toBeVisible();
+  await expect(crumbs.getByText("Seal Manager")).toBeVisible();
+});
+
+test("a server lost between the connect and its activation keeps the form open with the error", async ({ page }) => {
+  await mockSecond(page, false, true, "unreachable");
+  await addSecond(page);
+
+  const form = page.locator(".modal-box").getByTestId("add-server-form");
+  await expect(form.getByRole("alert")).toHaveText("Unreachable", { timeout: LOAD_TIMEOUT });
+  await expect(form.locator("#ext-address")).toHaveValue(SECOND);
 });
 
 test("adding a connected server opens its dashboard", async ({ page }) => {
