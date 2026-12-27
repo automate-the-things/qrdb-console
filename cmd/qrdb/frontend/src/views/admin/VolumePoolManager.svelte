@@ -44,6 +44,8 @@
 
   let pools: VolumePool[] = $state([]);
   let loading: boolean = $state(true);
+  /** True when the last catalog read failed: an unloaded list is not an empty one. */
+  let loadFailed: boolean = $state(false);
 
   /** Create form. */
   let showCreate: boolean = $state(false);
@@ -145,7 +147,9 @@
       loading = true;
       const resp = await client.volumePools.list();
       pools = [...(resp.pools ?? [])];
+      loadFailed = false;
     } catch (err: unknown) {
+      loadFailed = true;
       showToast("error", errMessage(err, "Failed to list volume pools"));
     } finally {
       loading = false;
@@ -519,6 +523,13 @@
       </form>
     {/if}
 
+    {#if loadFailed}
+      <div class="alert flex items-center justify-between gap-2" data-testid="volume-pool-list-error">
+        <span>The volume pool list could not be loaded.</span>
+        <button class="btn btn-sm" disabled={loading} onclick={() => void fetchPools()}>Retry</button>
+      </div>
+    {/if}
+
     <CrudTable
       title="Volume Pools"
       data={pools}
@@ -531,7 +542,7 @@
       oncreateclick={openCreate}
       onrowclick={(event: RowClickEvent<VolumePool>) => void openDetail(event.row.name)}
       rowKey="name"
-      emptyMessage="No volume pools in the catalog."
+      emptyMessage={loadFailed ? "" : "No volume pools in the catalog."}
     />
   </div>
 {/if}
