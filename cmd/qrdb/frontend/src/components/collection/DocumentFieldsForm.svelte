@@ -40,7 +40,7 @@
   const TEXTAREA =
     "min-h-24 w-full rounded-sm border border-outline bg-basalt p-2 font-mono text-sm text-bone placeholder:text-lichen hover:border-lichen focus-visible:border-verdigris aria-invalid:border-wax";
 
-  // Errors of the BIGINT and JSON fields. The refused text stays here and never
+  // Errors of the number and JSON fields. The refused text stays here and never
   // reaches the document, because the type of a field the schema does not name
   // is inferred from its value.
   let errors: Record<string, string> = $state({});
@@ -50,7 +50,9 @@
   let removals: Record<string, number> = $state({});
   let newFieldName = $state("");
   let newFieldType = $state("VARCHAR");
-  // Fields added here that the schema does not name.
+  // Fields the schema does not name: those added here, and those edited here,
+  // which keep the type they had. Read from the value again, a DOUBLE would
+  // become a BIGINT at the "2" on the way to "2.5".
   let added: Record<string, string> = $state({});
 
   const merged = $derived.by((): Record<string, string> => {
@@ -125,17 +127,36 @@
     onchange(next);
   }
 
-  /** Takes the text of a BIGINT or JSON field; only valid text changes the document. */
+  /** Takes the text of a number or JSON field; only valid text changes the document. */
   function setChecked(name: string, type: string, raw: string, error: string): void {
+    if (schema[name] === undefined) added = { ...added, [name]: type };
     typed = { ...typed, [name]: raw };
     setError(name, error);
     if (error === "") set(name, type, raw);
+  }
+
+  /**
+   * The first number of a valid JSON text that a JavaScript number cannot
+   * hold: a whole number outside the safe range, or one that is not finite.
+   * Strings are matched first, so digits inside them are never read as numbers.
+   */
+  function unsafeNumber(json: string): string | undefined {
+    const tokens = json.match(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) ?? [];
+    return tokens.find((token) => {
+      if (token.startsWith('"')) return false;
+      const n = Number(token);
+      return !Number.isFinite(n) || (/^-?\d+$/.test(token) && !Number.isSafeInteger(n));
+    });
   }
 
   function setJson(name: string, raw: string): void {
     let error = "";
     try {
       JSON.parse(raw);
+      const unsafe = unsafeNumber(raw);
+      if (unsafe !== undefined) {
+        error = `The number ${unsafe} cannot be saved exactly. Write it as text, in quotes.`;
+      }
     } catch {
       error = "Invalid JSON syntax.";
     }
@@ -143,13 +164,19 @@
   }
 
   function setNumber(name: string, type: string, input: HTMLInputElement): void {
-    if (type.toUpperCase() !== "BIGINT") {
-      set(name, type, input.value);
-      return;
-    }
+    const text = input.value.trim();
     // A number input reports text it cannot read as an empty value.
-    const valid = !input.validity.badInput && /^(-?\d+)?$/.test(input.value.trim());
-    setChecked(name, type, input.value, valid ? "" : "Enter a whole number.");
+    const readable = !input.validity.badInput;
+    switch (type.toUpperCase()) {
+      case "BIGINT":
+        setChecked(name, type, input.value, readable && /^(-?\d+)?$/.test(text) ? "" : "Enter a whole number.");
+        break;
+      case "DOUBLE":
+        setChecked(name, type, input.value, readable && Number.isFinite(Number(text)) ? "" : "Enter a number.");
+        break;
+      default:
+        set(name, type, input.value);
+    }
   }
 
   function defaultFor(type: string): unknown {

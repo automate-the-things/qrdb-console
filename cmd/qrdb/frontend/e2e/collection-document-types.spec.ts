@@ -18,28 +18,36 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect, secondLaunchEmbeddedState } from "./fixtures/wails-mock.ts";
 
 const WHOLE_NUMBER = "Enter a whole number.";
+const NUMBER = "Enter a number.";
 const BAD_JSON = "Invalid JSON syntax.";
 
-/** Records every document CollectionBinding.InsertDocument gets, then runs the mock's own. */
-async function recordInserts(page: Page): Promise<void> {
+/** Records every document CollectionBinding is asked to insert or update, then runs the mock's own. */
+async function recordWrites(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    type Insert = (req: { document: unknown }, ...rest: unknown[]) => Promise<unknown>;
+    type Write = (req: { document: unknown }, ...rest: unknown[]) => Promise<unknown>;
     const w = window as unknown as {
       __inserted: unknown[];
-      go: { main: { CollectionBinding: { InsertDocument: Insert } } };
+      __updated: unknown[];
+      go: { main: { CollectionBinding: { InsertDocument: Write; UpdateDocument: Write } } };
     };
     w.__inserted = [];
+    w.__updated = [];
     const binding = w.go.main.CollectionBinding;
-    const original = binding.InsertDocument.bind(binding);
-    binding.InsertDocument = (req, ...rest) => {
-      w.__inserted.push(JSON.parse(JSON.stringify(req.document)));
+    const recorded = (original: Write, log: unknown[]): Write => (req, ...rest) => {
+      log.push(JSON.parse(JSON.stringify(req.document)));
       return original(req, ...rest);
     };
+    binding.InsertDocument = recorded(binding.InsertDocument.bind(binding), w.__inserted);
+    binding.UpdateDocument = recorded(binding.UpdateDocument.bind(binding), w.__updated);
   });
 }
 
 async function inserted(page: Page): Promise<unknown[]> {
   return page.evaluate(() => (window as unknown as { __inserted: unknown[] }).__inserted);
+}
+
+async function updated(page: Page): Promise<unknown[]> {
+  return page.evaluate(() => (window as unknown as { __updated: unknown[] }).__updated);
 }
 
 /** Opens the insert sheet of a new, empty collection. */
@@ -70,6 +78,32 @@ async function addField(sheet: Locator, name: string, type: string): Promise<Loc
   return field;
 }
 
+/** Stores a document in the new collection and opens it for editing. */
+async function openEditSheet(page: Page, document: Record<string, unknown>): Promise<Locator> {
+  const sheet = await openInsertSheet(page);
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await page.evaluate((doc) => {
+    type Insert = (req: { database: string; collection: string; document: unknown }) => Promise<unknown>;
+    const w = window as unknown as { go: { main: { CollectionBinding: { InsertDocument: Insert } } } };
+    return w.go.main.CollectionBinding.InsertDocument({ database: "types-db", collection: "typed", document: doc });
+  }, document);
+  await page.getByRole("button", { name: "Refresh documents" }).click();
+  await page.getByTestId("document-table").getByRole("row").nth(1).click();
+  await page.getByTestId("document-detail-sheet").getByRole("button", { name: "Edit" }).click();
+  await expect(sheet.locator("#document-edit-id")).toBeVisible();
+  return sheet;
+}
+
+/** Replaces the text of a field one key at a time, as a user does. */
+async function retype(field: Locator, text: string): Promise<void> {
+  await field.press("ControlOrMeta+a");
+  await field.pressSequentially(text);
+}
+
+function saveButton(sheet: Locator): Locator {
+  return sheet.getByRole("button", { name: "Save", exact: true });
+}
+
 function insertButton(sheet: Locator): Locator {
   return sheet.getByRole("button", { name: "Insert", exact: true });
 }
@@ -83,7 +117,7 @@ test.describe("Document field types", () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    await recordInserts(page);
+    await recordWrites(page);
   });
 
   test("a BIGINT field is sent as a number", async ({ page }) => {
@@ -154,6 +188,104 @@ test.describe("Document field types", () => {
     await insertButton(sheet).click();
     await expect(page.getByText("Document inserted").first()).toBeVisible();
     expect(await inserted(page)).toEqual([{ meta: { good: true } }]);
+  });
+
+  for (const wrong of ["1e", "1e400"]) {
+    test(`${wrong} in a DOUBLE field is refused on insert until it is corrected`, async ({ page }) => {
+      const sheet = await openInsertSheet(page);
+      const field = await addField(sheet, "price", "DOUBLE");
+      await retype(field, wrong);
+      await insertButton(sheet).click();
+
+      await expect(sheet.getByRole("alert")).toHaveText(NUMBER);
+      expect(await inserted(page)).toEqual([]);
+
+      await retype(field, "1e5");
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await insertButton(sheet).click();
+      await expect(page.getByText("Document inserted").first()).toBeVisible();
+      expect(await inserted(page)).toEqual([{ price: 100000 }]);
+    });
+  }
+
+  test("an emptied DOUBLE field is sent as the number 0", async ({ page }) => {
+    const sheet = await openInsertSheet(page);
+    const field = await addField(sheet, "price", "DOUBLE");
+    await field.fill("2.5");
+    await field.fill("");
+    await insertButton(sheet).click();
+
+    await expect(page.getByText("Document inserted").first()).toBeVisible();
+    expect(await inserted(page)).toEqual([{ price: 0 }]);
+  });
+
+  test("a DOUBLE the browser cannot read is refused on edit until it is corrected", async ({ page }) => {
+    const sheet = await openEditSheet(page, { price: 1.5 });
+    const field = sheet.locator("#field-price");
+    await retype(field, "2e");
+    await saveButton(sheet).click();
+
+    await expect(sheet.getByRole("alert")).toHaveText(NUMBER);
+    expect(await updated(page)).toEqual([]);
+
+    // The field was a DOUBLE when the sheet opened and stays one: the "2" on
+    // the way to "2.5" does not turn it into a whole-number field.
+    await retype(field, "2.5");
+    await expect(sheet.getByRole("alert")).toHaveCount(0);
+    await saveButton(sheet).click();
+    await expect.poll(() => updated(page)).toEqual([{ price: 2.5 }]);
+  });
+
+  const changedNumbers: { literal: string; text: string }[] = [
+    { literal: "9007199254740993", text: '{"id": 9007199254740993}' },
+    { literal: "-9007199254740993", text: '[{"deep": [1, -9007199254740993]}]' },
+    { literal: "1e400", text: '{"id": 1e400}' },
+    { literal: "-1e400", text: "-1e400" },
+  ];
+  for (const { literal, text } of changedNumbers) {
+    test(`a JSON field with ${text} is refused on insert, and names the number`, async ({ page }) => {
+      const sheet = await openInsertSheet(page);
+      const field = await addField(sheet, "meta", "JSON");
+      await field.fill(text);
+      await insertButton(sheet).click();
+
+      await expect(sheet.getByRole("alert")).toHaveText(
+        `The number ${literal} cannot be saved exactly. Write it as text, in quotes.`,
+      );
+      await expect(field).toHaveValue(text);
+      expect(await inserted(page)).toEqual([]);
+
+      await field.fill('{"id": "9007199254740993", "q": "a \\" 1e400", "n": 9007199254740991, "d": [0.1, -2.5e3]}');
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await insertButton(sheet).click();
+      await expect(page.getByText("Document inserted").first()).toBeVisible();
+      expect(await inserted(page)).toEqual([
+        { meta: { id: "9007199254740993", q: 'a " 1e400', n: 9007199254740991, d: [0.1, -2500] } },
+      ]);
+    });
+  }
+
+  test("a JSON number that would change is refused on edit until it is corrected", async ({ page }) => {
+    const sheet = await openEditSheet(page, { meta: { id: 1 } });
+    const field = sheet.locator("#field-meta");
+    await field.fill('{"id": 9007199254740993}');
+    await saveButton(sheet).click();
+
+    await expect(sheet.getByRole("alert")).toContainText("9007199254740993");
+    expect(await updated(page)).toEqual([]);
+
+    await field.fill('{"id": 2}');
+    await saveButton(sheet).click();
+    await expect.poll(() => updated(page)).toEqual([{ meta: { id: 2 } }]);
+  });
+
+  test("a stored JSON field that is not touched is saved as it was", async ({ page }) => {
+    // 1e20 is shown as a whole number the field would refuse if it were typed.
+    const meta = { big: 1e20, id: "9007199254740993", d: 0.1 };
+    const sheet = await openEditSheet(page, { meta, name: "Eve" });
+    await sheet.locator("#field-name").fill("Ada");
+    await saveButton(sheet).click();
+    await expect.poll(() => updated(page)).toEqual([{ meta, name: "Ada" }]);
   });
 
   test("removing the invalid field clears the block", async ({ page }) => {
