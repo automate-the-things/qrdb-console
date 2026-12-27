@@ -39,6 +39,9 @@
 
   let locks: LockInfo[] = $state([]);
   let selected: LockInfo | null = $state(null);
+  // The status said nobody holds the open lock; null in selected alone means
+  // it is still being read.
+  let selectedGone = $state(false);
   let filterPrefix = $state("");
   let autoRefresh = $state(false);
   let loading = $state(false);
@@ -140,11 +143,17 @@
   $effect(() => {
     const key = selectedKey;
     selected = null;
+    selectedGone = false;
     if (key === null) return;
     let live = true;
     client.lock.status(key).then(
       (info) => {
-        if (live) selected = info;
+        if (!live) return;
+        selected = info;
+        if (info !== null) return;
+        selectedGone = true;
+        // The list may still show the lock.
+        void loadLocks();
       },
       (err: unknown) => {
         if (!live) return;
@@ -279,6 +288,8 @@
       <dt class="text-lichen">Acquire count</dt>
       <dd class="text-bone">{selected.acquireCount}</dd>
     </dl>
+  {:else if selectedGone}
+    <p class="text-sm text-lichen">This lock is no longer held.</p>
   {:else}
     <p class="text-sm text-lichen">Reading the lock…</p>
   {/if}
