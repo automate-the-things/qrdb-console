@@ -24,7 +24,8 @@
   import { Button, ConfirmDialog, Field, Skeleton, StatusDot, TextInput, Toggle } from "../../components/ui/index.ts";
   import type { Tone } from "../../components/ui/index.ts";
   import { showToast } from "$stores/toast.svelte.ts";
-  import { removeDatabase, updateDatabase } from "$stores/database.svelte.ts";
+  import { connManagerStore } from "$stores/connection-manager.svelte.ts";
+  import { databaseStore, removeDatabase, updateDatabase } from "$stores/database.svelte.ts";
   import { fetchSqlCapabilities, protocolAbsence, SQL_UNREPORTED } from "../../lib/sqlCapabilities.ts";
   import DatabaseHoldersPanel from "../../components/DatabaseHoldersPanel.svelte";
   import DatabaseSettingsForms from "../../components/database/DatabaseSettingsForms.svelte";
@@ -52,6 +53,12 @@
   const targetValid = $derived(Number.isInteger(Number(targetReplicas)) && Number(targetReplicas) >= 1);
 
   const errMessage = (err: unknown, fallback: string): string => (err instanceof Error ? err.message : fallback);
+
+  /**
+   * Whether the shared list is still the one of the server a request went to:
+   * another server can have a database of the same name.
+   */
+  const listBelongsTo = (profileId: string): boolean => databaseStore.profileId === profileId;
 
   async function load(): Promise<void> {
     loading = true;
@@ -84,12 +91,15 @@
   async function drop(): Promise<void> {
     if (dropping) return;
     dropping = true;
+    // The page can be left, and another server chosen, before the answer.
+    const name = databaseName;
+    const profileId = connManagerStore.activeProfileId;
     try {
-      await client.database.drop(databaseName);
-      removeDatabase(databaseName);
-      showToast("success", `Database "${databaseName}" dropped`);
+      await client.database.drop(name);
+      if (listBelongsTo(profileId)) removeDatabase(name);
+      showToast("success", `Database "${name}" dropped`);
       confirmDrop = false;
-      onDropped(databaseName);
+      if (connManagerStore.activeProfileId === profileId) onDropped(name);
     } catch (err: unknown) {
       showToast("error", errMessage(err, "Failed to drop database"));
     } finally {
@@ -104,10 +114,11 @@
       postgresql: protocol === "postgresql" ? enabled : (db.protocol?.postgresql ?? false),
     };
     sqlUpdating = true;
+    const profileId = connManagerStore.activeProfileId;
     try {
       const next = await client.database.updateProtocol(db.name, updated);
       db = next;
-      updateDatabase(next);
+      if (listBelongsTo(profileId)) updateDatabase(next);
       showToast("success", `${protocol === "mysql" ? "MySQL" : "PostgreSQL"} ${enabled ? "enabled" : "disabled"}`);
     } catch (err: unknown) {
       showToast("error", errMessage(err, "Failed to update SQL config"));

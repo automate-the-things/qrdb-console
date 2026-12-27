@@ -24,7 +24,8 @@ import {
   injectError,
   type MockState,
 } from "./fixtures/wails-mock.ts";
-import type { Locator, Page } from "@playwright/test";
+import { webTest } from "./fixtures/web-mode-mock.ts";
+import type { Locator, Page, Route } from "@playwright/test";
 
 const LOAD_TIMEOUT = 10_000;
 
@@ -156,5 +157,108 @@ test.describe("Database state shared with the navigation and the workspace", () 
     await page.getByRole("tab", { name: "Settings", exact: true }).click();
     await refuseProtocolChange(page, page.getByTestId("db-protocol-mysql"));
     await refuseProtocolChange(page, page.getByTestId("db-protocol-postgresql"));
+  });
+});
+
+const SECOND = "https://second-server.test:9443";
+const UNPREFIXED = /^\/(health|healthz|livez|readyz|ready|version)$/;
+
+function answer(route: Route, body: unknown): Promise<void> {
+  return route.fulfill({
+    json: body,
+    headers: {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "*",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+    },
+  });
+}
+
+/**
+ * Two servers, each with a database "orders" that has no SQL protocol. A
+ * change of the first server's "orders" is held until `release`.
+ */
+async function serveTwoServers(page: Page, first: string): Promise<{ held: () => number; release: () => void }> {
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let held = 0;
+  const orders = { name: "orders", backend: "pebble", status: "open", protocol: { mysql: false, postgresql: false } };
+  await page.route(
+    (url) =>
+      (url.origin === first || url.origin === SECOND) &&
+      (/^\/(v1|kv)\//.test(url.pathname) || UNPREFIXED.test(url.pathname)),
+    async (route) => {
+      const url = new URL(route.request().url());
+      const method = route.request().method();
+      let body: unknown = { sealed: false, initialized: true };
+      if (url.pathname.includes("credentials")) body = { names: [], strategy: "manual" };
+      if (url.pathname.includes("health")) body = { status: "ok" };
+      if (url.pathname.includes("/kv/scan")) body = { kvs: [], more: false };
+      if (url.pathname.includes("/kv/revision")) body = { revision: 1 };
+      if (url.pathname.endsWith("/databases/list")) body = { databases: [orders] };
+      if (url.pathname.endsWith("/databases/orders")) body = orders;
+      if (url.pathname.endsWith("/databases/orders/protocol"))
+        body = { ...orders, protocol: { mysql: true, postgresql: false } };
+      if (url.origin === first && (method === "DELETE" || method === "PATCH")) {
+        held += 1;
+        await gate;
+      }
+      await answer(route, body);
+    },
+  );
+  const profile = (id: string, name: string, address: string, builtin: boolean): Record<string, unknown> => ({
+    id,
+    name,
+    type: "external",
+    external: { transport: "rest", address },
+    builtin,
+    createdAt: "2026-01-01T00:00:00Z",
+  });
+  await page.addInitScript((profiles) => {
+    localStorage.setItem("qrdb:profiles:v1", profiles);
+    localStorage.setItem("qrdb:active-profile:v1", "self");
+  }, JSON.stringify([profile("self", "This Server", first, true), profile("second", "Second", SECOND, false)]));
+  return { held: () => held, release };
+}
+
+/** Leaves the open database page and makes the second server the active one. */
+async function switchToSecond(page: Page): Promise<void> {
+  // The browser's Back: it works while a busy confirm dialog covers the page.
+  await page.goBack();
+  await expect(page.getByTestId("database-detail")).toHaveCount(0);
+  await page.locator("aside").getByText("Second", { exact: true }).first().click();
+  await expect(page.locator(".breadcrumbs").getByText("Second")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(railEntry(page, "orders")).toBeVisible({ timeout: LOAD_TIMEOUT });
+}
+
+webTest.describe("A late answer after a switch to another server", () => {
+  webTest("a drop leaves the other server's database of the same name alone", async ({ page, baseURL }) => {
+    const change = await serveTwoServers(page, new URL(baseURL ?? "http://127.0.0.1:5173").origin);
+    await openApp(page);
+    await openDetail(page, "orders");
+    await drop(page);
+    await expect.poll(change.held).toBe(1);
+    await switchToSecond(page);
+    await openDetail(page, "orders");
+    change.release();
+
+    await expect(page.getByText('Database "orders" dropped')).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(railEntry(page, "orders")).toBeVisible();
+    await expect(page.getByTestId("database-info")).toBeVisible();
+  });
+
+  webTest("a protocol change leaves the other server's database of the same name alone", async ({ page, baseURL }) => {
+    const change = await serveTwoServers(page, new URL(baseURL ?? "http://127.0.0.1:5173").origin);
+    await openApp(page);
+    await openDetail(page, "orders");
+    await page.getByTestId("database-sql-mysql").click();
+    await expect.poll(change.held).toBe(1);
+    await switchToSecond(page);
+    await openWorkspace(page, "orders");
+    change.release();
+
+    await expect(page.getByText("MySQL enabled")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByRole("tab", { name: "Data", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "SQL browser" })).toHaveCount(0);
   });
 });
