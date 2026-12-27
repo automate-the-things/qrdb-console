@@ -36,6 +36,10 @@
     (client as unknown as Record<string, unknown>).collection as CollectionClient | undefined,
   );
 
+  // The index calls carry no database of their own, so they need the client
+  // of the open one; document calls name it in each request.
+  const indexClient = $derived(client.databaseScoped(database.name));
+
   let collections: CollectionInfo[] = $state([]);
   let loading = $state(false);
   let selected: CollectionInfo | null = $state(null);
@@ -69,10 +73,11 @@
       if (selected !== null) selected = list.find((c) => c.name === selected?.name) ?? null;
       selectFromSheet(routerStore.sheet);
     } catch (err: unknown) {
+      if (db !== database.name) return;
       showToast("error", errText(err));
       collections = [];
     } finally {
-      loading = false;
+      if (db === database.name) loading = false;
     }
   }
 
@@ -247,7 +252,7 @@
                   />
                 {:else if value === "indexes"}
                   <CollectionIndexesSection
-                    {client}
+                    client={indexClient}
                     database={database.name}
                     collection={selected!.name}
                     bind:count={indexCount}
