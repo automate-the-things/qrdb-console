@@ -239,6 +239,8 @@ test.describe("Document field types", () => {
   const changedNumbers: { literal: string; text: string }[] = [
     { literal: "9007199254740993", text: '{"id": 9007199254740993}' },
     { literal: "-9007199254740993", text: '[{"deep": [1, -9007199254740993]}]' },
+    { literal: "9007199254740993.0", text: '{"id": 9007199254740993.0}' },
+    { literal: "9.007199254740993e15", text: '{"id": 9.007199254740993e15}' },
     { literal: "1e400", text: '{"id": 1e400}' },
     { literal: "-1e400", text: "-1e400" },
   ];
@@ -265,19 +267,23 @@ test.describe("Document field types", () => {
     });
   }
 
-  test("a JSON number that would change is refused on edit until it is corrected", async ({ page }) => {
-    const sheet = await openEditSheet(page, { meta: { id: 1 } });
-    const field = sheet.locator("#field-meta");
-    await field.fill('{"id": 9007199254740993}');
-    await saveButton(sheet).click();
+  for (const literal of ["9007199254740993", "9007199254740993.0", "9.007199254740993e15"]) {
+    test(`the JSON number ${literal} is refused on edit until it is corrected`, async ({ page }) => {
+      const sheet = await openEditSheet(page, { meta: { id: 1 } });
+      const field = sheet.locator("#field-meta");
+      await field.fill(`{"id": ${literal}}`);
+      await saveButton(sheet).click();
 
-    await expect(sheet.getByRole("alert")).toContainText("9007199254740993");
-    expect(await updated(page)).toEqual([]);
+      await expect(sheet.getByRole("alert")).toHaveText(
+        `The number ${literal} cannot be saved exactly. Write it as text, in quotes.`,
+      );
+      expect(await updated(page)).toEqual([]);
 
-    await field.fill('{"id": 2}');
-    await saveButton(sheet).click();
-    await expect.poll(() => updated(page)).toEqual([{ meta: { id: 2 } }]);
-  });
+      await field.fill('{"id": 2}');
+      await saveButton(sheet).click();
+      await expect.poll(() => updated(page)).toEqual([{ meta: { id: 2 } }]);
+    });
+  }
 
   test("a stored JSON field that is not touched is saved as it was", async ({ page }) => {
     // 1e20 is shown as a whole number the field would refuse if it were typed.
