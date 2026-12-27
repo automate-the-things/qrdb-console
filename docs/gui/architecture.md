@@ -57,7 +57,7 @@ described in [../desktop-gui/](../desktop-gui/architecture.md).
 |---|---|---|
 | `loading` | the client is being created | spinner |
 | `init` | browser; the server is sealed and not initialized | `ServerInitWizard` |
-| `unseal` | browser; the server is sealed and initialized | passphrase prompt, or how many Shamir share holders are needed |
+| `unseal` | browser; the server is sealed and initialized | passphrase prompt, or how many Shamir share holders are needed; with no strategy reported, the prompt and the holder instructions both |
 | `held` | browser; the node is unsealed but held by a cluster seal | the Seal Manager alone |
 | `unauthenticated` | browser; the server that served the page answers the seal status with 401 | invitation redemption and retry |
 | `app` | profiles are loaded | the shell, `MainApp` |
@@ -74,8 +74,8 @@ described in [../desktop-gui/](../desktop-gui/architecture.md).
 - When a saved external server is down, the shell still loads, so the user can
   pick another one. When the page's own server fails, the state is `error`.
 - Shamir share holders submit their shares with the `qrdb` CLI; no screen does
-  it. The unseal screen does not poll; **Check again** reads the seal status
-  again.
+  it. The unseal screen reads the seal status every 5 seconds and continues by
+  itself once the server is unsealed; **Check again** reads it at once.
 
 ## Setup wizards
 
