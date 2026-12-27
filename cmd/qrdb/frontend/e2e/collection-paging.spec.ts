@@ -81,6 +81,28 @@ async function serveCollections(page: Page, sizes: Record<string, number>): Prom
   return server;
 }
 
+/**
+ * Records in the page that it has handled an answer whose URL holds urlPart.
+ * The task set once the body is read runs after everything the page does with
+ * that body, its render included: all of that is promise continuations, which
+ * the browser finishes before the next task. Call it before page.goto.
+ */
+async function trackHandled(page: Page, urlPart: string): Promise<() => Promise<boolean>> {
+  await page.addInitScript((part: string) => {
+    const mark = (r: Response): void => {
+      if (r.url.includes(part)) setTimeout(() => (document.documentElement.dataset["answerHandled"] = part), 0);
+    };
+    const { json: readJSON, text: readText } = Response.prototype;
+    Response.prototype.json = function (this: Response): Promise<unknown> {
+      return readJSON.call(this).finally(() => mark(this));
+    };
+    Response.prototype.text = function (this: Response): Promise<string> {
+      return readText.call(this).finally(() => mark(this));
+    };
+  }, urlPart);
+  return () => page.evaluate((part: string) => document.documentElement.dataset["answerHandled"] === part, urlPart);
+}
+
 async function openCollection(page: Page, name: string): Promise<Locator> {
   await page.getByTestId("collection-list").getByRole("button", { name: new RegExp(`^${name} `) }).click();
   const detail = page.getByTestId("collection-detail");
@@ -169,15 +191,16 @@ test.describe("Collection document paging", () => {
     const server = await serveCollections(page, { slow: 130, small: 3 });
     let release = (): void => {};
     server.hold = { collection: "slow", released: new Promise<void>((resolve) => (release = resolve)) };
+    const lateHandled = await trackHandled(page, "/orders/slow/documents");
     await page.goto("/#/db/orders/collections");
     const detail = await openCollection(page, "slow");
     await openCollection(page, "small");
     await expect(detail.getByText("3 documents", { exact: true })).toBeVisible();
     await detail.getByRole("checkbox", { name: "Select small-001" }).check();
 
-    const late = page.waitForResponse((r) => r.url().includes("/orders/slow/documents"));
+    expect(await lateHandled()).toBe(false);
     release();
-    await (await late).finished();
+    await expect.poll(lateHandled).toBe(true);
 
     await expect(detail.getByText("1 selected", { exact: true })).toBeVisible();
     await expect(detail.getByText("3 documents", { exact: true })).toBeVisible();
