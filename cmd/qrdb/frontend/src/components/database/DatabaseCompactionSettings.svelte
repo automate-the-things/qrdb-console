@@ -15,12 +15,15 @@
   DatabaseCompactionSettings.svelte
   =================================
   A database's scheduled compaction: off, keep the last N revisions, or keep
-  the history newer than a period.
+  the history newer than a period. The policy is read from the server when
+  the section opens: the database list does not carry it. Save is refused
+  until it was read, so it never replaces a policy the user has not seen.
 -->
 <script lang="ts">
   import type { Client, CompactionMode, DatabaseCompactionConfig, DatabaseInfo } from "@qrdb/sdk";
+  import { untrack } from "svelte";
   import { showToast } from "../../stores/toast.svelte.ts";
-  import { Field, Select, TextInput } from "../ui/index.ts";
+  import { Button, Field, Select, TextInput } from "../ui/index.ts";
   import type { Option } from "../ui/index.ts";
   import SettingsSection from "./SettingsSection.svelte";
   import { durationSeconds, errorMessage, intOf, isIntAtLeast, type Outcome } from "./settings-validation.ts";
@@ -47,19 +50,59 @@
   let saving = $state(false);
   let outcome: Outcome = $state(null);
 
-  let loadedFor: string | null = null;
-  $effect(() => {
-    if (database.name !== loadedFor) {
-      loadedFor = database.name;
-      mode = database.compaction?.mode ?? "off";
-      const keep = database.compaction?.retainRevisions;
-      revisions = keep === undefined ? "" : String(keep);
-      period = database.compaction?.retainPeriod ?? "";
-      outcome = null;
+  let reading = $state(true);
+  // Why the policy could not be read; "" once a read succeeds.
+  let readError = $state("");
+  let locked = $derived(reading || readError !== "" || saving);
+
+  // Numbers the reads: an answer that is not the latest read's is for a
+  // database that is no longer open, or was overtaken by a Reload.
+  let latestRead = 0;
+
+  function fill(policy: DatabaseCompactionConfig | undefined): void {
+    mode = policy?.mode ?? "off";
+    const keep = policy?.retainRevisions;
+    revisions = keep === undefined ? "" : String(keep);
+    period = policy?.retainPeriod ?? "";
+  }
+
+  async function load(from: Client, name: string): Promise<void> {
+    const read = ++latestRead;
+    reading = true;
+    readError = "";
+    outcome = null;
+    fill(undefined);
+    try {
+      const db = await from.database.get(name);
+      if (read !== latestRead) return;
+      if (db.compactionUnavailable) {
+        readError = "The current policy could not be read. Reload to try again.";
+      } else {
+        fill(db.compaction);
+      }
+    } catch (err: unknown) {
+      if (read !== latestRead) return;
+      readError = `The current policy could not be read: ${errorMessage(err, "the request failed")}`;
     }
+    reading = false;
+  }
+
+  // Derived, so that a new object for the same database (a save, a list
+  // refresh) does not read again and discard what the user is editing.
+  let openClient = $derived(client);
+  let openName = $derived(database.name);
+  $effect(() => {
+    const from = openClient;
+    const name = openName;
+    untrack(() => void load(from, name));
+    return () => {
+      latestRead++;
+    };
   });
 
   let error = $derived.by((): string => {
+    if (reading) return "Reading the current policy.";
+    if (readError !== "") return readError;
     if (mode === "revision" && !isIntAtLeast(revisions, 1)) {
       return "Revisions to keep must be a whole number of at least 1.";
     }
@@ -107,27 +150,25 @@
   {outcome}
   onsave={save}
 >
-  {#if database.compactionUnavailable}
-    <p class="text-xs text-brass">Compaction is unavailable on this database's state machine.</p>
-  {/if}
   <div class="flex flex-wrap items-end gap-3">
     <div class="w-48">
       <Field label="Mode">
-        {#snippet control(a)}<Select {...a} size="sm" options={MODES} bind:value={mode} disabled={saving} />{/snippet}
+        {#snippet control(a)}<Select {...a} size="sm" options={MODES} bind:value={mode} disabled={locked} />{/snippet}
       </Field>
     </div>
     {#if mode === "revision"}
       <div class="w-40">
         <Field label="Revisions to keep">
-          {#snippet control(a)}<TextInput {...a} size="sm" type="number" min="1" mono bind:value={revisions} disabled={saving} />{/snippet}
+          {#snippet control(a)}<TextInput {...a} size="sm" type="number" min="1" mono bind:value={revisions} disabled={locked} />{/snippet}
         </Field>
       </div>
     {:else if mode === "period"}
       <div class="w-40">
         <Field label="Retention period">
-          {#snippet control(a)}<TextInput {...a} size="sm" mono placeholder="24h" bind:value={period} disabled={saving} />{/snippet}
+          {#snippet control(a)}<TextInput {...a} size="sm" mono placeholder="24h" bind:value={period} disabled={locked} />{/snippet}
         </Field>
       </div>
     {/if}
+    <Button variant="ghost" size="sm" busy={reading} disabled={saving} onclick={() => void load(client, database.name)}>Reload</Button>
   </div>
 </SettingsSection>
