@@ -13,13 +13,18 @@
      Contact licensing@automatethethings.com for commercial licensing options.
 -->
 <script lang="ts" module>
-  /** Reports whether err is the server's 501 Not Implemented answer. */
+  import { errorStatus } from "../../lib/embeddingService.ts";
+
+  /**
+   * Reports whether err is the server's 501 Not Implemented answer. The status
+   * an error carries decides; only an error without one is judged by its text,
+   * and a bare 501 in that text (a revision, a name) is no such answer.
+   */
   function isNotImplemented(err: unknown): boolean {
-    if (typeof err !== "object" || err === null) return false;
-    const e = err as { statusCode?: unknown; status?: unknown; message?: unknown };
-    if (e.statusCode === 501 || e.status === 501) return true;
-    const msg = typeof e.message === "string" ? e.message : "";
-    return /\b501\b|not implemented|unimplemented/i.test(msg);
+    const status = errorStatus(err);
+    if (status !== 0) return status === 501;
+    const text = err instanceof Error ? err.message : String(err);
+    return /\b(not implemented|unimplemented)\b/i.test(text);
   }
 </script>
 

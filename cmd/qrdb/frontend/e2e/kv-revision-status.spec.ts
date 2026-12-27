@@ -17,6 +17,7 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect, secondLaunchEmbeddedState, injectError, clearError } from "./fixtures/wails-mock.ts";
+import { webTest } from "./fixtures/web-mode-mock.ts";
 
 const LOAD_TIMEOUT = 10_000;
 const CURRENT_REVISION = "MVCCBinding.CurrentRevision";
@@ -98,6 +99,23 @@ test.describe("KV Explorer revision status", () => {
     await expect(line).toHaveText(/^\s*Current revision:\s*0\s*$/);
   });
 
+  for (const message of [
+    // No status, and a number that is no status.
+    "failed to read revision 501",
+    // A stated status decides, whatever the rest of the text says.
+    "transport: request GET /kv/revision failed (status 500): value codec not implemented",
+  ]) {
+    test(`"${message}" is a fault, not a store without revisions`, async ({ page }) => {
+      await page.goto("/");
+      await injectError(page, CURRENT_REVISION, message);
+      await openDatabase(page, "kv-mvcc");
+      const line = page.getByTestId("kv-current-revision");
+      await expect(line).toContainText(message, { timeout: LOAD_TIMEOUT });
+      await expect(page.getByTestId("kv-revisions-unavailable")).toHaveCount(0);
+      for (const control of historyControls(page)) await expect(control).toBeEnabled();
+    });
+  }
+
   test("a fault of one database is not shown for the next", async ({ page }) => {
     await page.goto("/");
     await injectError(page, CURRENT_REVISION, "permission denied");
@@ -115,5 +133,49 @@ test.describe("KV Explorer revision status", () => {
     await expect(line).toHaveText(/could not be read/);
     await openDatabase(page, "kv-plain");
     await expect(line).toHaveText(/^\s*Current revision:\s*—\s*$/);
+  });
+});
+
+webTest.describe("KV Explorer revision status over REST", () => {
+  webTest.use({
+    webMockState: {
+      sealStatus: {
+        sealed: false,
+        initialized: true,
+        strategy: "passphrase",
+        hardware_backed: false,
+        initialized_at: "2026-01-01T00:00:00Z",
+      },
+      databases: [{ name: "ledger", backend: "pebble", status: "open" }],
+    },
+  });
+
+  webTest("a 500 whose message holds 501 is a fault, and the next read is still made", async ({ page }) => {
+    let healthy = false;
+    let reads = 0;
+    await page.route(/\/kv(\/|\?|$)/, (route) => {
+      void route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ kvs: [], count: 0 }) });
+    });
+    await page.route(/\/kv\/revision(\?|$)/, (route) => {
+      reads += 1;
+      void route.fulfill({
+        status: healthy ? 200 : 500,
+        contentType: "application/json",
+        body: JSON.stringify(healthy ? { revision: 502 } : { error: "failed to read revision 501" }),
+      });
+    });
+    await page.goto("/");
+    await openDatabase(page, "ledger");
+
+    const line = page.getByTestId("kv-current-revision");
+    await expect(line).toHaveText(/could not be read.*failed to read revision 501/, { timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("kv-revisions-unavailable")).toHaveCount(0);
+    for (const control of historyControls(page)) await expect(control).toBeEnabled();
+
+    healthy = true;
+    const before = reads;
+    await page.getByRole("button", { name: "Refresh" }).first().click();
+    await expect(line).toHaveText(/^\s*Current revision:\s*502\s*$/);
+    expect(reads).toBeGreaterThan(before);
   });
 });
