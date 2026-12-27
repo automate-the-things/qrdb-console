@@ -191,15 +191,44 @@ test.describe("SQL offered by what the server was built with", () => {
     await expect(main).toContainText(NO_POSTGRESQL);
   });
 
-  test("wizard: a choice made before the answer can be taken back", async ({ page }) => {
+  test("wizard: a choice the server turns out not to serve is cleared, and the create does not ask for it", async ({
+    page,
+  }) => {
+    await captureDatabaseCreates(page);
+    await openApp(page);
+    await serveCapabilities(page, { sql: true, mysql: false, postgresql: true }, true);
+    await openWizardProtocols(page);
+    const main = page.locator("main");
+    const mysql = main.getByRole("checkbox", { name: /MySQL/ });
+    const postgresql = main.getByRole("checkbox", { name: /PostgreSQL/ });
+    await mysql.check();
+    await postgresql.check();
+    await releaseCapabilities(page);
+    await expect(main).toContainText(NO_MYSQL);
+
+    // Nothing is unticked here: the answer alone has to clear the choice.
+    const next = page.getByRole("button", { name: "Next" });
+    await next.click();
+    await expect(page.getByRole("heading", { name: "Database Encryption Barrier" })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await next.click();
+    await main.getByRole("button", { name: "Create Database" }).click();
+    await expect.poll(async () => (await capturedDatabaseCreates(page)).length).toBe(1);
+    const [create] = await capturedDatabaseCreates(page);
+    expect(create.protocol).toMatchObject({ mysql: false, postgresql: true });
+  });
+
+  test("wizard: clearing a choice is announced, and only for what was ticked", async ({ page }) => {
     await openApp(page);
     await serveCapabilities(page, NONE, true);
     await openWizardProtocols(page);
-    const mysql = page.locator("main").getByRole("checkbox", { name: /MySQL/ });
+    const main = page.locator("main");
+    const mysql = main.getByRole("checkbox", { name: /MySQL/ });
     await mysql.check();
     await releaseCapabilities(page);
-    await expect(page.locator("main")).toContainText(NO_MYSQL);
-    await mysql.uncheck();
+    await expect(main.getByTestId("db-wizard-sql-cleared")).toHaveText(
+      "MySQL was cleared: this server does not support it.",
+    );
+    await expect(mysql).not.toBeChecked();
     await expect(mysql).toBeDisabled();
   });
 

@@ -40,6 +40,20 @@
   let capabilitiesError = $state("");
   // The same answer's SQL flags; a refused call restricts neither protocol.
   let sqlCaps = $state.raw(SQL_UNREPORTED);
+  // Protocols ticked before the answer that the server turned out not to serve.
+  let cleared: string[] = $state([]);
+
+  /** Unticks what the server does not serve, and records it for the notice. */
+  function clearUnsupported(): void {
+    if (sqlMySQL && sqlCaps.mysql === false) {
+      sqlMySQL = false;
+      cleared.push("MySQL");
+    }
+    if (sqlPostgreSQL && sqlCaps.postgresql === false) {
+      sqlPostgreSQL = false;
+      cleared.push("PostgreSQL");
+    }
+  }
 
   onMount(() => {
     client.admin
@@ -47,6 +61,7 @@
       .then((caps) => {
         etcdCompiled = caps.etcd === true;
         sqlCaps = sqlCapabilities(caps);
+        clearUnsupported();
       })
       .catch((err: unknown) => {
         capabilitiesError = errorMessage(err, "the capabilities call failed");
@@ -88,13 +103,21 @@
         database drivers. This is optional and can be changed later.
       </p>
 
+      <div role="status">
+        {#if cleared.length > 0}
+          <p class="text-warning mb-4 text-sm" data-testid="db-wizard-sql-cleared">
+            {cleared.join(" and ")} {cleared.length > 1 ? "were" : "was"} cleared: this server does not support {cleared.length > 1 ? "them" : "it"}.
+          </p>
+        {/if}
+      </div>
+
       <div class="flex flex-col gap-4">
         <label class="flex items-center gap-4 cursor-pointer">
           <input
             type="checkbox"
             class="checkbox checkbox-primary"
             bind:checked={sqlMySQL}
-            disabled={sqlCaps.mysql === false && !sqlMySQL}
+            disabled={sqlCaps.mysql === false}
           />
           <div>
             <span class="font-semibold">MySQL</span>
@@ -113,7 +136,7 @@
             type="checkbox"
             class="checkbox checkbox-primary"
             bind:checked={sqlPostgreSQL}
-            disabled={sqlCaps.postgresql === false && !sqlPostgreSQL}
+            disabled={sqlCaps.postgresql === false}
           />
           <div>
             <span class="font-semibold">PostgreSQL</span>
