@@ -185,6 +185,16 @@ test.describe("Vector exact input (web mode)", () => {
     expect(sent[0]?.body).toContain('"vector":[0.1,-2,0.3]');
   });
 
+  test("search by ID sends the ID without its surrounding spaces", async ({ page }) => {
+    const sent = await openVectors(page);
+    await openSearch(page);
+    await page.getByRole("radio", { name: "By ID" }).click();
+    await page.getByTestId("vector-search-id").fill(" 7 ");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect.poll(() => sent.map((s) => s.path)).toEqual(["/vector/search/by-id"]);
+    expect(sent[0]?.body).toMatch(/"id":7[,}]/);
+  });
+
   test("the batch sheet's sample is accepted unedited", async ({ page }) => {
     const sent = await openVectors(page);
     await page.getByRole("button", { name: "Batch upsert" }).click();
