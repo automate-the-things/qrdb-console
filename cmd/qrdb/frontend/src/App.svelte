@@ -26,7 +26,8 @@
   import ToastContainer from "./components/ToastContainer.svelte";
   import { showToast } from "./stores/toast.svelte.ts";
   import { initTheme } from "./stores/theme.svelte.ts";
-  import { loadProfiles, webStartupTarget } from "./stores/connection-manager.svelte.ts";
+  import { loadProfiles, webStartupServer } from "./stores/connection-manager.svelte.ts";
+  import type { WebServer } from "./stores/connection-manager.svelte.ts";
 
   // ---------------------------------------------------------------------------
   // App state machine
@@ -56,6 +57,11 @@
   let appState: AppState = $state("loading");
   let client: Client | null = $state(null);
   let errorMessage: string = $state("");
+  /**
+   * Web mode: the server this page was opened for. Every later start of the
+   * app stays with it, whichever server another page makes active meanwhile.
+   */
+  let server: WebServer | null = null;
   /** Whether the redeem-an-invitation modal is open (unauthenticated state). */
   let showRedeem: boolean = $state(false);
 
@@ -92,6 +98,21 @@
   // Initialization
   // ---------------------------------------------------------------------------
 
+  /**
+   * Picks the server a start works with: the page's own while it is saved. A
+   * page that has to take a different one drops the passphrase typed for the
+   * old server, and its error, first.
+   */
+  function pickServer(): WebServer {
+    const next = webStartupServer(server?.profileId);
+    if (next.profileId !== server?.profileId || next.target !== server.target) {
+      unsealShare = "";
+      unsealError = "";
+    }
+    server = next;
+    return next;
+  }
+
   async function initialize(): Promise<void> {
     try {
       console.debug("[App] initialize: loading");
@@ -107,9 +128,10 @@
       // loading profiles so that the connection state probe in loadProfiles
       // can reach the server.
       if (!isDesktop()) {
-        // The saved active profile's server (page origin for the built-in
-        // profile): the label and the REST target never disagree on reload.
-        const origin = webStartupTarget();
+        // The page's server, at first the saved active profile's (page origin
+        // for the built-in profile): the label and the REST target never
+        // disagree on reload.
+        const origin = pickServer().target;
         try {
           console.debug("[App] initialize: connecting REST client to", origin);
           await sdk.connection.connect(origin);
@@ -169,7 +191,7 @@
       // Both desktop and web modes load profiles then render the app shell.
       // MainApp handles empty profile state, connection errors, and seal flows.
       console.debug("[App] initialize: loading connection profiles");
-      await loadProfiles(sdk);
+      await loadProfiles(sdk, server?.profileId);
 
       console.debug("[App] initialize: transition to app");
       appState = "app";
@@ -287,7 +309,7 @@
     try {
       return !(await sdk.seal.status()).sealed;
     } catch (err: unknown) {
-      return isClusterHeldError(err) || isSignInRefusal(err, webStartupTarget()) || isStatusForbidden(err);
+      return isClusterHeldError(err) || isSignInRefusal(err, server?.target ?? "") || isStatusForbidden(err);
     }
   }
 

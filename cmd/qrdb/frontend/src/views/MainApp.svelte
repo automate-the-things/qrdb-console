@@ -384,7 +384,7 @@
 
   async function handleAddServerComplete(state: ConnectionState): Promise<void> {
     showAddServerModal = false;
-    await loadProfiles(client);
+    await loadProfiles(client, connManagerStore.activeProfileId);
     if (state.status === 'connected') {
       await loadDatabases();
       await loadMetadata();
