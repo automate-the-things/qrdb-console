@@ -178,3 +178,112 @@ test.describe("Tenant barrier init over REST - authentication off", () => {
     await expect(sheet).toBeVisible();
   });
 });
+
+test.describe("Tenant unseal sheet over REST", () => {
+  const sealed = (tenant: string): Record<string, unknown> => ({
+    tenant_id: tenant,
+    sealed: true,
+    initialized: true,
+    strategy: "passphrase",
+    hardware_backed: false,
+  });
+
+  test("a failed status read shows its error and Check again, not a passphrase form", async ({ page }) => {
+    let isAvailable = false;
+    await installTenants(page);
+    await page.route(`**/v1/tenants/${TENANT}/barrier/status`, (route) =>
+      isAvailable ? json(route, 200, sealed(TENANT)) : json(route, 503, { error: "unavailable" }),
+    );
+    await page.goto(`/#/access/tenants?sheet=unseal-${TENANT}`);
+
+    const alert = page.getByTestId("tenant-unseal-status-error");
+    await expect(alert).toContainText("unavailable", { timeout: LOAD_TIMEOUT });
+    await expect(page.locator(".toast .alert")).toHaveCount(0, { timeout: LOAD_TIMEOUT });
+    await expect(alert).toBeVisible();
+    await expect(page.getByTestId("tenant-unseal-passphrase")).toHaveCount(0);
+
+    isAvailable = true;
+    await page.getByTestId("tenant-unseal-sheet").getByRole("button", { name: "Check again" }).click();
+    await expect(page.getByTestId("tenant-unseal-passphrase")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(alert).toHaveCount(0);
+  });
+
+  test("a failed read after a failed unseal keeps the form and shows the error", async ({ page }) => {
+    let isAvailable = true;
+    await installTenants(page);
+    await page.route(`**/v1/tenants/${TENANT}/barrier/status`, (route) =>
+      isAvailable ? json(route, 200, sealed(TENANT)) : json(route, 503, { error: "status unavailable" }),
+    );
+    await page.route(`**/v1/tenants/${TENANT}/barrier/unseal`, (route) => {
+      isAvailable = false;
+      return json(route, 403, { error: "invalid credentials" });
+    });
+    await page.goto(`/#/access/tenants?sheet=unseal-${TENANT}`);
+    await page.getByTestId("tenant-unseal-passphrase").fill("wrong");
+    await page.getByTestId("tenant-unseal-submit").click();
+
+    await expect(page.getByTestId("tenant-unseal-status-error")).toContainText("status unavailable", {
+      timeout: LOAD_TIMEOUT,
+    });
+    await expect(page.getByTestId("tenant-unseal-passphrase")).toBeVisible();
+  });
+
+  test("a late status answer for one tenant shows no form for another", async ({ page }) => {
+    const first = hold();
+    const second = hold();
+    let reads = 0;
+    await installTenants(page);
+    for (const [tenant, held] of [[TENANT, first], [OTHER, second]] as const) {
+      await page.route(`**/v1/tenants/${tenant}/barrier/status`, async (route) => {
+        reads += 1;
+        await held.released;
+        await json(route, 200, sealed(tenant));
+      });
+    }
+    await page.goto(`/#/access/tenants?sheet=unseal-${TENANT}`);
+    await expect.poll(() => reads).toBe(1);
+    await showSheet(page, `unseal-${OTHER}`);
+    await expect.poll(() => reads).toBe(2);
+
+    const answered = page.waitForResponse((r) => r.url().includes(`/${TENANT}/barrier/status`));
+    first.release();
+    await (await answered).finished();
+    const sheet = page.getByTestId("tenant-unseal-sheet");
+    // The read for the shown tenant is still out: the sheet waits for it.
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    await expect(sheet.getByRole("status")).toContainText("Reading the barrier status");
+    await expect(page.getByTestId("tenant-unseal-passphrase")).toHaveCount(0);
+
+    second.release();
+    await expect(page.getByTestId("tenant-unseal-passphrase")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  });
+
+  test("a late unseal of one tenant leaves another tenant's sheet open", async ({ page }) => {
+    const held = hold();
+    let unseals = 0;
+    await installTenants(page);
+    await page.route("**/v1/tenants/*/barrier/status", (route) =>
+      json(route, 200, sealed(route.request().url().includes(OTHER) ? OTHER : TENANT)),
+    );
+    await page.route(`**/v1/tenants/${TENANT}/barrier/unseal`, async (route) => {
+      unseals += 1;
+      await held.released;
+      await json(route, 200, { ...sealed(TENANT), sealed: false });
+    });
+    await page.goto(`/#/access/tenants?sheet=unseal-${TENANT}`);
+    await page.getByTestId("tenant-unseal-passphrase").fill(PASSPHRASE);
+    await page.getByTestId("tenant-unseal-submit").click();
+    await expect.poll(() => unseals).toBe(1);
+    await showSheet(page, `unseal-${OTHER}`);
+    const sheet = page.getByTestId("tenant-unseal-sheet");
+    await expect(sheet.getByRole("heading", { name: `Unseal Barrier — ${OTHER}` })).toBeVisible();
+    await page.getByTestId("tenant-unseal-passphrase").fill("other-passphrase");
+
+    held.release();
+    await expect(page.locator(".toast .alert")).toContainText(`Tenant "${TENANT}" barrier unsealed`, {
+      timeout: LOAD_TIMEOUT,
+    });
+    await expect(sheet).toBeVisible();
+    await expect(page.getByTestId("tenant-unseal-passphrase")).toHaveValue("other-passphrase");
+  });
+});
