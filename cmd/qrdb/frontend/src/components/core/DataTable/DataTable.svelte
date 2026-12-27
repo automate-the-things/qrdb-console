@@ -106,7 +106,10 @@
   let activeFilterColumnId = $state<string | null>(null);
   let filterAnchorRect = $state<DOMRect | undefined>(undefined);
   let focusedRowIndex = $state<number | null>(null);
-  let lastShiftClickIndex = $state<number | null>(null);
+  /** Where a shift range starts, as a position in the whole filtered and sorted view. */
+  let rangeStart: number | null = null;
+  /** Whether Shift was held in the latest click; a checkbox's change event does not say. */
+  let shiftHeld = false;
 
   // ---------------------------------------------------------------------------
   // Derived
@@ -199,6 +202,7 @@
 
   /** Tells the parent which rows are selected now. */
   function emitSelectionChange(): void {
+    if (!table.hasSelection) rangeStart = null;
     onselectionchange?.({
       selectedRows: table.selectedRows,
       selectedData: table.sortedData.filter((_, index) => table.selectedRows.has(index)),
@@ -288,6 +292,13 @@
     filterAnchorRect = undefined;
   }
 
+  /** The position in the whole filtered and sorted view of a row on screen. */
+  function viewPosition(visibleIndex: number): number {
+    return virtualScroll !== undefined
+      ? table.virtualScroll.startIndex + visibleIndex
+      : (table.pagination.page - 1) * table.pagination.pageSize + visibleIndex;
+  }
+
   /** Handles row click. */
   function handleRowClick(index: number, event: MouseEvent): void {
     const row = table.visibleData[index];
@@ -295,21 +306,12 @@
 
     // Handle selection
     if (selectable && selectionMode !== "none") {
-      if (event.shiftKey && selectionMode === "multiple" && lastShiftClickIndex !== null) {
-        // Range selection
-        const absoluteStart = virtualScroll !== undefined
-          ? table.virtualScroll.startIndex + lastShiftClickIndex
-          : (table.pagination.page - 1) * table.pagination.pageSize + lastShiftClickIndex;
-        const absoluteEnd = virtualScroll !== undefined
-          ? table.virtualScroll.startIndex + index
-          : (table.pagination.page - 1) * table.pagination.pageSize + index;
-        table.selectRange(absoluteStart, absoluteEnd);
+      const position = viewPosition(index);
+      if (event.shiftKey && selectionMode === "multiple" && rangeStart !== null) {
+        table.selectRange(rangeStart, position);
       } else {
-        const absoluteIndex = virtualScroll !== undefined
-          ? table.virtualScroll.startIndex + index
-          : (table.pagination.page - 1) * table.pagination.pageSize + index;
-        table.toggleRow(absoluteIndex, event.ctrlKey || event.metaKey);
-        lastShiftClickIndex = index;
+        table.toggleRow(position, event.ctrlKey || event.metaKey);
+        rangeStart = position;
       }
 
       emitSelectionChange();
@@ -341,12 +343,14 @@
 
   /** Handles row selection from checkbox. */
   function handleRowSelect(index: number, multi: boolean): void {
-    const absoluteIndex = virtualScroll !== undefined
-      ? table.virtualScroll.startIndex + index
-      : (table.pagination.page - 1) * table.pagination.pageSize + index;
-
-    table.toggleRow(absoluteIndex, multi);
-    lastShiftClickIndex = index;
+    const position = viewPosition(index);
+    // A ticked row is always unticked: the browser has cleared its checkbox already.
+    if (shiftHeld && selectionMode === "multiple" && rangeStart !== null && !table.selectedRows.has(position)) {
+      table.selectRange(rangeStart, position);
+    } else {
+      table.toggleRow(position, multi);
+      rangeStart = position;
+    }
 
     emitSelectionChange();
   }
@@ -481,10 +485,7 @@
 
   /** Checks if a row is selected. */
   function isRowSelected(visibleIndex: number): boolean {
-    const absoluteIndex = virtualScroll !== undefined
-      ? table.virtualScroll.startIndex + visibleIndex
-      : (table.pagination.page - 1) * table.pagination.pageSize + visibleIndex;
-    return table.selectedRows.has(absoluteIndex);
+    return table.selectedRows.has(viewPosition(visibleIndex));
   }
 
   /** Gets the row key for rendering. */
@@ -506,6 +507,7 @@
   aria-label="Data table"
   tabindex="0"
   onkeydown={handleKeyDown}
+  onclickcapture={(event) => (shiftHeld = event.shiftKey)}
 >
   <!-- Table container -->
   <div

@@ -237,6 +237,35 @@ test.describe("Admin - Tenant bulk delete", () => {
     await deleteAndExpect(page, tenantIds(16, 7));
   });
 
+  test("shift-click ticks the range from the last ticked row, across pages", async ({ page }) => {
+    await openTenants(page);
+    await rowCheckbox(page, 3).click();
+    await table(page).getByTitle("Next page").click();
+    await expect(rows(page)).toHaveCount(6);
+    await rowCheckbox(page, 5).click({ modifiers: ["Shift"] });
+    await expect(tickedRows(page)).toHaveCount(5);
+    await expect(rowCheckbox(page, 6)).not.toBeChecked();
+    await deleteAndExpect(page, tenantIds(3, 15));
+  });
+
+  test("a sort forgets where a shift-click range starts", async ({ page }) => {
+    await openTenants(page);
+    await rowCheckbox(page, 3).click();
+    await sortById(page, "descending");
+    await rowCheckbox(page, 5).click({ modifiers: ["Shift"] });
+    await deleteAndExpect(page, [tenantId(12)]);
+  });
+
+  test("shift-click on a ticked row unticks it", async ({ page }) => {
+    await openTenants(page);
+    await rowCheckbox(page, 1).click();
+    await rowCheckbox(page, 3).click({ modifiers: ["Shift"] });
+    await expect(tickedRows(page)).toHaveCount(3);
+    await rowCheckbox(page, 2).click({ modifiers: ["Shift"] });
+    await expect(rowCheckbox(page, 2)).not.toBeChecked();
+    await deleteAndExpect(page, [tenantId(1), tenantId(3)]);
+  });
+
   test("a refresh of the list clears the ticks and disables Delete Selected", async ({ page }) => {
     await openTenants(page);
     await rowCheckbox(page, 3).check();
