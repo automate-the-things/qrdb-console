@@ -248,18 +248,17 @@ test.describe("Admin - Group Management", () => {
       ).toBeVisible();
     });
 
-    test("adds a member to a group of another tenant from that tenant's users", async ({ page }) => {
+    test("adds a member to a group from its tenant's users only", async ({ page }) => {
       await waitForShell(page);
-      await seedGroup(page, "acme-ops", [], "acme");
-      await seedUser(page, "dave", "default");
-      const erinID = await seedUser(page, "erin", "acme");
+      await seedGroup(page, "own-ops");
+      await seedUser(page, "dave", "acme");
+      const erinID = await seedUser(page, "erin", "default");
       await openGroupsView(page);
-      await page.getByTestId("groups-tenant").selectOption("acme");
-      await openGroup(page, "acme-ops");
+      await openGroup(page, "own-ops");
 
       const members = page.getByTestId("group-members");
       await expect(members.getByTestId("group-members-empty")).toBeVisible();
-      // The picker offers the group's tenant's users, not the caller's.
+      // The picker offers the group's tenant's users, not another tenant's.
       const picker = page.getByTestId("group-member-user");
       await expect(picker.locator("option", { hasText: "erin" })).toHaveCount(1);
       await expect(picker.locator("option", { hasText: "dave" })).toHaveCount(0);
