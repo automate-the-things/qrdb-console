@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Jeremy Hahn
+// Copyright (c) 2026 Automate The Things, LLC
+//
+// This file is part of qrdb-console.
+//
+// qrdb-console is dual-licensed:
+//
+// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
+//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
+//
+// 2. Commercial License
+//    Contact licensing@automatethethings.com for commercial licensing options.
+
+/**
+ * Web mode: what Add Server does with the state the new server answers. A
+ * sealed server becomes the active one and opens its Seal Manager, as a
+ * click on it in the rail does; a connected one opens its dashboard.
+ */
+
+import { webTest as test, expect } from "./fixtures/web-mode-mock.ts";
+import type { Page } from "@playwright/test";
+
+const LOAD_TIMEOUT = 10_000;
+const SECOND = "https://second-server.test:9443";
+const ACTIVE_KEY = "qrdb:active-profile:v1";
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "*",
+  "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
+};
+
+/** Answers every call to SECOND as a healthy server, sealed or not. */
+async function mockSecond(page: Page, sealed: boolean): Promise<void> {
+  await page.route(`${SECOND}/**`, async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers: CORS });
+      return;
+    }
+    const path = new URL(route.request().url()).pathname;
+    let body: unknown = {};
+    if (path.endsWith("/barrier/status")) body = { sealed, initialized: true };
+    if (path.includes("database")) body = { databases: [] };
+    if (path.includes("credentials")) body = { names: [] };
+    if (path.includes("health")) body = { status: "ok" };
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: CORS,
+      body: JSON.stringify(body),
+    });
+  });
+}
+
+/** Loads the shell and adds SECOND through the Add Server form. */
+async function addSecond(page: Page): Promise<void> {
+  await page.goto("/");
+  await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await page.locator("aside").getByTitle("Add server").first().click();
+  const modal = page.locator(".modal-box");
+  await modal.getByRole("button", { name: "Server", exact: true }).click();
+  await modal.locator("#ext-name").fill("Second");
+  await modal.locator("#ext-transport").selectOption("rest");
+  await modal.locator("#ext-address").fill(SECOND);
+  await modal.getByTestId("add-server-form").getByRole("button", { name: "Connect", exact: true }).click();
+}
+
+test("adding a sealed server activates it and opens its Seal Manager", async ({ page }) => {
+  await mockSecond(page, true);
+  await addSecond(page);
+
+  await expect(page.locator(".modal-box")).toHaveCount(0, { timeout: LOAD_TIMEOUT });
+  const crumbs = page.locator(".breadcrumbs");
+  await expect(crumbs.getByText("Second")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(crumbs.getByText("Seal Manager")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(page.getByText("Server is sealed. Use Seal Manager to unseal.")).toBeVisible();
+  await expect(page.getByTestId("workspace-not-connected")).toHaveCount(0);
+  // The activation is saved, so a reload returns to the same server.
+  expect(await page.evaluate((k) => localStorage.getItem(k), ACTIVE_KEY)).not.toBe("self");
+});
+
+test("adding a connected server opens its dashboard", async ({ page }) => {
+  await mockSecond(page, false);
+  await addSecond(page);
+
+  await expect(page.locator(".modal-box")).toHaveCount(0, { timeout: LOAD_TIMEOUT });
+  const crumbs = page.locator(".breadcrumbs");
+  await expect(crumbs.getByText("Second")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(crumbs.getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(page.getByTestId("workspace-not-connected")).toHaveCount(0);
+});
