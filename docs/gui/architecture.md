@@ -65,8 +65,8 @@ described in [../desktop-gui/](../desktop-gui/architecture.md).
 
 - A browser first connects to the active profile's server, or to the page's
   own server, and reads its seal status. The desktop goes straight from
-  `loading` to `app`; `MainApp` handles missing profiles, connection errors
-  and sealed servers.
+  `loading` to `app`, or to `error` when startup fails; `MainApp` handles
+  missing profiles, connection errors and sealed servers.
 - A sealed `qrdbd` does not serve the page. `init` and `unseal` therefore appear
   only when the page comes from somewhere else, such as the Vite dev server.
 - A 403 on the seal status is a signed-in caller without that permission. The
@@ -101,8 +101,8 @@ is part of the wizard only when the chosen storage backend is Raft.
 +------+-----------------------------------------------------------+
 ```
 
-- **Rail**: the pages, grouped by job. It is 232px wide and collapses to 56px
-  of icons. Below 900px it is a drawer and sheets fill the screen.
+- **Rail**: the pages, grouped by job. It collapses to icons. On a narrow
+  screen it is a drawer and sheets fill the screen.
 - **Context bar**: the scope switcher (a breadcrumb whose database part is a
   menu, as is its server part when there is more than one server), the run
   mode, the command palette button, the theme switch and the signet.
@@ -133,8 +133,7 @@ reload opens the page, and back and forward work.
 
 ## Information architecture
 
-`railGroups()` in `src/components/shell/nav.ts` builds the groups. The server's
-databases and New Database are rendered by `RailServer.svelte`.
+The rail groups the pages by job:
 
 | Group | Pages |
 |---|---|
@@ -150,8 +149,8 @@ databases and New Database are rendered by `RailServer.svelte`.
 - On connect the console probes the read routes of most pages. A page the server
   refuses is not offered, and an empty group is dropped. Auth Factors, Authorize,
   Metrics, Settings and Daemon are not probed.
-- A caller who administers nothing gets You, plus Tenant keys if the caller's
-  role grants it.
+- A caller who administers nothing gets Data and You, plus Tenant keys if the
+  caller's role grants it.
 - In a browser, a server whose topology shows one node or more counts as Raft.
   A server whose topology cannot be read counts as standalone.
 
