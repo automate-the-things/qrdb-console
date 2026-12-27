@@ -232,6 +232,37 @@ test("a server unsealed between the connect and its activation gets its topology
   await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
 });
 
+for (const first of ["connected", "sealed"]) {
+  test(`a ${first} server deleted while its first status read is pending is reported, not opened`, async ({ page }) => {
+    const activations = await countActivations(page);
+    await mockSecond(page, first === "sealed");
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let pending = false;
+    await page.route(`${SECOND}/**/barrier/status`, async (route) => {
+      if (route.request().method() === "GET") {
+        pending = true;
+        await released;
+      }
+      await route.fallback();
+    });
+    await addSecond(page);
+    await expect.poll(() => pending, { timeout: LOAD_TIMEOUT }).toBe(true);
+
+    const card = page.locator(".modal-box").getByTestId("connection-profile").filter({ hasText: SECOND });
+    await card.getByRole("button", { name: "Delete profile" }).click();
+    await page.getByTestId("delete-connection-dialog-confirm").click();
+    await expect(card).toHaveCount(0);
+    release();
+
+    const form = page.locator(".modal-box").getByTestId("add-server-form");
+    await expect(form.getByRole("alert")).toHaveText("Profile not found", { timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("scope-server")).toContainText("This Server");
+    await expect(page.getByText("Server is sealed. Use Seal Manager to unseal.")).toHaveCount(0);
+    expect(await activations()).toBe(0);
+  });
+}
+
 test("adding a connected server opens its dashboard", async ({ page }) => {
   await mockSecond(page, false);
   await addSecond(page);

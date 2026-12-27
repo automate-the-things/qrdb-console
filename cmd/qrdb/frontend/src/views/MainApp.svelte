@@ -372,9 +372,11 @@
 
   async function handleActivate(profileId: string): Promise<void> {
     await setActiveProfile(client, profileId);
-    const state = connManagerStore.states.get(profileId);
-    if (connManagerStore.activeProfileId !== profileId && state !== undefined) {
-      await handleNotConnected(profileId, state);
+    if (connManagerStore.activeProfileId !== profileId) {
+      // A profile deleted meanwhile has no state.
+      const state = connManagerStore.states.get(profileId);
+      const gone: ConnectionState = { profileId, status: 'error', isEmbedded: false, error: 'Profile not found' };
+      await handleNotConnected(profileId, state ?? gone);
       return;
     }
     await loadDatabases();
