@@ -72,22 +72,23 @@ export function namespaceInfoView(raw: unknown): NamespaceInfoView {
 }
 
 export interface IndexStatsView {
-  totalVectors: number;
+  /** Null when the answer carries no count. */
+  totalVectors: number | null;
   dimensions: number;
   indexType: string;
-  distanceMetric: string;
-  lastRebuilt: string;
+  /** Null when the answer carries none: only the REST API sends it. */
+  distanceMetric: string | null;
 }
 
 /** An index stats response in either field spelling. */
 export function indexStatsView(raw: unknown): IndexStatsView {
   const s = (raw ?? {}) as Record<string, unknown>;
+  const metric = s.distanceMetric ?? s.distance_metric ?? null;
   return {
-    totalVectors: (s.totalVectors as number) ?? (s.total_vectors as number) ?? 0,
+    totalVectors: (s.vectorCount as number) ?? (s.vector_count as number) ?? null,
     dimensions: (s.dimensions as number) ?? (s.dimension as number) ?? 0,
     indexType: enumLabel(s.indexType ?? s.index_type, INDEX_LABELS),
-    distanceMetric: enumLabel(s.distanceMetric ?? s.distance_metric, METRIC_LABELS),
-    lastRebuilt: (s.lastRebuilt as string) ?? (s.last_rebuilt as string) ?? "N/A",
+    distanceMetric: metric === null ? null : enumLabel(metric, METRIC_LABELS),
   };
 }
 
