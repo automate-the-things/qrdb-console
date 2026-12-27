@@ -168,6 +168,38 @@ test.describe("Database Wizard - Raft server in the browser", () => {
     expect(bodies[0]?.raft).toMatchObject({ clusterMode: "local", localNodeCount: 2 });
   });
 
+  test("the Raft step is part of the wizard for the Raft backend only", async ({ page }) => {
+    const bodies = await captureCreates(page);
+    await walkToStorage(page, "web-steps");
+    await expect(page.locator('input[name="db-storage-backend"][value="pebble"]')).toBeChecked();
+    await next(page);
+    await expectStep(page, "Protocols");
+
+    // Choosing the Raft backend brings the step in, and leaving it takes the
+    // step out again.
+    const back = page.locator("main").getByRole("button", { name: "Back" });
+    await back.click();
+    await expectStep(page, "Storage Backend");
+    await page.locator('input[name="db-storage-backend"][value="raft"]').check();
+    await next(page);
+    await expectStep(page, "Raft Configuration");
+    await page.locator("#db-replication-factor").fill("3");
+    await next(page);
+    await expectStep(page, "Protocols");
+    await back.click();
+    await back.click();
+    await expectStep(page, "Storage Backend");
+    await page.locator('input[name="db-storage-backend"][value="pebble"]').check();
+    await next(page);
+    await walkFromProtocolsToReview(page);
+
+    await create(page);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]?.backend).toBe("pebble");
+    expect(bodies[0]).not.toHaveProperty("raft");
+    expect(bodies[0]).not.toHaveProperty("replicas");
+  });
+
   test("the review of a pebble database shows its storage and no Raft settings", async ({ page }) => {
     // The Raft backend is configured first and then dropped: what the Raft
     // step stored must not show for another backend.
@@ -180,7 +212,6 @@ test.describe("Database Wizard - Raft server in the browser", () => {
     await expectStep(page, "Storage Backend");
     await page.locator('input[name="db-storage-backend"][value="pebble"]').check();
     await page.locator("#data-dir-input").fill("/srv/web-pebble");
-    await next(page);
     await next(page);
     await walkFromProtocolsToReview(page);
 

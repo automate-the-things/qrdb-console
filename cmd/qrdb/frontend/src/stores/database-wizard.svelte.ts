@@ -141,7 +141,7 @@ export interface DatabaseWizardState {
 // Step sequences
 // ---------------------------------------------------------------------------
 
-/** Step sequence for standalone servers — no Raft configuration needed. */
+/** Step sequence without the Raft step. */
 const standaloneSteps: readonly DatabaseWizardStep[] = [
     'name',
     'storage',
@@ -153,7 +153,7 @@ const standaloneSteps: readonly DatabaseWizardStep[] = [
     'complete',
 ] as const;
 
-/** Step sequence for Raft cluster servers — includes Raft group configuration. */
+/** Step sequence for a raft-backend database on a Raft server. */
 const raftSteps: readonly DatabaseWizardStep[] = [
     'name',
     'storage',
@@ -175,13 +175,15 @@ export function isShamirDatabase(): boolean {
 }
 
 /**
- * Returns the active step sequence based on the server's topology. Standalone
- * servers skip the Raft step entirely. The server mode is stored on the
- * wizard state itself (set by MainApp before opening the wizard). The
+ * Returns the active step sequence. The Raft step is part of it only when the
+ * chosen backend is Raft on a Raft server: the server uses its settings for no
+ * other database. The server mode is stored on the wizard state itself (set
+ * by MainApp before opening the wizard). The
  * `holders` step is part of the sequence only for a Shamir database.
  */
 export function activeSteps(): readonly DatabaseWizardStep[] {
-    const steps = dbWizardStore.serverMode === 'raft' ? raftSteps : standaloneSteps;
+    const asksRaft = dbWizardStore.serverMode === 'raft' && dbWizardStore.backend === 'raft';
+    const steps = asksRaft ? raftSteps : standaloneSteps;
     return isShamirDatabase() ? steps : steps.filter((s) => s !== 'holders');
 }
 
