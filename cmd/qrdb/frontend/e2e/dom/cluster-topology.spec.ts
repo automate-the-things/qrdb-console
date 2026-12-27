@@ -156,14 +156,17 @@ test("multi-node cluster: DB wizard exposes the Replication Factor picker and De
   await page.locator("#db-name").fill("rf-probe");
   await page.getByRole("button", { name: "Next" }).click();
 
-  // Step 2 — Storage Backend (default).
+  // Step 2 — Storage Backend: Raft, the only backend the wizard asks Raft
+  // settings for.
   await expect(page.getByRole("heading", { name: "Storage Backend" })).toBeVisible({
     timeout: LOAD_TIMEOUT,
   });
+  await page.locator('input[name="db-storage-backend"][value="raft"]').check();
   await page.getByRole("button", { name: "Next" }).click();
 
   // Step 3 — Raft Configuration: the cluster-only step. This step only appears
-  // when the UI detected raft mode from the live cluster topology.
+  // when the UI detected raft mode from the live cluster topology and the Raft
+  // backend is chosen.
   await expect(page.getByRole("heading", { name: "Raft Configuration" })).toBeVisible({
     timeout: LOAD_TIMEOUT,
   });
