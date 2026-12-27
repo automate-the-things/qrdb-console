@@ -158,10 +158,10 @@ test.describe("Database Wizard - replicas (raft server)", () => {
     expect(req?.backend).toBe("raft");
   });
 
-  // On a raft server the Raft step is shown for every backend, but the server
-  // refuses replicas, dedicatedWal and the raft block on a database whose
-  // backend is not raft (RaftOptionsRequireRaftBackendError): the wizard
-  // sends none of them for a pebble database.
+  // The server refuses replicas, dedicatedWal and the raft block on a database
+  // whose backend is not raft (RaftOptionsRequireRaftBackendError): on a raft
+  // server the wizard neither asks for them nor sends them for a pebble
+  // database.
   test("wizard sends no replicas, dedicated WAL or raft block for a pebble database", async ({
     page,
   }) => {
@@ -186,16 +186,6 @@ test.describe("Database Wizard - replicas (raft server)", () => {
     await expect(
       page.locator('input[name="db-storage-backend"][value="pebble"]'),
     ).toBeChecked();
-    await page.getByRole("button", { name: "Next" }).click();
-
-    // Raft Configuration: a replication factor and the dedicated WAL are set
-    // and must still not reach the request.
-    await expect(
-      page.getByRole("heading", { name: "Raft Configuration" }),
-    ).toBeVisible({ timeout: STEP_TIMEOUT });
-    const main = page.locator("main");
-    await main.locator("#db-replication-factor").fill("3");
-    await main.getByTestId("db-dedicated-wal-toggle").check();
     await page.getByRole("button", { name: "Next" }).click();
 
     await expect(

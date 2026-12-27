@@ -190,10 +190,11 @@ test.describe("Database Wizard - Full Flow (Raft)", () => {
     await expect(
       page.getByRole("heading", { name: "Storage Backend" }),
     ).toBeVisible({ timeout: STEP_TIMEOUT });
+    await page.locator('input[name="db-storage-backend"][value="raft"]').check({ force: true });
     await assertNextButtonClickable(page);
     await page.locator("main").getByRole("button", { name: "Next" }).click();
 
-    // Step 3: Raft Configuration (only present in raft mode)
+    // Step 3: Raft Configuration (only present for the raft backend)
     await expect(
       page.getByRole("heading", { name: /Raft|Cluster/i }),
     ).toBeVisible({ timeout: STEP_TIMEOUT });
