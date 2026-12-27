@@ -1,11 +1,16 @@
 # Using the web UI
 
-> **Status: NORMATIVE** · Scope: qrdb-console · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: qrdb-console · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This guide covers the screens that the browser and the desktop application
 share. For what only the desktop has, such as its embedded server, see
 [../desktop-gui/user.md](../desktop-gui/user.md).
+
+## Before you start
+
+You need a `qrdbd` built with the web UI, its `https` address, and a client
+certificate that the server issued, or an invitation to get one.
 
 ## Open the web UI
 
@@ -27,7 +32,10 @@ server that has not been set up opens a setup wizard:
    credential: a certificate request or a certificate you already have. Do not
    choose the generated key in a browser: the page does not show or save the
    key, so you could not sign in as that admin.
-4. On the last page, save the certificates it shows.
+4. On the last page, save the certificates it shows. For Shamir, give each
+   holder their certificate. Each holder must then claim their envelope with
+   `qrdb barrier officer claim` before it expires, 24 hours by default. A
+   holder who misses it needs a rekey.
 
 ## Sign in
 
@@ -44,16 +52,20 @@ If you see **Sign-in Required**, your browser sent no certificate:
    offer the certificate.
 
 To redeem an invitation you need the tenant ID, the token and a certificate
-request (CSR) made with your own key. You get your certificate in return.
+request (CSR) made with your own key. You get a certificate in PEM form, not a
+`.p12` file. Combine it with the private key that made the request into a
+`.p12` file, then install that file.
 
 ## Find your way
 
-- The **rail** on the left lists the pages. Pages you may not read are not
-  listed.
+- The **rail** on the left lists the pages. Most pages the server refuses you
+  are not listed. A few, such as **Metrics** and **Auth Factors**, are listed
+  without asking the server first.
 - **Ctrl-K** (Cmd-K on a Mac) opens the command palette. Type part of the name
   of a page, a database or a command.
-- The **breadcrumb** at the top shows the server, tenant and database. Click
-  the database to change it, or the server when you have more than one.
+- The **breadcrumb** at the top shows the server and the page, and for an open
+  database its tenant, if it has one, and its name. Click the database to
+  change it, or the server when you have more than one.
 - The **seal mark** at the top right shows whether the server is sealed. Click
   it for details. A server without a barrier shows **Not encrypted** instead.
 - Every page has its own address, so you can bookmark it or send a link.
@@ -86,7 +98,8 @@ unless the server runs with sealing disabled.
 Choose **New Database**. The wizard asks for a name and engine type, storage, the
 wire protocols and the encryption barrier, then shows a summary. On a cluster
 of more than one node it also asks for the Raft settings, for the Raft backend
-only; a create that fails can be corrected and sent again.
+only. If the create fails, choose **Back**, correct the settings and send it
+again. The wizard asks for a barrier passphrase again, because it kept none.
 
 The barrier needs a File or Pebble backend with a data directory, set in the
 storage step, and cannot be changed after creation:
@@ -108,17 +121,17 @@ Open a database from the rail. Each tool is a tab.
 | Data | browse, search and edit keys; swap a value only if it is unchanged; look at, restore and compact revisions; attach a lease |
 | Collections | manage collections, their documents and indexes |
 | Indexes | create, drop, query and scan secondary indexes |
-| Transactions | run operations only if your conditions hold |
+| Transactions | run one set of operations if your conditions hold, and another if they do not |
 | Batch | run many operations at once, or import a file with **Import data** |
 | Watch | follow changes to a key or a prefix as they happen |
 | Leases | grant, renew and revoke leases |
-| Locks | acquire, extend and release row locks |
+| Locks | acquire, extend and release named locks |
 | Time series | write, query and aggregate points; set retention |
-| Vectors | manage namespaces, search, rebuild and compact the index |
+| Vectors | manage namespaces and their vectors; search, rebuild and compact the index |
 | RAG | ingest documents and query them; hidden when the server reports no RAG service |
 | Verifiable logs | create logs, append entries, prove inclusion and consistency, sign the head, rotate its key, expire bodies; shown when the server has the log service |
 | SQL browser | run SQL; shown when MySQL or PostgreSQL is enabled for the database, unless the server reports that it was built without SQL |
-| Settings | change the protocols, compaction, Raft and connection settings |
+| Settings | see the database's details; change its SQL protocols, SQL concurrency and compaction |
 
 Revisions work only for a database that keeps them.
 
@@ -126,7 +139,7 @@ Revisions work only for a database that keeps them.
 
 | To | Go to |
 |---|---|
-| create, scale, seal, unseal or drop a database, or manage its share holders | Databases |
+| create, scale, seal, unseal or drop a database; change its Raft and connection settings; manage its share holders | Databases |
 | manage volume pools and see their tenants | Volume Pools |
 | create, suspend or delete a tenant; set its quotas, entitlements, trust anchors and barrier | Tenants |
 | invite a user; activate, suspend or delete one; bind certificates | Users |
@@ -153,10 +166,11 @@ Cluster, Topology and Rebalance appear on Raft servers only.
 
 ## Use another server from the browser
 
-Choose **Add server** in the rail and enter the server's address, with the REST
-transport. The browser calls that server directly, so the server must allow
-requests from this page's origin (CORS), and your browser must hold a
-certificate that the server accepts.
+Choose **Add server** in the rail. Choose the REST transport first, because
+changing the transport resets the address. Then enter the server's `https`
+address and choose **Connect**. The browser calls that server directly, so the
+server must allow requests from this page's origin (CORS), and your browser
+must hold a certificate that the server accepts.
 
 ## Troubleshooting
 
