@@ -134,6 +134,12 @@ async function seed(
   );
 }
 
+/** Opens the edit form of the user or role named in the open list. */
+async function openRecord(page: Page, name: string): Promise<void> {
+  await page.getByRole("cell", { name, exact: true }).click();
+  await expect(page.getByRole("heading", { name: /^Edit (User|Role)$/ })).toBeVisible();
+}
+
 /** The recorded requests of one binding method. */
 async function calls(page: Page, method: string): Promise<Record<string, unknown>[]> {
   const all = await page.evaluate(
@@ -252,6 +258,35 @@ test.describe("Access forms in the caller's own tenant", () => {
       const missing = page.getByTestId("group-detail-missing");
       await expect(missing).toContainText("Refresh the list", { timeout: LOAD_TIMEOUT });
       await expect(missing).not.toContainText("tenant above");
+    });
+  });
+
+  test.describe("edit", () => {
+    test("a user's tenant is text, not a control", async ({ page }) => {
+      await seed(page, "user", { username: "dana", tenant_id: OWN });
+      await openPage(page, "Users");
+      await openRecord(page, "dana");
+      await expect(page.getByTestId("user-tenant")).toContainText(OWN);
+      await expect(page.locator("#user-detail-tenant")).toHaveCount(0);
+      await expect(page.getByRole("combobox")).toHaveCount(0);
+    });
+
+    test("a role's tenant is text, not a control", async ({ page }) => {
+      await seed(page, "role", { name: "auditor", tenantId: OWN });
+      await openPage(page, "Roles");
+      await openRecord(page, "auditor");
+      await expect(page.getByTestId("role-tenant")).toContainText(OWN);
+      await expect(page.locator("#role-detail-tenant")).toHaveCount(0);
+      await expect(page.getByRole("combobox")).toHaveCount(0);
+    });
+
+    test("a group's tenant is text, not a control", async ({ page }) => {
+      await seed(page, "group", { name: "operators", tenantID: OWN });
+      await openPage(page, "Groups");
+      await page.getByRole("cell", { name: "operators", exact: true }).click();
+      const tenant = page.getByTestId("group-detail-sheet").getByTestId("group-tenant");
+      await expect(tenant).toContainText(OWN);
+      await expect(tenant.locator("xpath=self::select")).toHaveCount(0);
     });
   });
 });
