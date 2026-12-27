@@ -13,7 +13,7 @@
      Contact licensing@automatethethings.com for commercial licensing options.
 
   The batch operations section: an ordered list of put, get, delete and
-  delete-range operations, executed atomically, and the per-operation
+  range (read) operations, executed atomically, and the per-operation
   results.
 -->
 <script lang="ts">
@@ -32,7 +32,7 @@
     { value: "0", label: "put" },
     { value: "1", label: "get" },
     { value: "2", label: "delete" },
-    { value: "3", label: "delete_range" },
+    { value: "3", label: "range" },
   ];
   const typeLabel = (t: OpType): string => TYPE_OPTIONS[t]?.label ?? "?";
 
@@ -169,6 +169,7 @@
               <span>Range end</span>
               <TextInput mono placeholder="End key (exclusive)" bind:value={op.rangeEnd} data-testid="batch-op-range-end" />
             </label>
+            <p class="self-center text-xs text-lichen">Reads the keys from Key up to Range end. It deletes nothing.</p>
           {/if}
           <div class="ml-auto flex gap-1">
             <IconButton icon={ChevronUp} label="Move up" disabled={index === 0} onclick={() => move(index, -1)} />

@@ -71,7 +71,7 @@ async function addOperation(
 ): Promise<void> {
   await page.getByRole("button", { name: "Add operation" }).click();
 
-  // The select uses numeric values (0=put, 1=get, 2=delete, 3=delete_range)
+  // The select uses numeric values (0=put, 1=get, 2=delete, 3=range)
   const typeSelects = page.getByTestId("batch-op-type");
   await typeSelects.nth(index).selectOption({ value: opTypeValue[type] });
 

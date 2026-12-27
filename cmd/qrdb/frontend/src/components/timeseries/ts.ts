@@ -72,16 +72,22 @@ export function fromDateTimeLocal(s: string): number {
   return new Date(s).getTime();
 }
 
-/** Parses "k=v,k=v" tag pairs; pairs without a key are dropped. */
-export function parseTags(raw: string): TSTag[] {
+/**
+ * Parses "k=v,k=v" tag pairs, or returns an error naming the first pair
+ * without "=" or without a key, or the first repeated key: the wire carries
+ * tags as an object, which would keep only one of its values. Empty pairs
+ * ("k=v,") are ignored. Like the other parsers' errors it starts in lower
+ * case, for a "Line N: " prefix.
+ */
+export function parseTags(raw: string): TSTag[] | string {
   const tags: TSTag[] = [];
-  if (raw.trim() === "") return tags;
   for (const pair of raw.split(",")) {
+    if (pair.trim() === "") continue;
     const idx = pair.indexOf("=");
-    if (idx <= 0) continue;
     const key = pair.substring(0, idx).trim();
-    const value = pair.substring(idx + 1).trim();
-    if (key !== "") tags.push({ key, value });
+    if (idx < 0 || key === "") return `tag "${pair.trim()}" must be key=value.`;
+    if (tags.some((tag) => tag.key === key)) return `tag key "${key}" is repeated.`;
+    tags.push({ key, value: pair.substring(idx + 1).trim() });
   }
   return tags;
 }
@@ -135,6 +141,39 @@ export function errMessage(err: unknown): string {
 
 const INT64_MAX = BigInt("9223372036854775807");
 
+/** An exact Unix nanosecond timestamp, or an error message. */
+export function parseTimestampNs(raw: string): number | string {
+  const tsRaw = raw.trim();
+  if (!/^\d+$/.test(tsRaw)) return "timestamp must be Unix nanoseconds.";
+  // The binding sends a JavaScript number as JSON, exact only to 2^53:
+  // adjacent nanoseconds can round to one value and overwrite each other
+  // in storage, and a value exact in binary (1700000000000000256) can
+  // still serialize to another decimal (1700000000000000300). Compare
+  // the decimal the wire carries with the input and reject any change.
+  const exactNs = BigInt(tsRaw);
+  if (exactNs > INT64_MAX) return "timestamp is out of range.";
+  const timestampNs = Number(tsRaw);
+  const wireNs = JSON.stringify(timestampNs);
+  if (wireNs !== exactNs.toString()) {
+    return `timestamp ${exactNs} cannot be represented exactly (nearest is ${wireNs}).`;
+  }
+  return timestampNs;
+}
+
+/** A finite series value, or an error message. */
+export function parseValue(raw: string): number | string {
+  // The whole field must be a finite number: parseFloat would take the
+  // prefix of "12oops", and "1e309" overflows to Infinity, which JSON
+  // sends as null (stored as 0).
+  const value = raw.trim() === "" ? NaN : Number(raw);
+  return Number.isFinite(value) ? value : "value must be a valid number.";
+}
+
+/** A parser's message as a sentence of its own. */
+export function sentence(message: string): string {
+  return message.charAt(0).toUpperCase() + message.slice(1);
+}
+
 /**
  * Parses batch lines of the form `timestamp,value[,k=v;k=v]`. Returns the
  * points or an error message naming the first bad line.
@@ -149,27 +188,12 @@ export function parseBatch(metric: string, raw: string): TSDataPoint[] | string 
     if (parts.length < 2 || parts.length > 3) {
       return `Line ${i + 1}: expected timestamp,value[,k=v;k=v].`;
     }
-    const tsRaw = (parts[0] ?? "").trim();
-    if (!/^\d+$/.test(tsRaw)) return `Line ${i + 1}: timestamp must be Unix nanoseconds.`;
-    // The binding sends a JavaScript number as JSON, exact only to 2^53:
-    // adjacent nanoseconds can round to one value and overwrite each other
-    // in storage, and a value exact in binary (1700000000000000256) can
-    // still serialize to another decimal (1700000000000000300). Compare
-    // the decimal the wire carries with the input and reject any change.
-    const exactNs = BigInt(tsRaw);
-    if (exactNs > INT64_MAX) return `Line ${i + 1}: timestamp is out of range.`;
-    const timestampNs = Number(tsRaw);
-    const wireNs = JSON.stringify(timestampNs);
-    if (wireNs !== exactNs.toString()) {
-      return `Line ${i + 1}: timestamp ${exactNs} cannot be represented exactly (nearest is ${wireNs}).`;
-    }
-    // The whole field must be a finite number: parseFloat would take the
-    // prefix of "12oops", and "1e309" overflows to Infinity, which JSON
-    // sends as null (stored as 0).
-    const valueRaw = (parts[1] ?? "").trim();
-    const value = valueRaw === "" ? NaN : Number(valueRaw);
-    if (!Number.isFinite(value)) return `Line ${i + 1}: value must be a valid number.`;
-    const tags = parts.length === 3 ? parseTags((parts[2] ?? "").replaceAll(";", ",")) : [];
+    const timestampNs = parseTimestampNs(parts[0] ?? "");
+    if (typeof timestampNs === "string") return `Line ${i + 1}: ${timestampNs}`;
+    const value = parseValue(parts[1] ?? "");
+    if (typeof value === "string") return `Line ${i + 1}: ${value}`;
+    const tags = parseTags((parts[2] ?? "").replaceAll(";", ","));
+    if (typeof tags === "string") return `Line ${i + 1}: ${tags}`;
     points.push({ metric, value, timestampNs, ...(tags.length > 0 ? { tags } : {}) });
   }
   if (points.length === 0) return "Enter at least one line.";

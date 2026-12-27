@@ -33,6 +33,7 @@
     database,
     collection,
     documentCount = $bindable(0),
+    documentTotal = $bindable(0),
     onchanged,
   }: {
     collections: CollectionClient;
@@ -40,14 +41,22 @@
     collection: CollectionInfo;
     /** The number of listed documents, for the page header. */
     documentCount?: number;
+    /** The number of documents in the collection, listed or not. */
+    documentTotal?: number;
     /** Called after a write, so the page re-reads the collection's metadata. */
     onchanged: () => void;
   } = $props();
 
   const SELECT_COLUMN = "select";
+  /** Documents asked for at first, and by each Load more. */
+  const PAGE = 100;
 
   let documents: DocumentResponse[] = $state([]);
   let loading = $state(false);
+  // The list is one page from the start, made longer by Load more, so a reload
+  // after a write lists the same documents again.
+  let limit = PAGE;
+  let more = $state(false);
   let selected = $state(new Set<string>());
   let current: DocumentResponse | null = $state(null);
   let saving = $state(false);
@@ -92,21 +101,36 @@
     return err instanceof Error ? err.message : String(err);
   }
 
-  export async function load(): Promise<void> {
-    const ctx = { db: database, coll: collection.name };
+  // loadSeq drops the answer or the error of a list a newer one superseded.
+  let loadSeq = 0;
+  export async function load(size = limit): Promise<void> {
+    const seq = ++loadSeq;
+    const req = { database, collection: collection.name, page_size: size };
     loading = true;
     try {
-      const resp = await withRetry(() => collections.listDocuments({ database: ctx.db, collection: ctx.coll }));
-      if (ctx.db !== database || ctx.coll !== collection.name) return;
+      const resp = await withRetry(() => collections.listDocuments(req));
+      if (seq !== loadSeq) return;
+      limit = size;
       documents = resp.documents ?? [];
+      // The desktop answers with an empty token, or none, for the whole list.
+      more = (resp.next_page_token ?? "") !== "";
+      documentTotal = more ? (resp.total_count ?? documents.length) : documents.length;
     } catch (err: unknown) {
+      if (seq !== loadSeq) return;
       showToast("error", errText(err));
-      documents = [];
+      // A Load more that fails leaves the shorter list as it was.
+      if (size === limit) {
+        documents = [];
+        more = false;
+        documentTotal = 0;
+      }
     } finally {
-      loading = false;
-      documentCount = documents.length;
-      const ids = new Set(documents.map((d) => d.id));
-      selected = new Set([...selected].filter((id) => ids.has(id)));
+      if (seq === loadSeq) {
+        loading = false;
+        documentCount = documents.length;
+        const ids = new Set(documents.map((d) => d.id));
+        selected = new Set([...selected].filter((id) => ids.has(id)));
+      }
     }
   }
 
@@ -207,14 +231,20 @@
 
   // Another database or collection: drop pending reads, the selection and
   // any open document, and list the new collection's documents.
+  // The names are derived, because a write replaces the collection object and
+  // that alone must not start the list again.
+  const databaseName = $derived(database);
+  const collectionName = $derived(collection.name);
   $effect(() => {
-    void database;
-    void collection.name;
+    void databaseName;
+    void collectionName;
     untrack(() => {
       fetchSeq++;
       current = null;
       selected = new Set();
       documents = [];
+      more = false;
+      limit = PAGE;
       void load();
     });
   });
@@ -260,7 +290,7 @@
       <Button variant="ghost" size="sm" onclick={() => (selected = new Set())}>Clear selection</Button>
     {/if}
     <div class="ml-auto flex items-center gap-2">
-      <Button size="sm" icon={RefreshCw} busy={loading} onclick={load} aria-label="Refresh documents">Refresh</Button>
+      <Button size="sm" icon={RefreshCw} busy={loading} onclick={() => void load()} aria-label="Refresh documents">Refresh</Button>
       <Button size="sm" variant="primary" icon={Plus} onclick={() => openSheet(INSERT_DOC_SHEET)}>Insert</Button>
     </div>
   </div>
@@ -294,6 +324,11 @@
       {/if}
     {/snippet}
   </Table>
+  {#if more}
+    <div class="flex justify-center">
+      <Button size="sm" busy={loading} onclick={() => void load(limit + PAGE)}>Load more</Button>
+    </div>
+  {/if}
 </div>
 
 <Sheet
