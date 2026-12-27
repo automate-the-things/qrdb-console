@@ -196,7 +196,10 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
 
     /** Compares two values for sorting. */
     function compareValues(a: unknown, b: unknown, direction: SortDirection): number {
-        // Handle nulls and undefined
+        // Handle nulls and undefined; two of them are equal, so the next sort column decides
+        if ((a === null || a === undefined) && (b === null || b === undefined)) {
+            return 0;
+        }
         if (a === null || a === undefined) {
             return direction === 'asc' ? 1 : -1;
         }
