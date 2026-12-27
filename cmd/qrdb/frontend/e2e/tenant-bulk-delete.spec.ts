@@ -18,7 +18,7 @@
  */
 
 import { test, expect, secondLaunchEmbeddedState } from "./fixtures/wails-mock.ts";
-import type { MockState } from "./fixtures/wails-mock.ts";
+import type { MockState, MockTenantInfo } from "./fixtures/wails-mock.ts";
 import type { Locator, Page } from "@playwright/test";
 
 /** Timeout for async operations and view transitions. */
@@ -309,5 +309,43 @@ test.describe("Admin - Tenant bulk delete", () => {
     const sent = await page.evaluate(() => (window as unknown as TenantBindingWindow).__deletedIds);
     expect(sent).toEqual([tenantId(16), tenantId(15)]);
     expect(message).toContain(`: ${tenantId(15)}?`);
+  });
+});
+
+test.describe("Admin - Tenant list sort", () => {
+  const [first, second, third, fourth] = bulkState().tenants as [
+    MockTenantInfo,
+    MockTenantInfo,
+    MockTenantInfo,
+    MockTenantInfo,
+  ];
+  // Two tenants without a creation time: the first sort key cannot order them.
+  test.use({
+    mockState: {
+      ...bulkState(),
+      tenants: [
+        first,
+        { ...second, created_at: undefined as unknown as string },
+        { ...third, created_at: undefined as unknown as string },
+        fourth,
+      ],
+    },
+  });
+
+  test("rows with no value in the first sort column follow the second", async ({ page }) => {
+    await page.goto("/");
+    await page.locator("aside").getByText("Tenants").click();
+    await expect(rows(page)).toHaveCount(4, { timeout: LOAD_TIMEOUT });
+    const ids = rows(page).locator("td:nth-child(2)");
+    const idHeader = table(page).locator('th[data-column-id="id"]');
+
+    await table(page).locator('th[data-column-id="createdAt"]').click();
+    await idHeader.click({ modifiers: ["Shift"] });
+    await expect(idHeader).toHaveAttribute("aria-sort", "ascending");
+    await expect(ids).toHaveText([1, 4, 2, 3].map(tenantId));
+
+    await idHeader.click({ modifiers: ["Shift"] });
+    await expect(idHeader).toHaveAttribute("aria-sort", "descending");
+    await expect(ids).toHaveText([4, 1, 3, 2].map(tenantId));
   });
 });
