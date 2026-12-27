@@ -64,8 +64,8 @@
 
   let filteredGroupMap = $derived<Map<string, PermissionCategory[]>>(
     (() => {
-      if (searchQuery.trim() === "") return groupMap;
-      const query = searchQuery.toLowerCase();
+      const query = searchQuery.trim().toLowerCase();
+      if (query === "") return groupMap;
       const filtered = new Map<string, PermissionCategory[]>();
       for (const [group, cats] of groupMap) {
         const matchingCats = cats

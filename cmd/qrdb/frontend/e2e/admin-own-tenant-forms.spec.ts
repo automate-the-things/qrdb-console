@@ -483,4 +483,13 @@ test.describe("Access forms in the caller's own tenant", () => {
       expect(updates.map((u) => u.permissions)).toEqual([["kv:read", "kv:write"]]);
     });
   });
+
+  test("the permission filter ignores spaces around the text", async ({ page }) => {
+    await openPage(page, "Roles");
+    await page.getByRole("button", { name: "Create Role" }).click();
+    await page.getByPlaceholder("Filter permissions…").fill(" kv:read ");
+    await page.getByText("Read keys", { exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: "kv:read", exact: true })).toBeVisible();
+    await expect(page.getByText("Write keys", { exact: true })).toHaveCount(0);
+  });
 });
