@@ -145,6 +145,20 @@
   }
 
   /**
+   * Whether a JSON number denotes a whole number, however it is written. Told
+   * from its digits, because a large fraction is read as a whole number.
+   */
+  function isWhole(literal: string): boolean {
+    const [mantissa = "", exponent = "0"] = literal.toLowerCase().split("e");
+    const [whole = "", fraction = ""] = mantissa.split(".");
+    const digits = whole + fraction;
+    const significant = digits.replace(/0+$/, "");
+    if (!/[1-9]/.test(significant)) return true;
+    // The power of ten of the last digit that is not zero.
+    return Number(exponent) - fraction.length + (digits.length - significant.length) >= 0;
+  }
+
+  /**
    * The first number of a valid JSON text that a JavaScript number cannot
    * hold: a whole number outside the safe range, however it is written, or one
    * outside the range of a double.
@@ -154,8 +168,7 @@
     const tokens = json.match(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) ?? [];
     return tokens.find((token) => {
       if (token.startsWith('"')) return false;
-      const n = Number(token);
-      return outOfRange(token) || (Number.isInteger(n) && !Number.isSafeInteger(n));
+      return outOfRange(token) || (isWhole(token) && !Number.isSafeInteger(Number(token)));
     });
   }
 
