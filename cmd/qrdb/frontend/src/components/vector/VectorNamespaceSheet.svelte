@@ -53,8 +53,8 @@
       return;
     }
     // A number input binds a number, or null when empty.
-    const dims = parseInt(String(dimensions ?? ""), 10);
-    if (Number.isNaN(dims) || dims <= 0) {
+    const dims = Number(dimensions ?? "");
+    if (!Number.isSafeInteger(dims) || dims <= 0) {
       showToast("warning", "Dimensions must be a positive integer.");
       return;
     }
@@ -80,6 +80,7 @@
   <form
     id="vec-ns-create-form"
     class="flex flex-col gap-4"
+    novalidate
     onsubmit={(e) => {
       e.preventDefault();
       void create();
