@@ -29,8 +29,8 @@ const CORS = {
   "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
 };
 
-/** Answers every call to SECOND as a healthy server, sealed or not. */
-async function mockSecond(page: Page, sealed: boolean): Promise<void> {
+/** Answers every call to SECOND as a reachable server in the given barrier state. */
+async function mockSecond(page: Page, sealed: boolean, initialized = true): Promise<void> {
   await page.route(`${SECOND}/**`, async (route) => {
     if (route.request().method() === "OPTIONS") {
       await route.fulfill({ status: 204, headers: CORS });
@@ -38,7 +38,7 @@ async function mockSecond(page: Page, sealed: boolean): Promise<void> {
     }
     const path = new URL(route.request().url()).pathname;
     let body: unknown = {};
-    if (path.endsWith("/barrier/status")) body = { sealed, initialized: true };
+    if (path.endsWith("/barrier/status")) body = { sealed, initialized };
     if (path.includes("database")) body = { databases: [] };
     if (path.includes("credentials")) body = { names: [] };
     if (path.includes("health")) body = { status: "ok" };
@@ -76,6 +76,19 @@ test("adding a sealed server activates it and opens its Seal Manager", async ({ 
   await expect(page.getByTestId("workspace-not-connected")).toHaveCount(0);
   // The activation is saved, so a reload returns to the same server.
   expect(await page.evaluate((k) => localStorage.getItem(k), ACTIVE_KEY)).not.toBe("self");
+});
+
+test("adding a server that was never initialized names the init command, not an unseal", async ({ page }) => {
+  // A fresh server answers sealed and not initialized: there is nothing to unseal.
+  await mockSecond(page, true, false);
+  await addSecond(page);
+
+  await expect(page.getByText("Server needs initialization. Use the CLI: qrdb init")).toBeVisible({
+    timeout: LOAD_TIMEOUT,
+  });
+  await expect(page.locator(".modal-box")).toHaveCount(0);
+  await expect(page.getByText("Server is sealed. Use Seal Manager to unseal.")).toHaveCount(0);
+  await expect(page.locator(".breadcrumbs").getByText("Seal Manager")).toHaveCount(0);
 });
 
 test("adding a connected server opens its dashboard", async ({ page }) => {

@@ -714,7 +714,10 @@ async function resolveWebConnectionState(
     try {
         const status = await client.seal.status();
         if (status.sealed) {
-            return { profileId: profile.id, status: 'sealed', isEmbedded: false };
+            // A server that was never initialized answers sealed too, but has
+            // nothing to unseal yet.
+            const sealedStatus = status.initialized ? 'sealed' : 'needs-init';
+            return { profileId: profile.id, status: sealedStatus, isEmbedded: false };
         }
         if (!status.initialized) {
             // The SDK returns initialized=false both when the barrier
