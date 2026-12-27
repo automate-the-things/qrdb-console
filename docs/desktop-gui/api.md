@@ -4,8 +4,9 @@
 > Conflicts with this document are defects. Fix them here first.
 
 On the desktop the console calls the same `Client` of `@qrdb/sdk` as in the
-browser. `WailsClient` passes each call to the Go desktop shell over Wails IPC.
-The shell and its bindings are specified in
+browser. `WailsClient` passes calls to the Go desktop shell over Wails IPC. It
+answers the `connection` calls itself, and throws `NotImplementedError` for the
+operations the shell does not have. The shell and its bindings are specified in
 [go-qrdb](https://github.com/automate-the-things/go-qrdb). The operations each
 screen uses are in [../gui/api.md](../gui/api.md).
 
@@ -30,6 +31,10 @@ In a browser the profile store uses `localStorage` in place of
 | `batch.importFile` | not offered; the file's content is sent with `importContent` | reads a path on this machine |
 | `invitations.redeem` | always to the server that served the page | to the server, transport and CA file the user enters |
 | `ceremony.initialize` with a generated admin key | the wizard shows no key | the shell saves the key to a file and returns `adminKeyPath` |
+| `admin.listJoinRequests`, `approveJoinRequest`, `rejectJoinRequest`, `retireJoinIdentity` | calls the server | not available; the Cluster page asks for a REST connection to the node |
+| `certs.issueCertWithLocalKey` | not offered; a CSR is required | the shell makes the key pair |
+| `batch.availableCodecs` | not offered; the page lists `json` alone | lists the value codecs |
+| `connection.getVersion` | the server's version | the word `embedded` in place of the version, for any profile |
 
 ## External server profile
 
