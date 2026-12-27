@@ -328,6 +328,12 @@ webTest.describe("SQL offered by what the server was built with (REST)", () => {
     // The workspace opens on the KV explorer.
     await page.route("**/kv/scan**", (route) => route.fulfill({ json: { kvs: [], more: false } }));
     await page.route("**/kv/revision**", (route) => route.fulfill({ json: { revision: 1 } }));
+    // The Settings tab reads the compaction policy from the database's record.
+    await page.route("**/v1/databases/served", (route) =>
+      route.fulfill({
+        json: { name: "served", backend: "pebble", status: "open", protocol: { mysql: true, postgresql: false } },
+      }),
+    );
     await page.goto("/");
     await openSettings(page, "served");
     await expect(page.getByTestId("db-protocol-postgresql")).toBeDisabled({ timeout: LOAD_TIMEOUT });
