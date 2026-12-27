@@ -303,13 +303,14 @@
   /**
    * Whether the server has left the state the unseal screen is for: it is
    * unsealed, or it refuses the status read in a way initialize() routes (a
-   * cluster hold, a sign-in or 403). Any other failure is left to the next poll.
+   * cluster hold or a sign-in). Any other failure is left to the next poll. So
+   * is a 403: it says the read was refused, not that the server was unsealed.
    */
   async function sealedStateEnded(sdk: Client): Promise<boolean> {
     try {
       return !(await sdk.seal.status()).sealed;
     } catch (err: unknown) {
-      return isClusterHeldError(err) || isSignInRefusal(err, server?.target ?? "") || isStatusForbidden(err);
+      return isClusterHeldError(err) || isSignInRefusal(err, server?.target ?? "");
     }
   }
 
