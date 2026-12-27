@@ -226,6 +226,29 @@ test.describe("Database Wizard - a refused create", () => {
     await expect(page.locator("#db-name")).toHaveValue("");
   });
 
+  for (const [kind, asError] of [
+    ["an Error without a message", true],
+    ["an empty string", false],
+  ] as const) {
+    test(`refused with ${kind}, it still offers Back and Cancel`, async ({ page }) => {
+      await walkToReview(page, "silent-db");
+      await page.evaluate((rejectWithError) => {
+        const w = window as unknown as {
+          go: { main: { DatabaseBinding: { Create: () => Promise<unknown> } } };
+        };
+        w.go.main.DatabaseBinding.Create = () => Promise.reject(rejectWithError ? new Error("") : "");
+      }, asError);
+      await submit(page);
+
+      const main = page.locator("main");
+      await expect(main.getByRole("alert")).toHaveText("An unknown error occurred", { timeout: STEP_TIMEOUT });
+      await expect(main.locator(".loading-spinner")).toHaveCount(0);
+      await expect(main.getByRole("button", { name: "Cancel" })).toBeVisible();
+      await main.getByRole("button", { name: "Back" }).click();
+      await expectStep(page, "Review Configuration");
+    });
+  }
+
   test("with a passphrase barrier, Back asks for the passphrase again", async ({ page }) => {
     await captureCreates(page);
     await walkToReview(page, "sealed-db", "first passphrase");
