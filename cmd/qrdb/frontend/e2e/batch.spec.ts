@@ -161,7 +161,7 @@ test.describe("Batch View", () => {
     // Value field should be hidden for DELETE
     await expect(page.locator("input[placeholder='Value']")).not.toBeVisible();
 
-    // Switch to delete_range type
+    // Switch to range type
     await page.getByTestId("batch-op-type").first().selectOption("3"); // OP_RANGE = 3
 
     // Range End field should appear

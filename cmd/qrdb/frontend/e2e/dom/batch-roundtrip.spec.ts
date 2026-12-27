@@ -61,7 +61,7 @@ async function expectToast(page: Page, text: string | RegExp): Promise<void> {
   });
 }
 
-type OpType = "put" | "get" | "delete" | "delete_range";
+type OpType = "put" | "get" | "delete" | "range";
 
 /** Appends one operation row to the builder and fills it in. */
 async function addOp(page: Page, type: OpType, key: string, extra = ""): Promise<void> {
@@ -71,7 +71,7 @@ async function addOp(page: Page, type: OpType, key: string, extra = ""): Promise
   await page.getByPlaceholder("Key", { exact: true }).last().fill(key);
   if (type === "put") {
     await page.getByPlaceholder("Value", { exact: true }).last().fill(extra);
-  } else if (type === "delete_range") {
+  } else if (type === "range") {
     await page.getByPlaceholder("End key (exclusive)").last().fill(extra);
   }
 }
@@ -152,7 +152,7 @@ test("a batch of puts and a delete lands on the server", async ({ page }) => {
 test("a batch the server refuses shows the server's error", async ({ page }) => {
   await openBatch(page);
   // A range whose end sorts before its start is refused by the server.
-  await addOp(page, "delete_range", "batch/z", "batch/a");
+  await addOp(page, "range", "batch/z", "batch/a");
   const refused = page.waitForResponse(
     (r) => new URL(r.url()).pathname.endsWith("/batch") && r.request().method() === "POST",
   );
