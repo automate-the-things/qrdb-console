@@ -16,7 +16,7 @@
 // with a message, not a store without revisions.
 
 import type { Page } from "@playwright/test";
-import { test, expect, secondLaunchEmbeddedState, injectError, clearError } from "./fixtures/wails-mock.ts";
+import { test, expect, secondLaunchEmbeddedState, injectError, clearError, holdCall, heldCallCount, releaseCall } from "./fixtures/wails-mock.ts";
 import { webTest } from "./fixtures/web-mode-mock.ts";
 
 const LOAD_TIMEOUT = 10_000;
@@ -44,6 +44,7 @@ test.describe("KV Explorer revision status", () => {
       databases: [
         { name: "kv-plain", backend: "memory", status: "open" },
         { name: "kv-mvcc", backend: "pebble", status: "open" },
+        { name: "kv-other", backend: "pebble", status: "open" },
       ],
       noRevisionDatabases: ["kv-plain"],
     },
@@ -133,6 +134,45 @@ test.describe("KV Explorer revision status", () => {
     await expect(line).toHaveText(/could not be read/);
     await openDatabase(page, "kv-plain");
     await expect(line).toHaveText(/^\s*Current revision:\s*—\s*$/);
+  });
+
+  test("a revision does not outlive a switch to a store without revisions", async ({ page }) => {
+    const listing = "KVBinding.List@kv-plain";
+    await page.goto("/");
+    // The first visit records that kv-plain keeps no revisions.
+    await openDatabase(page, "kv-plain");
+    await expect(page.getByTestId("kv-revisions-unavailable")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await openDatabase(page, "kv-mvcc");
+    const line = page.getByTestId("kv-current-revision");
+    await expect(line).toHaveText(/^\s*Current revision:\s*0\s*$/);
+    await page.getByLabel("Keys only").click();
+
+    // The listing comes before the revision read: held, it keeps the page as
+    // the switch left it.
+    await holdCall(page, listing);
+    await openDatabase(page, "kv-plain");
+    await expect.poll(() => heldCallCount(page, listing)).toBeGreaterThan(0);
+    await expect(page.getByTestId("kv-revisions-unavailable")).toBeVisible();
+    expect(await line.textContent()).toMatch(/^\s*Current revision:\s*—\s*$/);
+    await releaseCall(page, listing);
+  });
+
+  test("a revision neither shows nor bounds a compaction while the next database's is read", async ({ page }) => {
+    await page.goto("/");
+    await openDatabase(page, "kv-mvcc");
+    const line = page.getByTestId("kv-current-revision");
+    await expect(line).toHaveText(/^\s*Current revision:\s*0\s*$/, { timeout: LOAD_TIMEOUT });
+
+    await holdCall(page, CURRENT_REVISION);
+    await openDatabase(page, "kv-other");
+    await expect.poll(() => heldCallCount(page, CURRENT_REVISION)).toBeGreaterThan(0);
+    expect(await line.textContent()).toMatch(/^\s*Current revision:\s*—\s*$/);
+    await page.getByLabel("Compact revision").fill("5");
+    await page.getByRole("button", { name: "Compact to revision" }).click();
+    await expect(page.getByTestId("kv-compact-confirm")).toBeVisible();
+
+    await releaseCall(page, CURRENT_REVISION);
+    await expect(line).toHaveText(/^\s*Current revision:\s*0\s*$/);
   });
 });
 
