@@ -95,47 +95,49 @@ test("the screen stays and keeps polling while sealed and after a failed read", 
   await expect(passphrase).toBeFocused();
 });
 
-test("a poll a saved external server refuses with 401 leaves the screen and its passphrase alone", async ({ page }) => {
-  const external = "https://second-server.test:9443";
-  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
-  let reads = 0;
-  let refuseNext = false;
-  await page.route(`${external}/**`, async (route) => {
-    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-    if (!route.request().url().endsWith("/v1/barrier/status")) return route.fulfill({ headers, json: { status: "ok" } });
-    reads += 1;
-    const refuse = refuseNext;
-    refuseNext = false;
-    return refuse
-      ? route.fulfill({ status: 401, headers, json: { error: "unauthenticated" } })
-      : route.fulfill({ headers, json: { sealed: true, initialized: true } });
-  });
-  await page.addInitScript((address) => {
-    const profile = { id: "second", name: "Second", type: "external", external: { transport: "rest", address } };
-    localStorage.setItem("qrdb:profiles:v1", JSON.stringify([profile]));
-    localStorage.setItem("qrdb:active-profile:v1", "second");
-  }, external);
-  await page.clock.install();
-  await page.goto("/");
-  const passphrase = page.locator("#unseal-share");
-  await passphrase.fill("half typed", { timeout: LOAD_TIMEOUT });
-  let starts = 0;
-  page.on("console", (m) => {
-    if (m.text() === "[App] initialize: loading") starts += 1;
-  });
+for (const status of [401, 403]) {
+  test(`a poll a saved external server refuses with ${status} leaves the screen and its passphrase alone`, async ({ page }) => {
+    const external = "https://second-server.test:9443";
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+    let reads = 0;
+    let refuseNext = false;
+    await page.route(`${external}/**`, async (route) => {
+      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      if (!route.request().url().endsWith("/v1/barrier/status")) return route.fulfill({ headers, json: { status: "ok" } });
+      reads += 1;
+      const refuse = refuseNext;
+      refuseNext = false;
+      return refuse
+        ? route.fulfill({ status, headers, json: { error: "refused" } })
+        : route.fulfill({ headers, json: { sealed: true, initialized: true } });
+    });
+    await page.addInitScript((address) => {
+      const profile = { id: "second", name: "Second", type: "external", external: { transport: "rest", address } };
+      localStorage.setItem("qrdb:profiles:v1", JSON.stringify([profile]));
+      localStorage.setItem("qrdb:active-profile:v1", "second");
+    }, external);
+    await page.clock.install();
+    await page.goto("/");
+    const passphrase = page.locator("#unseal-share");
+    await passphrase.fill("half typed", { timeout: LOAD_TIMEOUT });
+    let starts = 0;
+    page.on("console", (m) => {
+      if (m.text() === "[App] initialize: loading") starts += 1;
+    });
 
-  // Refused, then sealed again, twice over.
-  for (const refuse of [true, false, true, false]) {
-    const before = reads;
-    refuseNext = refuse;
-    await page.clock.runFor(POLL_MS);
-    await expect.poll(() => reads, { timeout: LOAD_TIMEOUT }).toBeGreaterThan(before);
-  }
+    // Refused, then sealed again, twice over.
+    for (const refuse of [true, false, true, false]) {
+      const before = reads;
+      refuseNext = refuse;
+      await page.clock.runFor(POLL_MS);
+      await expect.poll(() => reads, { timeout: LOAD_TIMEOUT }).toBeGreaterThan(before);
+    }
 
-  await expect(passphrase).toHaveValue("half typed");
-  await expect(passphrase).toBeFocused();
-  expect(starts).toBe(0);
-});
+    await expect(passphrase).toHaveValue("half typed");
+    await expect(passphrase).toBeFocused();
+    expect(starts).toBe(0);
+  });
+}
 
 test("a cluster hold found by a poll opens the cluster unseal", async ({ page }) => {
   const reads = await openSealed(page);
