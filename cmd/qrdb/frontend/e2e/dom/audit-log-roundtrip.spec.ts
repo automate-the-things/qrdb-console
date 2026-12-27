@@ -379,7 +379,7 @@ test("audit log tenant filter: the picker lists the server's tenants and a cross
   const reason = ((await refused.json()) as { error: string }).error;
   expect(reason).not.toBe("");
   await applyFilter(page, { tenant: TENANT_ID });
-  await expect(page.locator(".toast .alert").filter({ hasText: "403" }).filter({ hasText: reason }).first()).toBeVisible({
+  await expect(page.getByTestId("audit-error").filter({ hasText: "403" }).filter({ hasText: reason })).toBeVisible({
     timeout: LOAD_TIMEOUT,
   });
   await expect(dataRows(page)).toHaveCount(0);
