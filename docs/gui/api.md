@@ -76,7 +76,9 @@ from the share holders panel.
 
 `DatabaseWorkspace.svelte` narrows the client with `databaseScoped`, so the
 tools work on the open database. Collections, SQL browser and Settings get the
-client as it is and name the database in each call.
+client as it is and name the database in each call. The index operations of the
+Indexes tab in Collections are the exception: they pass no database, and only
+the index name, `<database>.<collection>.<field>`, holds it.
 
 | Service: operations | Screen in `views/user/` | Specs |
 |---|---|---|
@@ -99,6 +101,9 @@ client as it is and name the database in each call.
   are not offered.
 - A browser cannot name a path on the server, so it imports with
   `importContent`. The desktop can import a path with `importFile`.
+- The list of value codecs (`availableCodecs`) is desktop only. A browser does not
+  ask for it: the Batch tab lists `json` alone and says that the server list is
+  unavailable.
 - `DatabaseWorkspace.svelte` hides the RAG tab when `admin.capabilities` reports
   `rag` as false. It hides the Verifiable Logs tab when `vlog.list` answers that
   the server has no such service. Specs: `rag`, `vlog`.
