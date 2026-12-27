@@ -24,7 +24,6 @@
   import { onMount } from "svelte";
   import { ChevronLeft } from "@lucide/svelte";
   import { showToast } from "$stores/toast.svelte.ts";
-  import TenantSelect from "../../components/admin/TenantSelect.svelte";
   import { ConfirmDialog } from "../../components/ui/index.ts";
   import { errorText } from "./tenantDefault.ts";
 
@@ -45,7 +44,6 @@
   let username: string = $state("");
   let email: string = $state("");
   let displayName: string = $state("");
-  let tenantId: string = $state("");
   let selectedRoleIds: string[] = $state([]);
   let existingUser: User | null = $state(null);
   let availableRoles: Role[] = $state([]);
@@ -111,9 +109,6 @@
         username = user.username;
         email = user.email ?? "";
         displayName = user.name ?? "";
-        // Never allow tenantId to become undefined — TenantSelect's
-        // $bindable has a fallback value which throws if bound to undefined.
-        tenantId = user.tenantId ?? "default";
         selectedRoleIds = [...user.roleIds];
       }
     } catch (err: unknown) {
@@ -455,22 +450,11 @@
               />
             </label>
 
-            <!-- Tenant: the server creates users in the caller's own only -->
-            {#if isCreate}
-              <div class="form-control w-full" data-testid="user-tenant">
-                <div class="label"><span class="label-text">Tenant</span></div>
-                <p class="text-sm">Your tenant</p>
-              </div>
-            {:else}
-              <TenantSelect
-                id="user-detail-tenant"
-                {client}
-                bind:value={tenantId}
-                allowEmpty={false}
-                allowCreate={true}
-                size="sm"
-              />
-            {/if}
+            <!-- Tenant: a record is created in, and stays in, the caller's own -->
+            <div class="form-control w-full" data-testid="user-tenant">
+              <div class="label"><span class="label-text">Tenant</span></div>
+              <p class="text-sm">{existingUser?.tenantId ?? "Your tenant"}</p>
+            </div>
           </div>
 
           <!-- Metadata (existing users only) -->

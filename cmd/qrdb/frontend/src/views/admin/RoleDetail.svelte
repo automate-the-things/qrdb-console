@@ -18,7 +18,6 @@
   import { ChevronLeft } from "@lucide/svelte";
   import { showToast } from "$stores/toast.svelte.ts";
   import PermissionTreePicker from "../../components/admin/PermissionTreePicker.svelte";
-  import TenantSelect from "../../components/admin/TenantSelect.svelte";
   import { errorText } from "./tenantDefault.ts";
 
   let {
@@ -36,7 +35,6 @@
   // ---------------------------------------------------------------------------
 
   let name: string = $state("");
-  let tenantId: string = $state("");
   let selectedPermissions: string[] = $state([]);
   let databases: DatabaseInfo[] = $state([]);
   let selectedDatabaseScope: string[] = $state([]);
@@ -68,9 +66,6 @@
         const role: Role = await client.roles.get(roleId);
         existingRole = role;
         name = role.name;
-        // Never allow tenantId to become undefined — TenantSelect's $bindable
-        // has a fallback value which throws if bound to undefined.
-        tenantId = role.tenantId ?? "default";
         selectedPermissions = [...role.permissions];
 
         // Extract database scope from permissions
@@ -210,22 +205,11 @@
             />
           </label>
 
-          <!-- Tenant: the server creates roles in the caller's own only -->
-          {#if isCreate}
-            <div class="form-control w-full max-w-md" data-testid="role-tenant">
-              <div class="label"><span class="label-text">Tenant</span></div>
-              <p class="text-sm">Your tenant</p>
-            </div>
-          {:else}
-            <TenantSelect
-              id="role-detail-tenant"
-              {client}
-              bind:value={tenantId}
-              allowEmpty={false}
-              allowCreate={true}
-              size="sm"
-            />
-          {/if}
+          <!-- Tenant: a record is created in, and stays in, the caller's own -->
+          <div class="form-control w-full max-w-md" data-testid="role-tenant">
+            <div class="label"><span class="label-text">Tenant</span></div>
+            <p class="text-sm">{existingRole?.tenantId ?? "Your tenant"}</p>
+          </div>
         </div>
 
         <!-- Metadata (existing roles only) -->

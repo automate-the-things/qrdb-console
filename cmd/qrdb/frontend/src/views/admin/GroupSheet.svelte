@@ -26,7 +26,6 @@
     Button,
     ConfirmDialog,
     Field,
-    Select,
     Sheet,
     TextInput,
     Toggle,
@@ -174,24 +173,10 @@
             data-testid="group-description"
           />{/snippet}
       </Field>
-      {#if group === null}
-        <div class="flex flex-col gap-1" data-testid="group-tenant">
-          <span class="text-sm font-medium">Tenant</span>
-          <p class="text-sm">Your tenant</p>
-        </div>
-      {:else}
-        <Field label="Tenant" hint="A group stays in its tenant." required>
-          {#snippet control(c)}
-            <Select
-              {...c}
-              options={[{ value: group.tenantId, label: group.tenantId }]}
-              value={group.tenantId}
-              disabled
-              data-testid="group-tenant"
-            />
-          {/snippet}
-        </Field>
-      {/if}
+      <div class="flex flex-col gap-1" data-testid="group-tenant">
+        <span class="text-sm font-medium">Tenant</span>
+        <p class="text-sm">{group?.tenantId ?? "Your tenant"}</p>
+      </div>
       <fieldset class="flex flex-col gap-2" data-testid="group-roles">
         <legend class="mb-2 text-sm font-medium">Roles</legend>
         {#each roles as role (role.id)}
