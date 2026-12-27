@@ -190,7 +190,7 @@ test.describe("Document field types", () => {
     expect(await inserted(page)).toEqual([{ meta: { good: true } }]);
   });
 
-  for (const wrong of ["1e", "1e400"]) {
+  for (const wrong of ["1e", "1e400", "1e-400"]) {
     test(`${wrong} in a DOUBLE field is refused on insert until it is corrected`, async ({ page }) => {
       const sheet = await openInsertSheet(page);
       const field = await addField(sheet, "price", "DOUBLE");
@@ -207,6 +207,28 @@ test.describe("Document field types", () => {
       expect(await inserted(page)).toEqual([{ price: 100000 }]);
     });
   }
+
+  for (const zero of ["0", "-0", "0.0", "0e5"]) {
+    test(`${zero} in a DOUBLE field is sent as the number 0`, async ({ page }) => {
+      const sheet = await openInsertSheet(page);
+      const field = await addField(sheet, "price", "DOUBLE");
+      await field.fill("2.5");
+      await retype(field, zero);
+      await insertButton(sheet).click();
+
+      await expect(page.getByText("Document inserted").first()).toBeVisible();
+      expect(await inserted(page)).toEqual([{ price: 0 }]);
+    });
+  }
+
+  test("every way to write zero is accepted in a JSON field", async ({ page }) => {
+    const sheet = await openInsertSheet(page);
+    await (await addField(sheet, "meta", "JSON")).fill("[0, -0, 0.0, 0e5]");
+    await insertButton(sheet).click();
+
+    await expect(page.getByText("Document inserted").first()).toBeVisible();
+    expect(await inserted(page)).toEqual([{ meta: [0, 0, 0, 0] }]);
+  });
 
   test("an emptied DOUBLE field is sent as the number 0", async ({ page }) => {
     const sheet = await openInsertSheet(page);
@@ -243,6 +265,8 @@ test.describe("Document field types", () => {
     { literal: "9.007199254740993e15", text: '{"id": 9.007199254740993e15}' },
     { literal: "1e400", text: '{"id": 1e400}' },
     { literal: "-1e400", text: "-1e400" },
+    { literal: "1e-400", text: '{"id": 1e-400}' },
+    { literal: "-0.5E-400", text: "[0, -0.5E-400]" },
   ];
   for (const { literal, text } of changedNumbers) {
     test(`a JSON field with ${text} is refused on insert, and names the number`, async ({ page }) => {
