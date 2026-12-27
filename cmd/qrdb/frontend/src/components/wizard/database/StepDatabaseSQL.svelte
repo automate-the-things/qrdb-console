@@ -18,6 +18,7 @@
   import { Button, Field, TextInput } from "../../ui/index.ts";
   import { dbWizardStore } from "$stores/database-wizard.svelte.ts";
   import { isMultiNodeServer } from "$stores/connection-manager.svelte.ts";
+  import { protocolAbsence, sqlCapabilities, SQL_UNREPORTED } from "../../../lib/sqlCapabilities.ts";
   import { errorMessage, splitList } from "../../database/settings-validation.ts";
 
   let { client, onNext, onBack }: { client: Client; onNext: () => void; onBack: () => void } =
@@ -37,12 +38,15 @@
   // wizard sends no protocol.etcd.
   let etcdCompiled: boolean | null = $state(null);
   let capabilitiesError = $state("");
+  // The same answer's SQL flags; a refused call restricts neither protocol.
+  let sqlCaps = $state.raw(SQL_UNREPORTED);
 
   onMount(() => {
     client.admin
       .capabilities()
       .then((caps) => {
         etcdCompiled = caps.etcd === true;
+        sqlCaps = sqlCapabilities(caps);
       })
       .catch((err: unknown) => {
         capabilitiesError = errorMessage(err, "the capabilities call failed");
@@ -88,6 +92,7 @@
             type="checkbox"
             class="checkbox checkbox-primary"
             bind:checked={sqlMySQL}
+            disabled={sqlCaps.mysql === false && !sqlMySQL}
           />
           <div>
             <span class="font-semibold">MySQL</span>
@@ -95,6 +100,7 @@
               MySQL wire protocol (default port 3306). Compatible with MySQL
               clients, ORMs, and database tools.
             </p>
+            {#if sqlCaps.mysql === false}<p class="text-sm">{protocolAbsence(sqlCaps, "mysql")}</p>{/if}
           </div>
         </label>
 
@@ -105,6 +111,7 @@
             type="checkbox"
             class="checkbox checkbox-primary"
             bind:checked={sqlPostgreSQL}
+            disabled={sqlCaps.postgresql === false && !sqlPostgreSQL}
           />
           <div>
             <span class="font-semibold">PostgreSQL</span>
@@ -112,6 +119,7 @@
               PostgreSQL wire protocol (default port 5432). Compatible with
               PostgreSQL clients, psql, and database tools.
             </p>
+            {#if sqlCaps.postgresql === false}<p class="text-sm">{protocolAbsence(sqlCaps, "postgresql")}</p>{/if}
           </div>
         </label>
 

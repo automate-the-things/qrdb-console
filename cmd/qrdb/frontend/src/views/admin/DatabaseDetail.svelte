@@ -25,6 +25,7 @@
   import type { Tone } from "../../components/ui/index.ts";
   import { showToast } from "$stores/toast.svelte.ts";
   import { removeDatabase, updateDatabase } from "$stores/database.svelte.ts";
+  import { fetchSqlCapabilities, protocolAbsence, SQL_UNREPORTED } from "../../lib/sqlCapabilities.ts";
   import DatabaseHoldersPanel from "../../components/DatabaseHoldersPanel.svelte";
   import DatabaseSettingsForms from "../../components/database/DatabaseSettingsForms.svelte";
   import DatabaseEtcdSettings from "../../components/database/DatabaseEtcdSettings.svelte";
@@ -40,6 +41,7 @@
   let confirmDrop = $state(false);
   let dropping = $state(false);
   let sqlUpdating = $state(false);
+  let sqlCaps = $state.raw(SQL_UNREPORTED);
   let targetReplicas = $state("1");
   let scaling = $state(false);
   const targetValid = $derived(Number.isInteger(Number(targetReplicas)) && Number(targetReplicas) >= 1);
@@ -130,6 +132,9 @@
 
   onMount(() => {
     void load();
+    void fetchSqlCapabilities(client).then((caps) => {
+      sqlCaps = caps;
+    });
   });
 </script>
 
@@ -215,15 +220,17 @@
       <p class="text-sm text-lichen">Serve this database over the MySQL or PostgreSQL wire protocol.</p>
       <Toggle
         label="MySQL"
+        hint={protocolAbsence(sqlCaps, "mysql")}
         checked={db.protocol?.mysql ?? false}
-        disabled={sqlUpdating}
+        disabled={sqlUpdating || (sqlCaps.mysql === false && !db.protocol?.mysql)}
         onchange={(on) => void setProtocol("mysql", on)}
         data-testid="database-sql-mysql"
       />
       <Toggle
         label="PostgreSQL"
+        hint={protocolAbsence(sqlCaps, "postgresql")}
         checked={db.protocol?.postgresql ?? false}
-        disabled={sqlUpdating}
+        disabled={sqlUpdating || (sqlCaps.postgresql === false && !db.protocol?.postgresql)}
         onchange={(on) => void setProtocol("postgresql", on)}
         data-testid="database-sql-postgresql"
       />
