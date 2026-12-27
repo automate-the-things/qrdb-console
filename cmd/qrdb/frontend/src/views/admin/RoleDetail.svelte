@@ -19,7 +19,7 @@
   import { showToast } from "$stores/toast.svelte.ts";
   import PermissionTreePicker from "../../components/admin/PermissionTreePicker.svelte";
   import TenantSelect from "../../components/admin/TenantSelect.svelte";
-  import { defaultTenantId, errorText } from "./tenantDefault.ts";
+  import { errorText } from "./tenantDefault.ts";
 
   let {
     client,
@@ -64,9 +64,7 @@
       const dbs = await client.database.list();
       databases = dbs;
 
-      if (roleId === null) {
-        tenantId = await defaultTenantId(client);
-      } else {
+      if (roleId !== null) {
         const role: Role = await client.roles.get(roleId);
         existingRole = role;
         name = role.name;
@@ -110,7 +108,8 @@
       if (isCreate) {
         await client.roles.create({
           name: name.trim(),
-          tenantId: tenantId.trim(),
+          // No tenantId: the server creates in the caller's own tenant and
+          // refuses any other.
           permissions: selectedPermissions,
         });
         showToast("success", `Role "${name}" created`);
@@ -211,9 +210,13 @@
             />
           </label>
 
-          <!-- Tenant ID -->
-          <label class="form-control w-full max-w-md" for="role-detail-tenant">
-            <div class="label"><span class="label-text">Tenant ID</span></div>
+          <!-- Tenant: the server creates roles in the caller's own only -->
+          {#if isCreate}
+            <div class="form-control w-full max-w-md" data-testid="role-tenant">
+              <div class="label"><span class="label-text">Tenant</span></div>
+              <p class="text-sm">Your tenant</p>
+            </div>
+          {:else}
             <TenantSelect
               id="role-detail-tenant"
               {client}
@@ -222,7 +225,7 @@
               allowCreate={true}
               size="sm"
             />
-          </label>
+          {/if}
         </div>
 
         <!-- Metadata (existing roles only) -->

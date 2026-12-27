@@ -60,9 +60,6 @@
       ? [{ value: tenantFilter, label: tenantFilter }]
       : []),
   ]);
-  let createTenantId = $derived(
-    tenantFilter || identityStore.tenantId || (tenants[0]?.value ?? ""),
-  );
 
   const columns: Column<Group>[] = [
     { id: "name", label: "Name", sortable: true },
@@ -217,8 +214,6 @@
   <GroupSheet
     {client}
     group={null}
-    {tenants}
-    defaultTenantId={createTenantId}
     onclose={closeSheet}
     oncreated={created}
     onchanged={() => void loadGroups()}
@@ -228,8 +223,6 @@
     <GroupSheet
       {client}
       group={detail}
-      {tenants}
-      defaultTenantId={detail.tenantId}
       onclose={closeSheet}
       oncreated={created}
       onchanged={() => void loadGroups()}

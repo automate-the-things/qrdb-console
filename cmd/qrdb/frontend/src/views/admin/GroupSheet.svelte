@@ -13,10 +13,10 @@
      Contact licensing@automatethethings.com for commercial licensing options.
 
   GroupSheet: the create form (?sheet=create-group, group null) or one
-  group's detail (?sheet=group-<id>): name, description, tenant and the roles
-  every member inherits; the detail adds the members and Delete group. A
-  group carries only its own tenant's roles, so switching the tenant of a
-  new group drops the selection and loads that tenant's roles.
+  group's detail (?sheet=group-<id>): name, description and the roles every
+  member inherits; the detail adds the members and Delete group. The server
+  creates and lists groups in the caller's own tenant only, so the form names
+  that tenant instead of offering a choice.
 -->
 <script lang="ts">
   import type { Client, Group, Role } from "@qrdb/sdk";
@@ -31,15 +31,12 @@
     TextInput,
     Toggle,
   } from "../../components/ui/index.ts";
-  import type { Option } from "../../components/ui/index.ts";
   import { errorText } from "../cluster/cluster-form.ts";
   import GroupMembers from "./GroupMembers.svelte";
 
   let {
     client,
     group,
-    tenants,
-    defaultTenantId,
     onclose,
     oncreated,
     onchanged,
@@ -47,10 +44,6 @@
     client: Client;
     /** The group shown; null for the create form. */
     group: Group | null;
-    /** The tenants a new group may belong to; empty when the list is unavailable. */
-    tenants: readonly Option[];
-    /** The tenant a new group starts in. */
-    defaultTenantId: string;
     onclose: () => void;
     /** A group was created. */
     oncreated: (g: Group) => void;
@@ -60,12 +53,10 @@
 
   let name = $state("");
   let description = $state("");
-  let tenantId = $state("");
   let roleIds = $state<string[]>([]);
   let roles = $state<Role[]>([]);
   let rolesError = $state("");
   let nameError = $state("");
-  let tenantError = $state("");
   // A server refusal is about the whole form (a role refused by the
   // Security Officer guard, say), not the Name field.
   let saveError = $state("");
@@ -73,47 +64,17 @@
   let confirmDelete = $state(false);
 
   let isCreate = $derived(group === null);
-  // A tenant the list does not hold (the group's own, or one typed by hand)
-  // stays selectable.
-  let tenantOptions = $derived(
-    tenantId === "" || tenants.some((t) => t.value === tenantId)
-      ? tenants
-      : [...tenants, { value: tenantId, label: tenantId }],
-  );
 
-  /** Identity of the latest roles request; an older reply is dropped. */
-  let rolesRequest = 0;
-
-  /**
-   * Loads the roles of tenant tid. A reply is applied only while it answers
-   * the latest request and tid is still the selected tenant, so a slow reply
-   * for a tenant switched away from never replaces the current tenant's roles.
-   */
-  async function loadRoles(tid: string): Promise<void> {
-    const request = ++rolesRequest;
-    if (tid === "") {
-      roles = [];
-      return;
-    }
+  /** Loads the roles of the caller's own tenant, the only ones a group may carry. */
+  async function loadRoles(): Promise<void> {
     try {
-      const page = await client.roles.list({ tenantId: tid });
-      if (request !== rolesRequest || tid !== tenantId) return;
+      const page = await client.roles.list({});
       roles = [...(page.roles ?? [])];
       rolesError = "";
     } catch (err: unknown) {
-      if (request !== rolesRequest) return;
       roles = [];
-      rolesError = `The roles of tenant ${tid} did not load: ${errorText(err)}.`;
+      rolesError = `The roles of your tenant did not load: ${errorText(err)}.`;
     }
-  }
-
-  function selectTenant(tid: string): void {
-    if (tid === tenantId) return;
-    tenantId = tid;
-    tenantError = "";
-    roleIds = [];
-    roles = [];
-    void loadRoles(tid);
   }
 
   function setRole(id: string, on: boolean): void {
@@ -125,15 +86,15 @@
     event.preventDefault();
     const n = name.trim();
     nameError = n === "" ? "Enter a group name, unique within its tenant." : "";
-    tenantError = isCreate && tenantId === "" ? "Choose the tenant the group belongs to." : "";
     saveError = "";
-    if (nameError !== "" || tenantError !== "") return;
+    if (nameError !== "") return;
     busy = true;
     try {
       if (group === null) {
         const created = await client.groups.create({
           name: n,
-          tenantId,
+          // No tenantId: the server creates in the caller's own tenant and
+          // refuses any other.
           description: description.trim(),
           roleIds,
         });
@@ -176,15 +137,12 @@
   }
 
   onMount(() => {
-    if (group === null) {
-      tenantId = defaultTenantId;
-    } else {
+    if (group !== null) {
       name = group.name;
       description = group.description;
-      tenantId = group.tenantId;
       roleIds = [...group.roleIds];
     }
-    void loadRoles(tenantId);
+    void loadRoles();
   });
 </script>
 
@@ -216,40 +174,19 @@
             data-testid="group-description"
           />{/snippet}
       </Field>
-      {#if group === null && tenants.length === 0}
-        <Field
-          label="Tenant"
-          hint="The tenant list is not available to you; enter the tenant ID."
-          required
-          error={tenantError}
-        >
-          {#snippet control(c)}
-            <TextInput
-              {...c}
-              mono
-              value={tenantId}
-              onchange={(e) => selectTenant((e.currentTarget as HTMLInputElement).value.trim())}
-              data-testid="group-tenant"
-            />
-          {/snippet}
-        </Field>
+      {#if group === null}
+        <div class="flex flex-col gap-1" data-testid="group-tenant">
+          <span class="text-sm font-medium">Tenant</span>
+          <p class="text-sm">Your tenant</p>
+        </div>
       {:else}
-        <Field
-          label="Tenant"
-          hint={group === null
-            ? "Members and roles come from this tenant."
-            : "A group stays in its tenant."}
-          required
-          error={tenantError}
-        >
+        <Field label="Tenant" hint="A group stays in its tenant." required>
           {#snippet control(c)}
             <Select
               {...c}
-              options={tenantOptions}
-              value={tenantId}
-              placeholder="Choose a tenant"
-              disabled={group !== null}
-              onchange={(e) => selectTenant((e.currentTarget as HTMLSelectElement).value)}
+              options={[{ value: group.tenantId, label: group.tenantId }]}
+              value={group.tenantId}
+              disabled
               data-testid="group-tenant"
             />
           {/snippet}
@@ -266,11 +203,7 @@
           />
         {:else}
           <p class="text-sm text-lichen">
-            {rolesError !== ""
-              ? rolesError
-              : tenantId === ""
-                ? "Choose a tenant to see its roles."
-                : `Tenant ${tenantId} has no roles yet.`}
+            {rolesError !== "" ? rolesError : "Your tenant has no roles yet."}
           </p>
         {/each}
       </fieldset>
