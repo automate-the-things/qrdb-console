@@ -303,11 +303,9 @@ async function injectStatefulVectorBinding(
           const vecs = vectorStore.get(r.namespace);
           const info = namespaceStore.get(r.namespace);
           return {
-            total_vectors: vecs ? vecs.size : 0,
-            dimensions: info?.dimension ?? 0,
+            vector_count: vecs ? vecs.size : 0,
+            dimension: info?.dimension ?? 0,
             index_type: "flat",
-            distance_metric: "cosine",
-            last_rebuilt: "2026-01-01T00:00:00Z",
           };
         },
 
