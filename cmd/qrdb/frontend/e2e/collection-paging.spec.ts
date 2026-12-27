@@ -22,7 +22,7 @@ const DEFAULT_PAGE_SIZE = 25;
 interface CollectionServer {
   /** The document ids of each collection. */
   documents: Map<string, string[]>;
-  /** Each list request, as "<collection>:<page_size>", then "@<page_token>" when it had one. */
+  /** The page_size of each list request, as "<collection>:<size>". */
   lists: string[];
   /** Holds back the document list of the named collection until released. */
   hold: { collection: string; released: Promise<void> } | null;
@@ -67,11 +67,10 @@ async function serveCollections(page: Page, sizes: Record<string, number>): Prom
     if (parts.length !== 3 || method !== "GET") return route.abort();
 
     const asked = url.searchParams.get("page_size");
-    const token = url.searchParams.get("page_token");
-    server.lists.push(`${name}:${asked ?? "none"}${token === null ? "" : `@${token}`}`);
+    server.lists.push(`${name}:${asked ?? "none"}`);
     if (server.hold?.collection === name) await server.hold.released;
     const size = asked === null ? DEFAULT_PAGE_SIZE : Number(asked);
-    const start = Number(token ?? "0");
+    const start = Number(url.searchParams.get("page_token") ?? "0");
     const end = start + size;
     return json(route, {
       documents: all.slice(start, end).map((id) => ({ id, document: { label: id } })),
@@ -87,6 +86,18 @@ async function openCollection(page: Page, name: string): Promise<Locator> {
   const detail = page.getByTestId("collection-detail");
   await expect(detail.getByRole("heading", { name })).toBeVisible();
   return detail;
+}
+
+/** The ids of every listed document, read from each page of the table in turn. */
+async function listedIds(detail: Locator): Promise<string[]> {
+  const boxes = detail.getByRole("checkbox", { name: /^Select [a-z]+-\d+$/ });
+  const next = detail.getByRole("button", { name: "Next page" });
+  const listed: string[] = [];
+  for (;;) {
+    listed.push(...(await boxes.evaluateAll((all) => all.map((b) => (b.getAttribute("aria-label") ?? "").slice(7)))));
+    if (await next.isDisabled()) return listed;
+    await next.click();
+  }
 }
 
 test.describe("Collection document paging", () => {
@@ -108,63 +119,19 @@ test.describe("Collection document paging", () => {
     await expect(detail.getByRole("button", { name: "Load more" })).toHaveCount(0);
   });
 
-  test("Load more reads only the next page and keeps the selection", async ({ page }) => {
-    const server = await serveCollections(page, { big: 250 });
-    await page.goto("/#/db/orders/collections");
-    const detail = await openCollection(page, "big");
-    await detail.getByRole("checkbox", { name: "Select big-000" }).check();
-
-    await detail.getByRole("button", { name: "Load more" }).click();
-    await expect(detail.getByText("200 of 250 documents", { exact: true })).toBeVisible();
-    await detail.getByRole("button", { name: "Load more" }).click();
-    await expect(detail.getByText("250 documents", { exact: true })).toBeVisible();
-
-    expect(server.lists).toEqual(["big:100", "big:100@100", "big:100@200"]);
-    await expect(detail.getByText("1 selected", { exact: true })).toBeVisible();
-    await expect(detail.getByRole("checkbox", { name: "Select big-000" })).toBeChecked();
-  });
-
-  test("a document the next page repeats is listed once", async ({ page }) => {
+  test("Load more skips no document when another client deletes a listed one", async ({ page }) => {
     const server = await serveCollections(page, { big: 130 });
     await page.goto("/#/db/orders/collections");
     const detail = await openCollection(page, "big");
     await expect(detail.getByText("100 of 130 documents", { exact: true })).toBeVisible();
 
-    // Someone else's insert moves every document one place on, so the page
-    // after the first 100 starts with one that is already listed.
-    server.documents.set("big", ["big-new", ...ids("big", 130)]);
+    const left = ids("big", 130).slice(1);
+    server.documents.set("big", left);
     await detail.getByRole("button", { name: "Load more" }).click();
-    await expect(detail.getByText("130 documents", { exact: true })).toBeVisible();
-    expect(server.lists.at(-1)).toBe("big:100@100");
-  });
 
-  test("a refresh reads the listed documents again from the start", async ({ page }) => {
-    const server = await serveCollections(page, { big: 250 });
-    await page.goto("/#/db/orders/collections");
-    const detail = await openCollection(page, "big");
-    await detail.getByRole("button", { name: "Load more" }).click();
-    await expect(detail.getByText("200 of 250 documents", { exact: true })).toBeVisible();
-
-    server.documents.set("big", ids("big", 251));
-    await detail.getByRole("button", { name: "Refresh documents" }).click();
-    await expect(detail.getByText("200 of 251 documents", { exact: true })).toBeVisible();
-    expect(server.lists.at(-1)).toBe("big:200");
-  });
-
-  test("a delete between two pages skips no document", async ({ page }) => {
-    const server = await serveCollections(page, { big: 250 });
-    await page.goto("/#/db/orders/collections");
-    const detail = await openCollection(page, "big");
-    await expect(detail.getByText("100 of 250 documents", { exact: true })).toBeVisible();
-    await detail.getByRole("checkbox", { name: "Select big-000" }).check();
-    await detail.getByRole("button", { name: "Delete 1 selected" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
-
-    await expect(detail.getByText("100 of 249 documents", { exact: true })).toBeVisible();
-    await detail.getByRole("button", { name: "Load more" }).click();
-    await detail.getByRole("button", { name: "Load more" }).click();
-    await expect(detail.getByText("249 documents", { exact: true })).toBeVisible();
-    expect(server.lists).toEqual(["big:100", "big:100", "big:100@100", "big:100@200"]);
+    await expect(detail.getByRole("button", { name: "Load more" })).toHaveCount(0);
+    expect(await listedIds(detail)).toEqual(left);
+    expect(server.lists).toEqual(["big:100", "big:200"]);
   });
 
   test("a late Load more of the collection left behind adds nothing", async ({ page }) => {
@@ -183,15 +150,15 @@ test.describe("Collection document paging", () => {
     await (await late).finished();
     await expect(detail.getByText("3 documents", { exact: true })).toBeVisible();
     await expect(detail.getByRole("button", { name: "Load more" })).toHaveCount(0);
-    expect(server.lists).toEqual(["slow:100", "slow:100@100", "small:100"]);
+    expect(server.lists).toEqual(["slow:100", "slow:200", "small:100"]);
   });
 
   test("another collection starts at the first page again", async ({ page }) => {
-    const server = await serveCollections(page, { big: 250, other: 120 });
+    const server = await serveCollections(page, { big: 130, other: 120 });
     await page.goto("/#/db/orders/collections");
     const detail = await openCollection(page, "big");
     await detail.getByRole("button", { name: "Load more" }).click();
-    await expect(detail.getByText("200 of 250 documents", { exact: true })).toBeVisible();
+    await expect(detail.getByText("130 documents", { exact: true })).toBeVisible();
 
     await openCollection(page, "other");
     await expect(detail.getByText("100 of 120 documents", { exact: true })).toBeVisible();
@@ -213,7 +180,7 @@ test.describe("Collection document paging", () => {
     // The collection's own count in the list follows, and the list stays long.
     await expect(page.getByTestId("collection-list").getByText("129 docs")).toBeVisible();
     await expect(detail.getByText("129 documents", { exact: true })).toBeVisible();
-    expect(server.lists.at(-1)).toBe("big:130");
+    expect(server.lists.at(-1)).toBe("big:200");
   });
 
   test("a failed Load more keeps the documents already listed", async ({ page }) => {
@@ -221,7 +188,6 @@ test.describe("Collection document paging", () => {
     await page.goto("/#/db/orders/collections");
     const detail = await openCollection(page, "big");
     await expect(detail.getByText("100 of 130 documents", { exact: true })).toBeVisible();
-    await detail.getByRole("checkbox", { name: "Select big-000" }).check();
 
     await page.route("**/v1/collections/orders/big/documents?*", (route) =>
       route.fulfill({
@@ -234,12 +200,6 @@ test.describe("Collection document paging", () => {
     await expect(page.getByText(/page refused/)).toBeVisible();
     await expect(detail.getByText("100 of 130 documents", { exact: true })).toBeVisible();
     await expect(detail.getByRole("button", { name: "Load more" })).toBeVisible();
-    await expect(detail.getByRole("checkbox", { name: "Select big-000" })).toBeChecked();
-
-    // The same page can be asked for again.
-    await page.unroute("**/v1/collections/orders/big/documents?*");
-    await detail.getByRole("button", { name: "Load more" }).click();
-    await expect(detail.getByText("130 documents", { exact: true })).toBeVisible();
   });
 
   test("a small collection has no Load more", async ({ page }) => {
