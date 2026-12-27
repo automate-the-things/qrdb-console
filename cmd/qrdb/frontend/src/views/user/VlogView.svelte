@@ -94,6 +94,8 @@
   let rotatedKeyVersion: number | null = $state(null);
   let expireCutoff = $state("0");
   let confirmExpire = $state(false);
+  /** Counts the times the log sheet was opened, closed or given a new client. */
+  let sheetGeneration = 0;
 
   const createOpen = $derived(routerStore.sheet === CREATE_SHEET);
   const selectedLog = $derived.by((): string | null => {
@@ -133,6 +135,7 @@
   }
 
   function resetLogState(): void {
+    sheetGeneration += 1;
     head = null;
     headFailed = false;
     entries = [];
@@ -145,10 +148,12 @@
 
   async function loadLogs(): Promise<void> {
     loading = true;
-    logsFailed = false;
+    // Older rows stay marked as old until a list loads.
+    if (logs.length === 0) logsFailed = false;
     try {
       const result = await client.vlog.list();
       logs = result.logs.map((name) => ({ name }));
+      logsFailed = false;
     } catch (err: unknown) {
       logsFailed = true;
       showToast("error", errorText(err));
@@ -157,16 +162,22 @@
     }
   }
 
-  // The sheet shows only the open log's answers: every handler below drops an
-  // answer that arrives after another log was opened.
+  // An answer is applied only to the sheet that asked for it: every handler
+  // below drops one that arrives after the sheet was closed, opened again or
+  // given a new client. A log's name does not tell two openings of it apart.
   async function loadHead(log: string): Promise<void> {
     if (selectedLog !== log) return;
-    headFailed = false;
+    const sheet = sheetGeneration;
+    // An older head stays marked as old until a head loads.
+    if (head === null) headFailed = false;
     try {
       const next = await client.vlog.head(log);
-      if (selectedLog === log) head = next;
+      if (sheet === sheetGeneration) {
+        head = next;
+        headFailed = false;
+      }
     } catch (err: unknown) {
-      if (selectedLog === log) headFailed = true;
+      if (sheet === sheetGeneration) headFailed = true;
       showToast("error", errorText(err));
     }
   }
@@ -206,7 +217,8 @@
   }
 
   async function handleAppend(log: string): Promise<void> {
-    const lines = appendText.split("\n").filter((line) => line !== "");
+    const sent = appendText;
+    const lines = sent.split("\n").filter((line) => line !== "");
     if (lines.length === 0) {
       showToast("warning", "Enter at least one entry.");
       return;
@@ -214,7 +226,8 @@
     try {
       const result = await client.vlog.append({ log, entries: lines.map(encodeBody) });
       showToast("success", `Appended ${result.count} entries from index ${result.firstIndex}.`);
-      appendText = "";
+      // Text typed since is another append.
+      if (appendText === sent) appendText = "";
       await loadHead(log);
     } catch (err: unknown) {
       showToast("error", errorText(err));
@@ -226,9 +239,10 @@
     if (from === null) return;
     const limit = parseCount(getLimit, "Limit");
     if (limit === null) return;
+    const sheet = sheetGeneration;
     try {
       const result = await client.vlog.get({ log, from, limit });
-      if (selectedLog === log) entries = [...result.entries];
+      if (sheet === sheetGeneration) entries = [...result.entries];
     } catch (err: unknown) {
       showToast("error", errorText(err));
     }
@@ -239,9 +253,10 @@
     if (index === null) return;
     const size = parseCount(inclusionSize, "Size");
     if (size === null) return;
+    const sheet = sheetGeneration;
     try {
       const proof = await client.vlog.proveInclusion({ log, index, size });
-      if (selectedLog === log) inclusionProof = proof;
+      if (sheet === sheetGeneration) inclusionProof = proof;
     } catch (err: unknown) {
       showToast("error", errorText(err));
     }
@@ -252,19 +267,20 @@
     if (size1 === null) return;
     const size2 = parseCount(consistencySize2, "Size 2");
     if (size2 === null) return;
+    const sheet = sheetGeneration;
     try {
       const proof = await client.vlog.proveConsistency({ log, size1, size2 });
-      if (selectedLog === log) consistencyProof = proof;
+      if (sheet === sheetGeneration) consistencyProof = proof;
     } catch (err: unknown) {
       showToast("error", errorText(err));
     }
   }
 
   async function handleSignHead(log: string): Promise<void> {
+    const sheet = sheetGeneration;
     try {
       const signed = await client.vlog.signHead(log);
-      if (selectedLog !== log) return;
-      signedHead = signed;
+      if (sheet === sheetGeneration) signedHead = signed;
       await loadHead(log);
     } catch (err: unknown) {
       showToast("error", errorText(err));
@@ -272,9 +288,10 @@
   }
 
   async function handleRotate(log: string): Promise<void> {
+    const sheet = sheetGeneration;
     try {
       const result = await client.vlog.rotateKey({ log, signingKeyType: rotateKeyType as VlogSignatureType });
-      if (selectedLog === log) rotatedKeyVersion = result.key.version;
+      if (sheet === sheetGeneration) rotatedKeyVersion = result.key.version;
       showToast("success", `Head-signing key rotated to version ${result.key.version}.`);
     } catch (err: unknown) {
       showToast("error", errorText(err));
@@ -302,8 +319,10 @@
   }
 
   // The log sheet follows the route: a deep link to ?sheet=log-<name> reads
-  // that log's head.
+  // that log's head. A new client is a new database: its log of that name is
+  // another one, so the sheet starts again.
   $effect(() => {
+    void client;
     const log = selectedLog;
     untrack(() => {
       resetLogState();
@@ -315,7 +334,6 @@
   $effect(() => {
     void client;
     untrack(() => {
-      resetLogState();
       logs = [];
       void loadLogs();
     });
@@ -334,6 +352,12 @@
     </div>
   </header>
 
+  {#if logsFailed && logs.length > 0}
+    <div class="flex flex-wrap items-center gap-3" data-testid="vlog-list-old">
+      <p class="text-sm text-lichen" role="status">Could not refresh the logs. This is the last list that loaded.</p>
+      <Button busy={loading} onclick={() => void loadLogs()}>Retry</Button>
+    </div>
+  {/if}
   <Table
     caption="Logs"
     {columns}
@@ -416,6 +440,14 @@
         {/if}
         <div data-testid="vlog-head">
           {#if head !== null}
+            {#if headFailed}
+              <div class="mb-3 flex flex-wrap items-center gap-3">
+                <p class="text-sm text-lichen" role="status">
+                  Could not refresh the head. The size and root are from an earlier read.
+                </p>
+                <Button onclick={() => void loadHead(log)}>Retry</Button>
+              </div>
+            {/if}
             <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm tabular-nums">
               <dt class="text-lichen">Size</dt>
               <dd class="text-bone" data-testid="vlog-head-size">{head.size}</dd>
