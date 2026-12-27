@@ -66,12 +66,26 @@
     { id: "actions", label: "Actions" },
   ];
 
+  // Counts the rotations and retirements shown. A refresh that started before
+  // the last one read an older keyring, so its answer or failure is dropped.
+  let changes = 0;
+
+  function showChanged(next: TenantDEKStatus): void {
+    changes++;
+    status = next;
+    loadError = "";
+  }
+
   async function load(): Promise<void> {
+    const startedAt = changes;
     loading = true;
     try {
-      status = await client.dek.status();
+      const read = await client.dek.status();
+      if (startedAt !== changes) return;
+      status = read;
       loadError = "";
     } catch (err: unknown) {
+      if (startedAt !== changes) return;
       loadError = `The keyring was not read. ${refusalText("status", err, tenantId)}`;
       // A failed refresh must not leave the last read on screen as if current:
       // drop it, so the page shows the error and offers no action on stale state.
@@ -85,8 +99,9 @@
     rotateBusy = true;
     actionError = "";
     try {
-      status = await client.dek.rotate();
-      showToast("success", `Rotated: version ${status.currentVersion} is now current. Earlier versions still decrypt.`);
+      const rotated = await client.dek.rotate();
+      showChanged(rotated);
+      showToast("success", `Rotated: version ${rotated.currentVersion} is now current. Earlier versions still decrypt.`);
     } catch (err: unknown) {
       actionError = `The key was not rotated. ${refusalText("rotate", err, tenantId)}`;
       showToast("error", actionError);
@@ -106,7 +121,7 @@
     retireBusy = true;
     actionError = "";
     try {
-      status = await client.dek.retire(version);
+      showChanged(await client.dek.retire(version));
       showToast("success", `Retired: version ${version}'s key is destroyed. Ciphertexts under it can no longer be read.`);
     } catch (err: unknown) {
       actionError = refusalText("retire", err, tenantId, version);
