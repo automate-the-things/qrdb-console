@@ -18,7 +18,7 @@
 <script lang="ts">
   import { Button, Field, Sheet, TextInput } from "../ui/index.ts";
   import { showToast } from "../../stores/toast.svelte.ts";
-  import { errMessage, parseJsonObject, parseVectorValues, type VectorClient } from "./vector.ts";
+  import { errMessage, parseJsonObject, parseVectorStrict, vectorIdError, type VectorClient } from "./vector.ts";
 
   let {
     open,
@@ -47,13 +47,19 @@
   });
 
   async function upsert(): Promise<void> {
-    if (namespace.trim() === "" || id.trim() === "" || values.trim() === "") {
+    const vectorId = id.trim();
+    if (namespace.trim() === "" || vectorId === "" || values.trim() === "") {
       showToast("warning", "Namespace, vector ID, and values are required.");
       return;
     }
-    const parsed = parseVectorValues(values);
-    if (parsed.length === 0) {
-      showToast("warning", "Values must be a comma-separated list of numbers.");
+    const idError = vectorIdError(vectorId);
+    if (idError !== null) {
+      showToast("warning", `Vector ${idError}`);
+      return;
+    }
+    const parsed = parseVectorStrict(values);
+    if (parsed.value === null) {
+      showToast("warning", parsed.error || "Values must be a comma-separated list of numbers.");
       return;
     }
     const md = metadata.trim() === "" ? {} : parseJsonObject(metadata, "Metadata");
@@ -63,8 +69,8 @@
     }
     busy = true;
     try {
-      await vector.upsertVector({ namespace, id, vector: parsed, metadata: md });
-      showToast("success", `Vector "${id}" upserted in namespace "${namespace}".`);
+      await vector.upsertVector({ namespace, id: vectorId, vector: parsed.value, metadata: md });
+      showToast("success", `Vector "${vectorId}" upserted in namespace "${namespace}".`);
       onupserted();
     } catch (err: unknown) {
       showToast("error", errMessage(err));
@@ -83,8 +89,8 @@
       void upsert();
     }}
   >
-    <Field label="Vector ID">
-      {#snippet control(a)}<TextInput {...a} mono placeholder="Unique ID" bind:value={id} data-testid="vec-upsert-id" />{/snippet}
+    <Field label="Vector ID" hint="A whole number from 1 to 9007199254740991.">
+      {#snippet control(a)}<TextInput {...a} mono placeholder="1" bind:value={id} data-testid="vec-upsert-id" />{/snippet}
     </Field>
     <Field label="Values" hint="Comma-separated numbers, one per dimension.">
       {#snippet control(a)}

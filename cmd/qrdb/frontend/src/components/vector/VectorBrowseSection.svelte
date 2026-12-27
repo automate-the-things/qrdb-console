@@ -21,7 +21,7 @@
   import { Button, ConfirmDialog, EmptyState, Table } from "../ui/index.ts";
   import type { Column } from "../ui/index.ts";
   import { showToast } from "../../stores/toast.svelte.ts";
-  import { errMessage, type VectorClient } from "./vector.ts";
+  import { errMessage, unsafeNumericId, type VectorClient } from "./vector.ts";
 
   let {
     vector,
@@ -97,6 +97,23 @@
     if (live) onlisted();
   }
 
+  /**
+   * Asks to delete the selection, unless it holds an ID the list route has
+   * rounded: that row may stand for another vector, so nothing is deleted
+   * and the selection stays.
+   */
+  function askBulkDelete(): void {
+    const unsafe = [...selected].find((id) => unsafeNumericId(id) !== null);
+    if (unsafe !== undefined) {
+      showToast(
+        "error",
+        `Vector id ${unsafe} exceeds the largest exact numeric id (${Number.MAX_SAFE_INTEGER}); the list cannot identify it exactly, so nothing was deleted.`,
+      );
+      return;
+    }
+    bulkDeleteOpen = true;
+  }
+
   async function confirmBulkDelete(): Promise<void> {
     bulkDeleteOpen = false;
     const ids = [...selected];
@@ -154,7 +171,7 @@
     {/if}
     {#if selected.size > 0}
       <span class="tabular-nums">{selected.size} selected</span>
-      <Button variant="danger" size="sm" icon={Trash2} onclick={() => (bulkDeleteOpen = true)}>Delete {selected.size} selected</Button>
+      <Button variant="danger" size="sm" icon={Trash2} onclick={askBulkDelete}>Delete {selected.size} selected</Button>
       <Button variant="ghost" size="sm" onclick={() => (selected = new Set())}>Clear selection</Button>
     {/if}
     <div class="ml-auto flex items-center gap-2">

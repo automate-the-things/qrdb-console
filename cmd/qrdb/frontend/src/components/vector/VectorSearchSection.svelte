@@ -25,8 +25,8 @@
     errMessage,
     parseJsonObject,
     parseVectorStrict,
-    parseVectorValues,
     resultRows,
+    vectorIdError,
     type ResultRow,
     type VectorClient,
   } from "./vector.ts";
@@ -58,6 +58,8 @@
   let live = true;
 
   const parsedQuery = $derived(parseVectorStrict(query));
+  // "0.1," is an error only on submit: the next number may be on its way.
+  const queryError = $derived(parsedQuery.incomplete ? "" : parsedQuery.error);
   const queryHint = $derived(
     parsedQuery.value !== null ? `${parsedQuery.value.length} dimensions` : "Comma-separated numbers.",
   );
@@ -118,6 +120,11 @@
         showToast("warning", "Vector ID is required for ID-based search.");
         return;
       }
+      const idError = vectorIdError(id);
+      if (idError !== null) {
+        showToast("warning", `Vector ${idError}`);
+        return;
+      }
       await run(() => vector.searchByID({ namespace, id, k }));
     } else {
       if (filter.trim() === "") {
@@ -138,9 +145,9 @@
       showToast("warning", "Select a namespace first.");
       return;
     }
-    const v = parseVectorValues(hybridVector);
-    if (v.length === 0) {
-      showToast("warning", "Vector values are required for hybrid search.");
+    const { value: v, error } = parseVectorStrict(hybridVector);
+    if (v === null) {
+      showToast("warning", error || "Vector values are required for hybrid search.");
       return;
     }
     const metadataFilters = parseJsonObject(hybridFilter, "Metadata filter");
@@ -180,7 +187,7 @@
       }}
     >
       {#if method === "vector"}
-        <Field label="Query vector" hint={parsedQuery.error === "" ? queryHint : ""} error={parsedQuery.error}>
+        <Field label="Query vector" hint={queryError === "" ? queryHint : ""} error={queryError}>
           {#snippet control(a)}
             <textarea
               {...a}

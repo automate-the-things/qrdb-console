@@ -36,7 +36,7 @@
     onupserted: () => void;
   } = $props();
 
-  const SAMPLE = '[\n  {"id": "v1", "vector": [0.1, 0.2, 0.3], "metadata": {}}\n]';
+  const SAMPLE = '[\n  {"id": "1", "vector": [0.1, 0.2, 0.3], "metadata": {}}\n]';
 
   let input = $state(SAMPLE);
   let result: BatchUpsertResponse | null = $state(null);
