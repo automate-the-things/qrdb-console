@@ -136,9 +136,18 @@
   }
 
   /**
+   * Whether a number as typed is outside the range of a double: too large, so
+   * it is read as infinity, or not zero but too small, so it is read as zero.
+   */
+  function outOfRange(literal: string): boolean {
+    const n = Number(literal);
+    return !Number.isFinite(n) || (n === 0 && /^[^eE]*[1-9]/.test(literal));
+  }
+
+  /**
    * The first number of a valid JSON text that a JavaScript number cannot
    * hold: a whole number outside the safe range, however it is written, or one
-   * that is not finite.
+   * outside the range of a double.
    * Strings are matched first, so digits inside them are never read as numbers.
    */
   function unsafeNumber(json: string): string | undefined {
@@ -146,7 +155,7 @@
     return tokens.find((token) => {
       if (token.startsWith('"')) return false;
       const n = Number(token);
-      return !Number.isFinite(n) || (Number.isInteger(n) && !Number.isSafeInteger(n));
+      return outOfRange(token) || (Number.isInteger(n) && !Number.isSafeInteger(n));
     });
   }
 
@@ -173,7 +182,7 @@
         setChecked(name, type, input.value, readable && /^(-?\d+)?$/.test(text) ? "" : "Enter a whole number.");
         break;
       case "DOUBLE":
-        setChecked(name, type, input.value, readable && Number.isFinite(Number(text)) ? "" : "Enter a number.");
+        setChecked(name, type, input.value, readable && !outOfRange(text) ? "" : "Enter a number.");
         break;
       default:
         set(name, type, input.value);
