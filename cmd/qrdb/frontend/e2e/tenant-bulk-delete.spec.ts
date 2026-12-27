@@ -348,4 +348,15 @@ test.describe("Admin - Tenant list sort", () => {
     await expect(idHeader).toHaveAttribute("aria-sort", "descending");
     await expect(ids).toHaveText([4, 1, 3, 2].map(tenantId));
   });
+
+  test("a sortable header shows the sort hint on hover", async ({ page }) => {
+    await page.goto("/");
+    await page.locator("aside").getByText("Tenants").click();
+    await expect(rows(page)).toHaveCount(4, { timeout: LOAD_TIMEOUT });
+    const header = table(page).locator('th[data-column-id="updatedAt"]');
+    const hint = header.locator("span:has(> svg)");
+    await expect(hint).toHaveCSS("opacity", "0");
+    await header.hover();
+    await expect(hint).toHaveCSS("opacity", "0.3");
+  });
 });
