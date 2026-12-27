@@ -49,6 +49,8 @@
   let fields: Record<string, unknown> = $state({});
   let json = $state("{}");
   let jsonError = $state("");
+  // True while a field of the form holds text its type refuses.
+  let fieldsInvalid = $state(false);
   // Remounts the fields form so its own added-field state starts fresh.
   let formKey = $state(0);
 
@@ -60,6 +62,7 @@
       fields = { ...initial };
       json = JSON.stringify(initial, null, 2);
       jsonError = "";
+      fieldsInvalid = false;
       formKey++;
     });
   });
@@ -79,17 +82,24 @@
     }
   }
 
+  /**
+   * Carries the edits to the other view. The control has already changed
+   * `mode`, so refusing the switch means setting it back.
+   */
   function switchMode(next: string): void {
     if (next === "json") {
-      json = JSON.stringify(fields, null, 2);
+      if (fieldsInvalid) mode = "form";
+      else json = JSON.stringify(fields, null, 2);
     } else {
       const parsed = parseJson(json);
-      if (parsed !== null) fields = parsed;
+      if (parsed === null) mode = "json";
+      else fields = parsed;
     }
   }
 
   function submit(e: SubmitEvent): void {
     e.preventDefault();
+    if (mode === "form" && fieldsInvalid) return;
     const doc = mode === "form" ? fields : parseJson(json);
     if (doc === null) return;
     onsave(doc);
@@ -119,6 +129,9 @@
           disabled={busy}
           onchange={(next) => {
             fields = next;
+          }}
+          oninvalid={(invalid) => {
+            fieldsInvalid = invalid;
           }}
         />
       {/key}
