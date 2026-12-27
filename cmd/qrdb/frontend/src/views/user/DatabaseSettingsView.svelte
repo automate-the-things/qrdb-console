@@ -119,21 +119,20 @@
   <section class="rounded-lg border border-pewter bg-felt p-4" aria-labelledby="db-proto-h" data-testid="db-protocols">
     <h2 id="db-proto-h" class="text-base font-semibold text-bone">SQL wire protocols</h2>
     <p class="mt-1 text-sm text-lichen">Serve this database over a SQL wire protocol. Changes apply at once, without a restart.</p>
+    <!-- Bound to the stored setting: a refused change leaves the switch where it was. -->
     <div class="mt-3 flex flex-col gap-3">
       <Toggle
         label="MySQL"
         hint={protocolAbsence(sqlCaps, "mysql") || "MySQL wire protocol, port 3306"}
-        checked={database.protocol?.mysql ?? false}
+        bind:checked={() => database.protocol?.mysql ?? false, (on) => void toggleSQL("mysql", on)}
         disabled={sqlUpdating || (sqlCaps.mysql === false && !database.protocol?.mysql)}
-        onchange={(on) => void toggleSQL("mysql", on)}
         data-testid="db-protocol-mysql"
       />
       <Toggle
         label="PostgreSQL"
         hint={protocolAbsence(sqlCaps, "postgresql") || "PostgreSQL wire protocol, port 5432"}
-        checked={database.protocol?.postgresql ?? false}
+        bind:checked={() => database.protocol?.postgresql ?? false, (on) => void toggleSQL("postgresql", on)}
         disabled={sqlUpdating || (sqlCaps.postgresql === false && !database.protocol?.postgresql)}
-        onchange={(on) => void toggleSQL("postgresql", on)}
         data-testid="db-protocol-postgresql"
       />
     </div>

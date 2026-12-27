@@ -72,6 +72,16 @@ async function drop(page: Page): Promise<void> {
   await page.getByTestId("database-drop-confirm-confirm").click();
 }
 
+/** Clicks a switch whose change the server refuses: it stays off and usable. */
+async function refuseProtocolChange(page: Page, toggle: Locator): Promise<void> {
+  const reason = `refused ${String(await toggle.getAttribute("data-testid"))}`;
+  await injectError(page, "DatabaseBinding.UpdateProtocol", reason);
+  await toggle.click();
+  await expect(page.getByText(reason)).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+}
+
 test.describe("Database state shared with the navigation and the workspace", () => {
   test.use({ mockState: twoDatabases });
 
@@ -119,5 +129,20 @@ test.describe("Database state shared with the navigation and the workspace", () 
     await expect(page.getByText("PostgreSQL disabled")).toBeVisible({ timeout: LOAD_TIMEOUT });
     await openWorkspace(page, "orders");
     await expect(sqlTab).toHaveCount(0);
+  });
+
+  test("a refused protocol change leaves the database page's switch where it was", async ({ page }) => {
+    await openApp(page);
+    await openDetail(page, "orders");
+    await refuseProtocolChange(page, page.getByTestId("database-sql-mysql"));
+    await refuseProtocolChange(page, page.getByTestId("database-sql-postgresql"));
+  });
+
+  test("a refused protocol change leaves the workspace settings' switch where it was", async ({ page }) => {
+    await openApp(page);
+    await openWorkspace(page, "orders");
+    await page.getByRole("tab", { name: "Settings", exact: true }).click();
+    await refuseProtocolChange(page, page.getByTestId("db-protocol-mysql"));
+    await refuseProtocolChange(page, page.getByTestId("db-protocol-postgresql"));
   });
 });
