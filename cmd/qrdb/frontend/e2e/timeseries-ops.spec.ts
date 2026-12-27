@@ -498,7 +498,7 @@ test.describe("TimeSeries operations", () => {
     const supported = ["Avg", "Sum", "Min", "Max", "Count", "Percentile"];
     await expect(
       page.getByTestId("ts-aggregate-card").getByTestId("ts-agg-function").locator("option"),
-    ).toHaveText(supported);
+    ).toHaveText(["Avg", "Sum", "Min", "Max", "Count", "Percentile (p99)"]);
     await expect(
       page.getByTestId("ts-rich-card").getByTestId("ts-rich-aggregation").locator("option"),
     ).toHaveText(["None", ...supported]);

@@ -14,8 +14,9 @@
 
   Time series: the database's metrics, then one metric's points over a time
   range with its aggregate, rich query and retention sections. The metric
-  is at ?sheet=ts-metric-<metric>, a point at ?sheet=ts-point-<metric>/<ns>
-  and the write sheet at ?sheet=ts-write.
+  is at ?sheet=ts-metric-<metric>, a point at
+  ?sheet=ts-point-<metric>/<ns>[/<tags>] and the write sheet at
+  ?sheet=ts-write.
 -->
 <script lang="ts">
   import type { Client } from "@qrdb/sdk";
@@ -69,6 +70,11 @@
     { value: "scatter", label: "Scatter chart", icon: ScatterChart },
   ] as const;
 
+  /** The range a metric opens with: the last hour. */
+  const DEFAULT_PRESET_MS = 3_600_000;
+  /** The metrics request's limit. The answer has no total: a full one may be cut. */
+  const METRICS_LIMIT = 1000;
+
   interface MetricRow {
     name: string;
   }
@@ -76,13 +82,22 @@
   let metrics: string[] = $state([]);
   let loading = $state(false);
   let prefix = $state("");
+  let metricsFailed = $state(false);
+  let metricsGen = 0;
+  /** The prefix the listed metrics answer, or null when none loaded. */
+  let metricsQuery: string | null = null;
 
   let selected: string | null = $state(null);
   let points: TimeSeriesRow[] = $state([]);
   let pointsLoading = $state(false);
+  let pointsFailed = $state(false);
   let pointsGen = 0;
+  /** The range the listed points answer, or null when none loaded. */
+  let pointsQuery: string | null = null;
 
-  let rangeStartMs = $state(Date.now() - 3_600_000);
+  /** The preset in use, which ends now at every load; null for a custom range. */
+  let presetMs: number | null = $state(DEFAULT_PRESET_MS);
+  let rangeStartMs = $state(Date.now() - DEFAULT_PRESET_MS);
   let rangeEndMs = $state(Date.now());
   let rangeStartInput = $state("");
   let rangeEndInput = $state("");
@@ -97,21 +112,49 @@
   const startNs = $derived(rangeStartMs * 1_000_000);
   const endNs = $derived(rangeEndMs * 1_000_000);
 
-  // The point sheet names its metric and timestamp: ts-point-<metric>/<ns>.
-  const pointRef = $derived.by((): { metric: string; ns: number } | null => {
+  /**
+   * A point's tags as one text: sorted by key and encoded, so it holds no "/"
+   * and always an "=". Empty for a point without tags.
+   */
+  function tagsKey(tags: TimeSeriesRow["tags"]): string {
+    return tags
+      .map((t) => `${encodeURIComponent(t.key)}=${encodeURIComponent(t.value)}`)
+      .sort()
+      .join("&");
+  }
+
+  /** <metric>/<ns>, then /<tags> for a point that has tags: the points of one time differ in them. */
+  function pointName(p: TimeSeriesRow): string {
+    const tags = tagsKey(p.tags);
+    return `${p.metric}/${p.timestampNs}${tags === "" ? "" : `/${tags}`}`;
+  }
+
+  const pointRef = $derived.by((): { metric: string; ns: number; tags: string } | null => {
     const s = routerStore.sheet;
     if (!s.startsWith(POINT_SHEET)) return null;
-    const rest = s.slice(POINT_SHEET.length);
-    const at = rest.lastIndexOf("/");
+    let rest = s.slice(POINT_SHEET.length);
+    let at = rest.lastIndexOf("/");
+    let tags = "";
+    // The timestamp holds no "=", so a last part with one is the tags.
+    if (rest.slice(at + 1).includes("=")) {
+      tags = rest.slice(at + 1);
+      rest = rest.slice(0, Math.max(at, 0));
+      at = rest.lastIndexOf("/");
+    }
     if (at <= 0) return null;
     const ns = Number(rest.slice(at + 1));
     // Nanosecond timestamps pass 2^53, so not isSafeInteger: the sheet holds
     // the same double's decimal form, which reads back to that double.
-    return Number.isInteger(ns) ? { metric: rest.slice(0, at), ns } : null;
+    return Number.isInteger(ns) ? { metric: rest.slice(0, at), ns, tags } : null;
   });
-  const selectedPoint = $derived(
-    pointRef === null ? null : (points.find((p) => p.metric === pointRef.metric && p.timestampNs === pointRef.ns) ?? null),
-  );
+  const selectedPoint = $derived.by((): TimeSeriesRow | null => {
+    const ref = pointRef;
+    if (ref === null) return null;
+    const sameTime = points.filter((p) => p.metric === ref.metric && p.timestampNs === ref.ns);
+    const exact = sameTime.find((p) => tagsKey(p.tags) === ref.tags);
+    // A link made before tags were in the name has none: it opens the first match.
+    return exact ?? (ref.tags === "" ? sameTime[0] : undefined) ?? null;
+  });
 
   const metricColumns: Column<MetricRow>[] = [
     { id: "name", label: "Metric", sortable: true, mono: true, value: (r) => r.name },
@@ -131,15 +174,26 @@
   async function loadMetrics(): Promise<void> {
     const ts = timeSeries;
     if (ts === null) return;
+    const gen = ++metricsGen;
+    const query = prefix;
     loading = true;
     try {
-      const resp = await ts.listMetrics({ prefix });
+      const resp = await ts.listMetrics({ prefix: query, limit: METRICS_LIMIT });
+      if (gen !== metricsGen) return;
       metrics = resp?.metrics ? [...resp.metrics] : [];
+      metricsQuery = query;
+      metricsFailed = false;
     } catch (err: unknown) {
+      if (gen !== metricsGen) return;
       showToast("error", errMessage(err));
-      metrics = [];
+      // The old rows stay only for the query they answer.
+      if (metricsQuery !== query) {
+        metrics = [];
+        metricsQuery = null;
+      }
+      metricsFailed = true;
     } finally {
-      loading = false;
+      if (gen === metricsGen) loading = false;
     }
   }
 
@@ -147,6 +201,8 @@
     const ts = timeSeries;
     if (ts === null) return;
     const gen = ++pointsGen;
+    // A preset's range moves with the clock and is still the same query.
+    const query = presetMs !== null ? `last ${presetMs}` : `${rangeStartMs} to ${rangeEndMs}`;
     pointsLoading = true;
     try {
       const resp = await ts.query({ metric, startNs, endNs });
@@ -157,10 +213,13 @@
         value: p.value,
         tags: p.tags ?? [],
       }));
+      pointsQuery = query;
+      pointsFailed = false;
     } catch (err: unknown) {
       if (gen !== pointsGen) return;
       showToast("error", errMessage(err));
-      points = [];
+      if (pointsQuery !== query) dropPoints();
+      pointsFailed = true;
     } finally {
       if (gen === pointsGen) pointsLoading = false;
     }
@@ -173,29 +232,53 @@
     rangeEndInput = toDateTimeLocal(endMs);
   }
 
+  function dropPoints(): void {
+    points = [];
+    pointsQuery = null;
+    pointsFailed = false;
+  }
+
   function setPreset(ms: number): void {
-    const now = Date.now();
-    setRange(now - ms, now);
-    if (selected !== null) void loadPoints(selected);
+    presetMs = ms;
+    if (selected !== null) void reloadPoints(selected);
+  }
+
+  /** Loads the metric's points again; a preset range moves to now first. */
+  async function reloadPoints(metric: string): Promise<void> {
+    if (presetMs !== null) {
+      const now = Date.now();
+      setRange(now - presetMs, now);
+    }
+    await loadPoints(metric);
   }
 
   function applyCustomRange(): void {
-    setRange(fromDateTimeLocal(rangeStartInput), fromDateTimeLocal(rangeEndInput));
+    const start = fromDateTimeLocal(rangeStartInput);
+    const end = fromDateTimeLocal(rangeEndInput);
+    if (Number.isNaN(start) || Number.isNaN(end)) {
+      showToast("warning", "Enter both From and To.");
+      return;
+    }
+    if (end < start) {
+      showToast("warning", "To must not be before From.");
+      return;
+    }
+    presetMs = null;
+    setRange(start, end);
     if (selected !== null) void loadPoints(selected);
   }
 
   // Show a metric: the last hour of its points.
   function show(metric: string): void {
     selected = metric;
-    points = [];
-    const now = Date.now();
-    setRange(now - 3_600_000, now);
-    void loadPoints(metric);
+    dropPoints();
+    presetMs = DEFAULT_PRESET_MS;
+    void reloadPoints(metric);
   }
 
   function clearSelection(): void {
     selected = null;
-    points = [];
+    dropPoints();
     pointsGen++;
     pointsLoading = false;
   }
@@ -216,14 +299,14 @@
 
   async function refresh(): Promise<void> {
     await loadMetrics();
-    if (selected !== null) await loadPoints(selected);
+    if (selected !== null) await reloadPoints(selected);
   }
 
   async function written(metric: string): Promise<void> {
     if (selected !== null) openSheet(metricSheet(selected));
     else closeSheet();
     await loadMetrics();
-    if (selected === metric) await loadPoints(metric);
+    if (selected === metric) await reloadPoints(metric);
   }
 
   async function confirmDelete(): Promise<void> {
@@ -290,6 +373,12 @@
       <Button type="submit" busy={loading}>Search</Button>
       <span class="ml-auto text-sm text-lichen tabular-nums">{metrics.length} metrics</span>
     </form>
+    {#if metrics.length >= METRICS_LIMIT}
+      <p class="text-sm text-lichen" role="status">First {METRICS_LIMIT} metrics. Use the prefix to narrow the list.</p>
+    {/if}
+    {#if metricsFailed && metrics.length > 0}
+      <p class="text-sm text-lichen" role="status">Could not refresh the metrics. This is the last list that loaded.</p>
+    {/if}
 
     <Table
       caption="Metrics"
@@ -317,13 +406,23 @@
         {/if}
       {/snippet}
       {#snippet empty()}
-        <EmptyState
-          icon={TrendingUp}
-          title="No metrics found"
-          description="Write your first data point to get started."
-          actionLabel="Write"
-          onaction={() => openSheet(WRITE_SHEET)}
-        />
+        {#if metricsFailed}
+          <EmptyState
+            icon={TrendingUp}
+            title="Could not load metrics"
+            description="The server did not return the list, so it is not known which metrics exist."
+            actionLabel="Retry"
+            onaction={() => void loadMetrics()}
+          />
+        {:else}
+          <EmptyState
+            icon={TrendingUp}
+            title="No metrics found"
+            description="Write your first data point to get started."
+            actionLabel="Write"
+            onaction={() => openSheet(WRITE_SHEET)}
+          />
+        {/if}
       {/snippet}
     </Table>
   {:else}
@@ -332,7 +431,7 @@
         {#each PRESETS as preset (preset.label)}
           <Button
             size="sm"
-            variant={rangeEndMs - rangeStartMs === preset.ms ? "primary" : "ghost"}
+            variant={presetMs === preset.ms ? "primary" : "ghost"}
             onclick={() => setPreset(preset.ms)}>{preset.label}</Button
           >
         {/each}
@@ -354,6 +453,9 @@
       </form>
     </section>
 
+    {#if pointsFailed && points.length > 0}
+      <p class="text-sm text-lichen" role="status">Could not refresh the data points. These are the last ones that loaded.</p>
+    {/if}
     {#if points.length > 0}
       <div class="flex flex-wrap items-center gap-3">
         <Toggle label="Chart" bind:checked={showChart} />
@@ -377,9 +479,9 @@
       caption="Data points"
       columns={pointColumns}
       rows={points}
-      rowkey={(r) => `${r.metric}-${r.timestampNs}`}
+      rowkey={pointName}
       pageSize={10}
-      onrowclick={(r) => openSheet(`${POINT_SHEET}${r.metric}/${r.timestampNs}`)}
+      onrowclick={(r) => openSheet(`${POINT_SHEET}${pointName(r)}`)}
       data-testid="ts-points"
     >
       {#snippet cell(r, col)}
@@ -394,7 +496,17 @@
         {/if}
       {/snippet}
       {#snippet empty()}
-        <EmptyState icon={TrendingUp} title="No data points found" description="Nothing in this time range. Widen it or write a point." />
+        {#if pointsFailed}
+          <EmptyState
+            icon={TrendingUp}
+            title="Could not load data points"
+            description="The server did not return the points of this time range."
+            actionLabel="Retry"
+            onaction={() => selected !== null && void reloadPoints(selected)}
+          />
+        {:else}
+          <EmptyState icon={TrendingUp} title="No data points found" description="Nothing in this time range. Widen it or write a point." />
+        {/if}
       {/snippet}
     </Table>
 
@@ -445,6 +557,8 @@
     </dl>
   {:else if pointsLoading}
     <p class="text-sm text-lichen">Reading the point…</p>
+  {:else if pointsFailed}
+    <p class="text-sm text-lichen">The point could not be read.</p>
   {:else}
     <p class="text-sm text-lichen">This point is not in the selected time range.</p>
   {/if}
