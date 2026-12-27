@@ -56,26 +56,19 @@ export type StorageBackend = 'memory' | 'file' | 'pebble' | 'raft';
 /** The etcd listen address the wizard proposes, the CLI's documented default. */
 export const defaultEtcdListenAddr = 'localhost:2379';
 
-/** Raft cluster mode for embedded databases. */
-export type RaftClusterMode = 'none' | 'local' | 'distributed';
+/**
+ * Cluster mode of a raft-backend database. The server refuses any other on
+ * that backend, and the setting itself on every other backend.
+ */
+export type RaftClusterMode = 'local' | 'distributed';
 
-/** Raft cluster configuration for embedded databases. */
-/** Raft group (shard) configuration for databases on clustered servers. */
-export interface RaftGroupsConfig {
-    /** Number of raft groups (shards) for this database. */
-    shardCount: number;
-    /** Replication factor per shard. */
-    replicationFactor: number;
-}
-
+/** Raft settings of a raft-backend database, set by the Raft step. */
 export interface DatabaseRaftConfig {
     clusterMode: RaftClusterMode;
     replicaId: number;
     raftAddress: string;
     peers: string[];
     localNodeCount: number;
-    /** Raft group configuration (only when cluster mode is not 'none'). */
-    raftGroups: RaftGroupsConfig | null;
 }
 
 /** Remote connection configuration. */
@@ -103,7 +96,7 @@ export interface DatabaseWizardState {
     backend: StorageBackend;
     /** Custom data directory (embedded file/pebble only, empty = default). */
     dataDir: string;
-    /** Raft cluster configuration (embedded only, null when not applicable). */
+    /** Raft settings (raft backend only, null until the Raft step sets them). */
     raftConfig: DatabaseRaftConfig | null;
     /**
      * Replication factor for a dedicated-raft database (voting replicas per
@@ -203,16 +196,6 @@ const defaultSealConfig: EmbeddedSealConfig = {
     sharesTotal: 5,
 };
 
-/** Default raft configuration. */
-const defaultRaftConfig: DatabaseRaftConfig = {
-    clusterMode: 'none',
-    replicaId: 1,
-    raftAddress: 'localhost:63001',
-    peers: [],
-    localNodeCount: 3,
-    raftGroups: null,
-};
-
 /** Reactive database wizard state. */
 export const dbWizardStore: DatabaseWizardState = $state({
     currentStep: 'name',
@@ -222,7 +205,7 @@ export const dbWizardStore: DatabaseWizardState = $state({
     serverMode: 'standalone',
     backend: 'pebble',
     dataDir: '',
-    raftConfig: { ...defaultRaftConfig },
+    raftConfig: null,
     replicas: 1,
     dedicatedWal: false,
     connectionConfig: null,
@@ -285,7 +268,7 @@ export function resetDatabaseWizard(): void {
     dbWizardStore.serverMode = 'standalone';
     dbWizardStore.backend = 'pebble';
     dbWizardStore.dataDir = '';
-    dbWizardStore.raftConfig = { ...defaultRaftConfig };
+    dbWizardStore.raftConfig = null;
     dbWizardStore.replicas = 1;
     dbWizardStore.dedicatedWal = false;
     dbWizardStore.connectionConfig = null;

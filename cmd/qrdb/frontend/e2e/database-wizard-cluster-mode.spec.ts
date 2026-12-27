@@ -16,8 +16,8 @@
  *
  * Mirrors database-wizard-replicas.spec.ts: on a (mocked) raft-mode server
  * the Raft Configuration step exposes an explicit "Cluster Mode" selector
- * (none / local / distributed) alongside the Replication Factor field —
- * parity with the CLI's `database create --cluster-mode` flag. This test
+ * (local / distributed) alongside the Replication Factor field; "none" is
+ * not offered, because the server refuses it on a Raft backend. This test
  * drives the wizard and asserts that the assembled CreateDatabaseRequest
  * carries `raft.clusterMode` matching the user's selection, and that
  * choosing "local" surfaces and submits a Local Node Count.
@@ -144,17 +144,14 @@ test.describe("Database Wizard - Cluster Mode selector (raft server)", () => {
     await expect(main.locator("#db-replication-factor")).toBeVisible();
   });
 
-  test("selecting cluster mode 'none' hides the Raft Groups panel", async ({
-    page,
-  }) => {
+  test("cluster mode 'none' is not offered", async ({ page }) => {
     await installRaftAndCapture(page);
     await openWizardToRaftStep(page, "cluster-mode-none");
 
-    const main = page.locator("main");
-    await main.getByTestId("db-cluster-mode-select").selectOption("none");
-
-    await expect(main.locator("#db-replication-factor")).not.toBeVisible();
-    await expect(main.getByTestId("raft-multinode-ready")).not.toBeVisible();
+    // The server refuses it on a Raft backend.
+    const select = page.locator("main").getByTestId("db-cluster-mode-select");
+    await expect(select).toBeVisible();
+    await expect(select.locator('option[value="none"]')).toHaveCount(0);
   });
 
   test("selecting cluster mode 'local' exposes a Local Node Count input", async ({

@@ -106,6 +106,21 @@ async function create(page: Page): Promise<void> {
 test.describe("Database Wizard - Raft server in the browser", () => {
   test.use({ webMockState: { ...defaultWebMockState, topology: threeNodeTopology } });
 
+  test("the Raft step asks only what the create request carries", async ({ page }) => {
+    await walkToRaft(page, "web-options");
+
+    // The server refuses cluster mode "none" on a Raft database, and a
+    // database has no shard count.
+    const modes = page.locator("#db-cluster-mode option");
+    await expect.soft(modes).toHaveCount(2);
+    await expect.soft(page.locator('#db-cluster-mode option[value="none"]')).toHaveCount(0);
+    await expect.soft(page.locator("#db-shard-count")).toHaveCount(0);
+    const main = page.locator("main");
+    await expect.soft(main.getByText(/Total raft groups/)).toHaveCount(0);
+    await expect.soft(main.getByText(/shard|partition/i)).toHaveCount(0);
+    await expect(main.getByText("Raft Groups", { exact: true })).toBeVisible();
+  });
+
   test("a distributed database is reviewed and sent as chosen", async ({ page }) => {
     const bodies = await captureCreates(page);
     await walkToRaft(page, "web-distributed");
