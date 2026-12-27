@@ -55,7 +55,7 @@ described in [../desktop-gui/](../desktop-gui/architecture.md).
 
 | State | When | Shown |
 |---|---|---|
-| `loading` | the client is being created | spinner |
+| `loading` | the console is starting | spinner |
 | `init` | browser; the server is sealed and not initialized | `ServerInitWizard` |
 | `unseal` | browser; the server is sealed and initialized | passphrase prompt, or how many Shamir share holders are needed |
 | `held` | browser; the node is unsealed but held by a cluster seal | the Seal Manager alone |
