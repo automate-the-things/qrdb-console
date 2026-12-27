@@ -98,13 +98,21 @@
     }
   }
 
-  function copyCert(index: number): void {
+  async function copyCert(index: number): Promise<void> {
     const form = forms[index];
     if (form === undefined || form.result === null) return;
-    void navigator.clipboard.writeText(form.result.certPem).then(() => {
-      const current = forms[index];
-      if (current !== undefined) forms[index] = { ...current, certCopied: true };
-    });
+    let certCopied = true;
+    let error = "";
+    try {
+      await navigator.clipboard.writeText(form.result.certPem);
+    } catch {
+      // The browser refused, or the page has no clipboard at all (plain
+      // HTTP), where the call itself throws. The certificate stays selectable.
+      certCopied = false;
+      error = "Could not copy automatically -- select and copy the certificate manually.";
+    }
+    const current = forms[index];
+    if (current !== undefined) forms[index] = { ...current, certCopied, error };
   }
 
   function downloadCert(index: number): void {
@@ -232,7 +240,7 @@
               <div class="flex gap-1">
                 <button
                   class="btn btn-ghost btn-xs gap-1"
-                  onclick={() => copyCert(i)}
+                  onclick={() => void copyCert(i)}
                   aria-label="Copy certificate PEM"
                   data-testid={`copy-cert-btn-${i}`}
                 >
@@ -257,6 +265,12 @@
               value={form.result.certPem}
               data-testid={`officer-cert-${i}`}
             ></textarea>
+            {#if form.error}
+              <div role="alert" class="alert alert-error mt-1 py-2 text-xs" data-testid={`officer-error-${i}`}>
+                <AlertCircle class="h-3 w-3 shrink-0" />
+                <span>{form.error}</span>
+              </div>
+            {/if}
             <p class="text-base-content/50 mt-1 text-xs">
               Hand this certificate to the holder out of band. The holder uses it to claim its
               envelope from the qrdb CLI or the desktop app.
