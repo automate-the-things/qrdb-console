@@ -1,6 +1,6 @@
 # Web UI engineering
 
-> **Status: NORMATIVE** · Scope: qrdb-console · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: qrdb-console · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 How the front end in `cmd/qrdb/frontend/` is built, styled and tested. The
@@ -31,7 +31,7 @@ the job runs only the mocked tests.
 | Path in `cmd/qrdb/frontend/` | Content |
 |---|---|
 | `src/App.svelte` | root component and application states |
-| `src/views/` | pages: `home/`, `admin/`, `keys/`, `cluster/`, `ops/`, and `user/` for the database tools |
+| `src/views/` | pages: `home/`, `admin/`, `keys/`, `cluster/`, `ops/`, and `user/` for the database tools and My permissions |
 | `src/components/shell/` | rail (`railGroups()` in `nav.ts` builds its page groups; `RailServer.svelte` adds the server's databases and New Database), context bar, scope switcher, command palette, seal sheet |
 | `src/components/ui/` | the shared component set |
 | `src/components/` (rest) | parts of the views, wizards and connection forms |
@@ -50,7 +50,7 @@ them, and the mocked tests refuse any of them that has no mock.
 |---|---|
 | `connection` | current transport connection; no component uses it |
 | `connection-manager` | connection profiles, their state, and which admin pages the server allows |
-| `capabilities` | features the server reports; no component uses it, the views call `admin.capabilities` themselves |
+| `capabilities` | features the server reports; no component uses it, the pages and the database wizard call `admin.capabilities` themselves |
 | `identity` | caller's username, tenant, roles and permissions; nothing fills it, so its readers see no identity |
 | `navigation` | current page, database and tool |
 | `database` | database list and selection |
@@ -73,7 +73,7 @@ renders it; the setup wizards that run are in
 | `qrdb:profiles:v1` | `localStorage` | connection profiles, browser only |
 | `qrdb:active-profile:v1` | `localStorage` | active profile, browser only |
 | `qrdb-theme` | `localStorage` | theme |
-| revision support cache (`src/lib/revisionSupportCache.ts`) | `sessionStorage` | databases whose store keeps no revisions |
+| `qrdb.noRevisionDatabases.v2` (`src/lib/revisionSupportCache.ts`) | `sessionStorage` | databases whose store keeps no revisions |
 
 On the desktop the Go shell stores the profiles.
 
@@ -117,7 +117,9 @@ the active server:
 
 - a verdigris ring with an open centre: unsealed;
 - a wax-red filled disc: sealed;
-- a ring of arcs, one per share received: a ceremony waiting for quorum.
+- a ring of arcs, one per share needed, with the received ones in brass: a
+  ceremony waiting for quorum;
+- a dashed pewter ring: the state is not known yet.
 
 Everything else is quiet and dense enough for operators.
 
@@ -281,7 +283,8 @@ mock answers. Ports are chosen free for each run;
 
 One worker runs against the Vite dev server on `https://localhost:5273`, which
 forwards API calls to `https://127.0.0.1:63012`. Each spec starts its own
-server with a fixture from `e2e/dom/fixtures/`.
+server with a fixture from `e2e/dom/fixtures/`, except `ui-components`, which
+starts none.
 
 `dom-daemon.ts` starts one `qrdbd` with `startDaemon(options)`. `stopDaemon`
 stops it and `waitForHealthy` waits for it.
@@ -291,7 +294,7 @@ stops it and `waitForHealthy` waits for it.
 | `seal` | `none` (no seal), `none-committed` (seal with strategy `none`), `passphrase` or `shamir` |
 | `shamirThreshold`, `shamirTotal` | shares needed and issued, 2 and 3 by default |
 | `mode` | `raft` (single node, default) or `standalone` |
-| `sm` | `mvcc`, for specs that need revisions or row locks |
+| `sm` | `mvcc`, for specs that need revisions or row locks; not with `standalone` |
 | `tlsClientAuth` | `none` or `request`, so officers can present certificates; the default is `none`, or `request` with `tenantAdmin` or `tenantUser` |
 | `corsOrigins` | origins allowed to call the server directly |
 | `volumePools` | named directory volume pools; needs a seal other than `none` |
