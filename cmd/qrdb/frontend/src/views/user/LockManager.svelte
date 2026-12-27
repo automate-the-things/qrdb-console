@@ -43,6 +43,11 @@
   // it is still being read.
   let selectedGone = $state(false);
   let filterPrefix = $state("");
+  // The prefix the list shows. Not reactive: every read of the list sends it,
+  // while filterPrefix may hold one that is still being typed.
+  let appliedPrefix = "";
+  // Counts the list reads, so only the newest one's answer is shown.
+  let listSeq = 0;
   let autoRefresh = $state(false);
   let loading = $state(false);
 
@@ -71,15 +76,21 @@
   }
 
   async function loadLocks(): Promise<void> {
+    const seq = ++listSeq;
     loading = true;
     try {
-      const result = await client.lock.list(filterPrefix.trim() || undefined);
-      locks = [...result.locks];
+      const result = await client.lock.list(appliedPrefix || undefined);
+      if (seq === listSeq) locks = [...result.locks];
     } catch (err: unknown) {
-      showToast("error", message(err));
+      if (seq === listSeq) showToast("error", message(err));
     } finally {
-      loading = false;
+      if (seq === listSeq) loading = false;
     }
+  }
+
+  function applyFilter(): void {
+    appliedPrefix = filterPrefix.trim();
+    void loadLocks();
   }
 
   function openForm(sheet: string): void {
@@ -192,7 +203,7 @@
     class="flex items-end gap-3"
     onsubmit={(e) => {
       e.preventDefault();
-      void loadLocks();
+      applyFilter();
     }}
   >
     <div class="w-full max-w-xs">
@@ -205,7 +216,7 @@
       variant="ghost"
       onclick={() => {
         filterPrefix = "";
-        void loadLocks();
+        applyFilter();
       }}>Clear</Button
     >
   </form>
