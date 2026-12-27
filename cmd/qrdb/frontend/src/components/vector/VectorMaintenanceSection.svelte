@@ -138,15 +138,15 @@
     {#if parsedStats}
       <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm" data-testid="vector-stats-list">
         <dt class="text-lichen">Total vectors</dt>
-        <dd class="font-mono text-bone tabular-nums" data-testid="vector-stats-total">{parsedStats.totalVectors}</dd>
+        <dd class="font-mono text-bone tabular-nums" data-testid="vector-stats-total">{parsedStats.totalVectors ?? "unknown"}</dd>
         <dt class="text-lichen">Dimensions</dt>
         <dd class="font-mono text-bone tabular-nums" data-testid="vector-stats-dimensions">{parsedStats.dimensions}</dd>
         <dt class="text-lichen">Index type</dt>
         <dd class="text-bone" data-testid="vector-stats-index">{parsedStats.indexType}</dd>
-        <dt class="text-lichen">Distance metric</dt>
-        <dd class="text-bone" data-testid="vector-stats-metric">{parsedStats.distanceMetric}</dd>
-        <dt class="text-lichen">Last rebuilt</dt>
-        <dd class="font-mono text-bone" data-testid="vector-stats-rebuilt">{parsedStats.lastRebuilt}</dd>
+        {#if parsedStats.distanceMetric !== null}
+          <dt class="text-lichen">Distance metric</dt>
+          <dd class="text-bone" data-testid="vector-stats-metric">{parsedStats.distanceMetric}</dd>
+        {/if}
       </dl>
       {@render raw("Raw JSON", stats, "vector-stats-raw")}
     {:else}
