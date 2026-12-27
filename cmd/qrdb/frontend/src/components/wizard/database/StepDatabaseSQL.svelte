@@ -13,11 +13,12 @@
      Contact licensing@automatethethings.com for commercial licensing options.
 -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { Client } from "@qrdb/sdk";
   import { Button, Field, TextInput } from "../../ui/index.ts";
   import { dbWizardStore } from "$stores/database-wizard.svelte.ts";
-  import { isMultiNodeServer } from "$stores/connection-manager.svelte.ts";
+  import { connManagerStore, isMultiNodeServer } from "$stores/connection-manager.svelte.ts";
+  import { showToast } from "$stores/toast.svelte.ts";
   import { protocolAbsence, sqlCapabilities, SQL_UNREPORTED } from "../../../lib/sqlCapabilities.ts";
   import { errorMessage, splitList } from "../../database/settings-validation.ts";
 
@@ -55,6 +56,27 @@
     }
   }
 
+  // Next can be pressed before the answer: it then has to reach the choice the
+  // wizard already took over, unless the wizard now creates on another server.
+  let left = false;
+  onDestroy(() => {
+    left = true;
+  });
+  const profileId = connManagerStore.activeProfileId;
+
+  /** Clears what the server does not serve from the choice Next took over. */
+  function clearTakenOver(): void {
+    if (!left || connManagerStore.activeProfileId !== profileId) return;
+    if (dbWizardStore.sqlMySQL && sqlCaps.mysql === false) {
+      dbWizardStore.sqlMySQL = false;
+      showToast("warning", "MySQL is no longer selected: this server does not support it.");
+    }
+    if (dbWizardStore.sqlPostgreSQL && sqlCaps.postgresql === false) {
+      dbWizardStore.sqlPostgreSQL = false;
+      showToast("warning", "PostgreSQL is no longer selected: this server does not support it.");
+    }
+  }
+
   onMount(() => {
     client.admin
       .capabilities()
@@ -62,6 +84,7 @@
         etcdCompiled = caps.etcd === true;
         sqlCaps = sqlCapabilities(caps);
         clearUnsupported();
+        clearTakenOver();
       })
       .catch((err: unknown) => {
         capabilitiesError = errorMessage(err, "the capabilities call failed");

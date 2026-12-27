@@ -217,6 +217,33 @@ test.describe("SQL offered by what the server was built with", () => {
     expect(create.protocol).toMatchObject({ mysql: false, postgresql: true });
   });
 
+  test("wizard: an answer that arrives on a later step still clears the choice", async ({ page }) => {
+    await captureDatabaseCreates(page);
+    await openApp(page);
+    await serveCapabilities(page, { sql: true, mysql: false, postgresql: true }, true);
+    await openWizardProtocols(page);
+    const main = page.locator("main");
+    await main.getByRole("checkbox", { name: /MySQL/ }).check();
+    await main.getByRole("checkbox", { name: /PostgreSQL/ }).check();
+    const next = page.getByRole("button", { name: "Next" });
+    await next.click();
+    await expect(page.getByRole("heading", { name: "Database Encryption Barrier" })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await next.click();
+    const create = main.getByRole("button", { name: "Create Database" });
+    await expect(create).toBeVisible();
+    await releaseCapabilities(page);
+    // Two frames: the released answer has been handled and drawn.
+    await page.evaluate(
+      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+    );
+    await create.click();
+
+    await expect.poll(async () => (await capturedDatabaseCreates(page)).length).toBe(1);
+    const [request] = await capturedDatabaseCreates(page);
+    expect(request.protocol).toMatchObject({ mysql: false, postgresql: true });
+    await expect(page.getByText("MySQL is no longer selected: this server does not support it.")).toBeVisible();
+  });
+
   test("wizard: clearing a choice is announced, and only for what was ticked", async ({ page }) => {
     await openApp(page);
     await serveCapabilities(page, NONE, true);
