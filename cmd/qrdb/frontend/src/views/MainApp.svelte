@@ -387,19 +387,20 @@
 
   async function handleAddServerComplete(state: ConnectionState): Promise<void> {
     showAddServerModal = false;
-    await loadProfiles(client, connManagerStore.activeProfileId);
-    // The reload read the active server again: what it found is newer. A
-    // server that was not activated keeps the state its connect ended in.
     const { profileId } = state;
-    const active = !isDesktop() && connManagerStore.activeProfileId === profileId;
-    const newest = (active ? connManagerStore.states.get(profileId) : undefined) ?? state;
-    if (newest.status === 'connected') {
+    // Web mode: the activation just read the server it made active. Reading it
+    // again could only fail with the form already gone. Any other outcome needs
+    // the reload: it points the client back at the server that stayed active.
+    if (isDesktop() || connManagerStore.activeProfileId !== profileId) {
+      await loadProfiles(client, connManagerStore.activeProfileId);
+    }
+    if (state.status === 'connected') {
       await loadDatabases();
       await loadMetadata();
       expandServer(profileId);
       navigateToAdmin(profileId, 'dashboard');
     } else {
-      await handleNotConnected(profileId, newest);
+      await handleNotConnected(profileId, state);
     }
   }
 

@@ -38,7 +38,7 @@ async function mockSecond(
   page: Page,
   sealed: boolean,
   initialized = true,
-  then?: "sealed" | "unreachable" | "uninitialized",
+  then?: "sealed" | "unreachable" | "uninitialized" | "unsealed",
 ): Promise<void> {
   let changed = false;
   await page.route(`${SECOND}/**`, async (route) => {
@@ -55,7 +55,7 @@ async function mockSecond(
     if (path.endsWith("/barrier/status")) {
       const uninitialized = changed && then === "uninitialized";
       body = {
-        sealed: sealed || uninitialized || (changed && then === "sealed"),
+        sealed: changed && then === "unsealed" ? false : sealed || uninitialized || (changed && then === "sealed"),
         initialized: initialized && !uninitialized,
       };
       changed = then !== undefined;
@@ -198,6 +198,39 @@ for (const first of ["connected", "sealed"]) {
     await expect(page.getByTestId("scope-server")).toContainText("This Server");
   });
 }
+
+for (const [first, view] of [
+  ["connected", "Home"],
+  ["sealed", "Seal Manager"],
+] as const) {
+  test(`a ${first} server whose status fails after its activation still opens its ${view}`, async ({ page }) => {
+    await mockSecond(page, first === "sealed");
+    // The activation saves the server once its own read succeeded: every
+    // status read after that fails.
+    await page.route(`${SECOND}/**/barrier/status`, async (route) => {
+      const active = await page.evaluate((k) => localStorage.getItem(k), ACTIVE_KEY);
+      await (active === "self" ? route.fallback() : route.abort());
+    });
+    await addSecond(page);
+
+    await expect(page.locator(".modal-box")).toHaveCount(0, { timeout: LOAD_TIMEOUT });
+    const crumbs = page.locator(".breadcrumbs");
+    await expect(crumbs.getByText("Second")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(crumbs.getByText(view)).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("workspace-not-connected")).toHaveCount(0);
+    await expect(page.locator(".toast").getByText("Unreachable")).toHaveCount(0);
+  });
+}
+
+test("a server unsealed between the connect and its activation gets its topology read", async ({ page }) => {
+  await mockSecond(page, true, true, "unsealed");
+  const topology = page.waitForRequest((r) => r.url().startsWith(SECOND) && r.url().includes("topology"), {
+    timeout: LOAD_TIMEOUT,
+  });
+  await addSecond(page);
+  await topology;
+  await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
+});
 
 test("adding a connected server opens its dashboard", async ({ page }) => {
   await mockSecond(page, false);
