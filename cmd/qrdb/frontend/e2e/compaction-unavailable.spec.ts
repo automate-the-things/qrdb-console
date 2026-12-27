@@ -53,6 +53,8 @@ interface Control {
   unavailable: boolean;
   /** Databases whose Get waits until its name is taken out of this list. */
   held: string[];
+  /** Databases whose Get has answered, in order. */
+  readsAnswered: string[];
   /** Databases whose UpdateCompaction waits in the same way. */
   heldSaves: string[];
   /** Databases whose UpdateCompaction has answered, in order. */
@@ -82,6 +84,7 @@ async function wrapDatabaseBinding(page: Page): Promise<void> {
     w.__compactionControl = {
       unavailable: false,
       held: [],
+      readsAnswered: [],
       heldSaves: [],
       savesAnswered: [],
     };
@@ -100,6 +103,7 @@ async function wrapDatabaseBinding(page: Page): Promise<void> {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
       const db = await get(name);
+      w.__compactionControl.readsAnswered.push(name);
       return w.__compactionControl.unavailable
         ? { ...without(db), compactionUnavailable: true }
         : db;
@@ -127,11 +131,14 @@ async function control(page: Page, change: Partial<Control>): Promise<void> {
   }, change);
 }
 
-async function savesAnswered(page: Page): Promise<string[]> {
+async function answered(
+  page: Page,
+  which: "readsAnswered" | "savesAnswered",
+): Promise<string[]> {
   return page.evaluate(
-    () =>
-      (window as unknown as { __compactionControl: Control }).__compactionControl
-        .savesAnswered,
+    (key: "readsAnswered" | "savesAnswered") =>
+      (window as unknown as { __compactionControl: Control }).__compactionControl[key],
+    which,
   );
 }
 
@@ -244,12 +251,13 @@ test.describe("Database settings - the compaction policy the server holds", () =
   test("an answer for a database that is no longer open is dropped", async ({ page }) => {
     await control(page, { held: [DB_NAME] });
     await openSettings(page, DB_NAME);
-    const section = await openSettings(page, OTHER_DB);
+    const section = await moveSettingsTo(page, DB_NAME, OTHER_DB);
     await expect(section.getByLabel("Retention period")).toHaveValue("24h");
+    expect(await answered(page, "readsAnswered")).not.toContain(DB_NAME);
 
     // Release the first database's read, and wait until it has been answered.
     await control(page, { held: [] });
-    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    await expect.poll(() => answered(page, "readsAnswered")).toContain(DB_NAME);
     await expect(section.getByRole("combobox")).toHaveValue("period");
     await expect(section.getByLabel("Retention period")).toHaveValue("24h");
     await expect(saveButton(section)).toBeEnabled();
@@ -272,7 +280,7 @@ test.describe("Database settings - the compaction policy the server holds", () =
       await expect(saveButton(section)).not.toHaveAttribute("aria-busy");
 
       await control(page, { heldSaves: [] });
-      await expect.poll(() => savesAnswered(page)).toEqual([DB_NAME]);
+      await expect.poll(() => answered(page, "savesAnswered")).toEqual([DB_NAME]);
       // The user still learns how it ended, and for which database.
       await expect(
         page.getByText(fails ? `policy refused (database "${DB_NAME}")` : `Compaction policy saved (database "${DB_NAME}")`),
@@ -286,7 +294,7 @@ test.describe("Database settings - the compaction policy the server holds", () =
       if (fails) await clearError(page, "DatabaseBinding.UpdateCompaction");
       await saveButton(section).click();
       await expect(section.getByTestId("outcome-success")).toBeVisible();
-      await expect.poll(() => savesAnswered(page)).toEqual([DB_NAME, OTHER_DB]);
+      await expect.poll(() => answered(page, "savesAnswered")).toEqual([DB_NAME, OTHER_DB]);
     });
   }
 });
