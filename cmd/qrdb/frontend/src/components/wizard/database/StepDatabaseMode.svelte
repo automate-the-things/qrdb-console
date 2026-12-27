@@ -74,16 +74,6 @@
       }
     } else {
       dbWizardStore.connectionConfig = null;
-      if (dbWizardStore.raftConfig === null) {
-        dbWizardStore.raftConfig = {
-          clusterMode: "none",
-          replicaId: 1,
-          raftAddress: "localhost:63001",
-          peers: [],
-          localNodeCount: 3,
-          raftGroups: null,
-        };
-      }
     }
   }
 
