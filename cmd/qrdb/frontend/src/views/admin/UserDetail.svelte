@@ -18,7 +18,6 @@
     User,
     CertBinding,
     Role,
-    ListRolesResponse,
     DatabaseInfo,
   } from "@qrdb/sdk";
   import { onMount } from "svelte";
@@ -49,6 +48,11 @@
   let availableRoles: Role[] = $state([]);
   let databases: DatabaseInfo[] = $state([]);
   let loading: boolean = $state(true);
+  /** Why the record could not be loaded; the form is not shown then. */
+  let loadError: string = $state("");
+  /** Why a side list is missing; the form works without it. */
+  let rolesNote: string = $state("");
+  let databasesNote: string = $state("");
   let saving: boolean = $state(false);
   let busy: boolean = $state(false);
   let confirmDelete: boolean = $state(false);
@@ -90,32 +94,44 @@
   // Data fetching
   // ---------------------------------------------------------------------------
 
-  /** Loads the existing user (if editing) and the available roles list. */
+  /**
+   * Loads the existing user (if editing), then the role and database lists.
+   * Only the user is needed to edit; a refused list leaves a note.
+   */
   async function loadData(): Promise<void> {
-    try {
-      loading = true;
-
-      // Always fetch available roles for the role selector.
-      const rolesResponse: ListRolesResponse = await client.roles.list({});
-      availableRoles = [...rolesResponse.roles];
-
-      // Fetch available databases for the access summary.
-      const dbs = await client.database.list();
-      databases = dbs;
-
-      if (userId !== null) {
+    if (userId !== null) {
+      try {
         const user: User = await client.users.get(userId);
         existingUser = user;
         username = user.username;
         email = user.email ?? "";
         displayName = user.name ?? "";
         selectedRoleIds = [...user.roleIds];
+      } catch (err: unknown) {
+        loadError = `The user could not be loaded: ${errorText(err, "the server refused the request")}`;
+        loading = false;
+        return;
       }
+    }
+    await Promise.all([loadRoles(), loadDatabases()]);
+    loading = false;
+  }
+
+  /** Lists the roles of the caller's tenant for the role selector. */
+  async function loadRoles(): Promise<void> {
+    try {
+      availableRoles = [...(await client.roles.list({})).roles];
     } catch (err: unknown) {
-      const msg = errorText(err, "Failed to load user data");
-      showToast("error", msg);
-    } finally {
-      loading = false;
+      rolesNote = `The roles could not be listed: ${errorText(err, "the server refused the request")}`;
+    }
+  }
+
+  /** Lists the databases for the access summary. */
+  async function loadDatabases(): Promise<void> {
+    try {
+      databases = await client.database.list();
+    } catch (err: unknown) {
+      databasesNote = `The databases could not be listed: ${errorText(err, "the server refused the request")}`;
     }
   }
 
@@ -404,6 +420,8 @@
     <div class="flex justify-center py-12">
       <span class="loading loading-spinner loading-lg text-primary"></span>
     </div>
+  {:else if loadError !== ""}
+    <p role="alert" class="text-sm" data-testid="user-load-error">{loadError}</p>
   {:else}
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
       <!-- User form -->
@@ -491,7 +509,9 @@
       <div class="card bg-base-200 shadow">
         <div class="card-body">
           <h3 class="card-title text-base">Roles</h3>
-          {#if availableRoles.length === 0}
+          {#if rolesNote !== ""}
+            <p class="text-sm" data-testid="user-roles-note">{rolesNote}</p>
+          {:else if availableRoles.length === 0}
             <p class="text-base-content/50 text-sm">No roles available.</p>
           {:else}
             <div class="flex flex-col gap-1 max-h-80 overflow-y-auto">
@@ -523,7 +543,9 @@
     </div>
 
     <!-- Database access summary -->
-    {#if databases.length > 0}
+    {#if databasesNote !== ""}
+      <p class="text-sm" data-testid="user-databases-note">{databasesNote}</p>
+    {:else if databases.length > 0}
       <div class="card bg-base-200 shadow">
         <div class="card-body">
           <h3 class="card-title text-base">Database Access</h3>

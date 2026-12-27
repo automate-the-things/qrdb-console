@@ -15,7 +15,7 @@
 // serves the caller's own tenant only and refuses to re-permission a
 // built-in role. The shared mock accepts both, so this spec wraps it.
 
-import { test, expect, secondLaunchEmbeddedState } from "./fixtures/wails-mock.ts";
+import { test, expect, secondLaunchEmbeddedState, injectError } from "./fixtures/wails-mock.ts";
 import type { Page } from "@playwright/test";
 
 const LOAD_TIMEOUT = 10_000;
@@ -287,6 +287,94 @@ test.describe("Access forms in the caller's own tenant", () => {
       const tenant = page.getByTestId("group-detail-sheet").getByTestId("group-tenant");
       await expect(tenant).toContainText(OWN);
       await expect(tenant.locator("xpath=self::select")).toHaveCount(0);
+    });
+  });
+
+  test.describe("side lists", () => {
+    const REFUSED = "rbac: list refused";
+
+    test("a user loads when the database list is refused", async ({ page }) => {
+      await seed(page, "user", { username: "dana", email: "dana@example.com", tenant_id: OWN });
+      await openPage(page, "Users");
+      await injectError(page, "DatabaseBinding.List", REFUSED);
+      await openRecord(page, "dana");
+      await expect(page.getByPlaceholder("Enter username")).toHaveValue("dana");
+      await expect(page.getByTestId("user-email")).toHaveValue("dana@example.com");
+      await expect(page.getByTestId("user-databases-note")).toContainText(REFUSED);
+    });
+
+    test("a user loads when the role list is refused too, and says so", async ({ page }) => {
+      const roleId = await seed(page, "role", { name: "auditor", tenantId: OWN });
+      const userId = await seed(page, "user", { username: "dana", tenant_id: OWN });
+      await page.evaluate(
+        ([u, r]) =>
+          (
+            window as unknown as {
+              go: { main: { RoleBinding: { Assign: (u: string, r: string) => Promise<void> } } };
+            }
+          ).go.main.RoleBinding.Assign(u, r),
+        [userId, roleId] as const,
+      );
+      await openPage(page, "Users");
+      await injectError(page, "DatabaseBinding.List", REFUSED);
+      await injectError(page, "RoleBinding.List", REFUSED);
+      await openRecord(page, "dana");
+      await expect(page.getByPlaceholder("Enter username")).toHaveValue("dana");
+      await expect(page.getByTestId("user-roles-note")).toContainText(
+        "The roles could not be listed",
+      );
+
+      // A save never sends role ids, so the unlisted roles stay assigned.
+      await page.getByTestId("user-name").fill("Dana D");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.getByText('User "dana" updated')).toBeVisible();
+      const [update] = await calls(page, "UserBinding.Update");
+      expect(update.role_ids).toBeUndefined();
+    });
+
+    test("the create form stays usable when both lists are refused", async ({ page }) => {
+      await openPage(page, "Users");
+      await injectError(page, "DatabaseBinding.List", REFUSED);
+      await injectError(page, "RoleBinding.List", REFUSED);
+      await page.getByRole("button", { name: "Create User" }).click();
+      await expect(page.getByTestId("user-roles-note")).toBeVisible();
+      await page.getByPlaceholder("Enter username").fill("erin");
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+      await expect(page.getByText('User "erin" created')).toBeVisible();
+    });
+
+    test("a user that cannot be loaded shows the error and offers no Save", async ({ page }) => {
+      await seed(page, "user", { username: "dana", tenant_id: OWN });
+      await openPage(page, "Users");
+      await injectError(page, "UserBinding.Get", "user: read refused");
+      await openRecord(page, "dana");
+      await expect(page.getByTestId("user-load-error")).toContainText("user: read refused");
+      await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+      expect(await calls(page, "UserBinding.Update")).toEqual([]);
+    });
+
+    test("a role saved while the database list is refused keeps its permissions", async ({
+      page,
+    }) => {
+      await seed(page, "role", { name: "auditor", tenantId: OWN, permissions: ["kv:read"] });
+      await openPage(page, "Roles");
+      await injectError(page, "DatabaseBinding.List", REFUSED);
+      await openRecord(page, "auditor");
+      await page.getByPlaceholder("Enter role name").fill("auditor-2");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.getByText('Role "auditor-2" updated')).toBeVisible();
+      const updates = await calls(page, "RoleBinding.Update");
+      expect(updates.map((u) => u.permissions)).toEqual([["kv:read"]]);
+    });
+
+    test("a role that cannot be loaded shows the error and offers no Save", async ({ page }) => {
+      await seed(page, "role", { name: "auditor", tenantId: OWN, permissions: ["kv:read"] });
+      await openPage(page, "Roles");
+      await injectError(page, "RoleBinding.Get", "role: read refused");
+      await openRecord(page, "auditor");
+      await expect(page.getByTestId("role-load-error")).toContainText("role: read refused");
+      await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+      expect(await calls(page, "RoleBinding.Update")).toEqual([]);
     });
   });
 });
