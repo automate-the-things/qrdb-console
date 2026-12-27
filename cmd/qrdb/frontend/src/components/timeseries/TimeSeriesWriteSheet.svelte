@@ -19,7 +19,7 @@
   import type { TSDataPoint } from "@qrdb/sdk";
   import { Button, Field, SegmentedControl, Sheet, TextInput } from "../ui/index.ts";
   import { showToast } from "../../stores/toast.svelte.ts";
-  import { errMessage, parseBatch, parseTags, type TimeSeriesClient } from "./ts.ts";
+  import { errMessage, parseBatch, parseTags, parseTimestampNs, parseValue, sentence, type TimeSeriesClient } from "./ts.ts";
 
   let {
     open,
@@ -58,23 +58,32 @@
   });
 
   async function writeOne(): Promise<void> {
-    if (metric.trim() === "" || value.trim() === "") {
+    const name = metric.trim();
+    if (name === "" || value.trim() === "") {
       showToast("warning", "Metric and value are required.");
       return;
     }
-    const val = parseFloat(value);
-    if (Number.isNaN(val)) {
-      showToast("warning", "Value must be a valid number.");
+    const val = parseValue(value);
+    if (typeof val === "string") {
+      showToast("warning", sentence(val));
       return;
     }
-    const ts = timestamp.trim() !== "" ? parseInt(timestamp, 10) : Date.now() * 1_000_000;
+    const ts = timestamp.trim() === "" ? Date.now() * 1_000_000 : parseTimestampNs(timestamp);
+    if (typeof ts === "string") {
+      showToast("warning", sentence(ts));
+      return;
+    }
     const parsed = parseTags(tags);
-    const point: TSDataPoint = { metric, value: val, timestampNs: ts, ...(parsed.length > 0 ? { tags: parsed } : {}) };
+    if (typeof parsed === "string") {
+      showToast("warning", sentence(parsed));
+      return;
+    }
+    const point: TSDataPoint = { metric: name, value: val, timestampNs: ts, ...(parsed.length > 0 ? { tags: parsed } : {}) };
     busy = true;
     try {
       await timeSeries.writePoint(point);
-      showToast("success", `Data point written for "${metric}".`);
-      onwritten(metric);
+      showToast("success", `Data point written for "${name}".`);
+      onwritten(name);
     } catch (err: unknown) {
       showToast("error", errMessage(err));
     } finally {
