@@ -179,13 +179,7 @@ const WEB_ACTIVE_KEY = 'qrdb:active-profile:v1';
  */
 const localStoragePersistence: ProfilePersistence = {
     async load(_client: Client): Promise<ConnectionProfile[]> {
-        const raw = localStorage.getItem(WEB_PROFILES_KEY);
-        if (raw === null) return [];
-        try {
-            return JSON.parse(raw) as ConnectionProfile[];
-        } catch {
-            return [];
-        }
+        return webSavedProfiles();
     },
 
     async save(_client: Client, profiles: ConnectionProfile[]): Promise<void> {
@@ -239,6 +233,36 @@ function builtinWebProfile(): ConnectionProfile {
     };
 }
 
+/** The profiles saved in localStorage; none when it holds no readable list. */
+function webSavedProfiles(): ConnectionProfile[] {
+    const raw = localStorage.getItem(WEB_PROFILES_KEY);
+    if (raw === null) return [];
+    try {
+        return JSON.parse(raw) as ConnectionProfile[];
+    } catch {
+        return [];
+    }
+}
+
+/** profiles, with the built-in "This Server" first when it is not in them. */
+function withBuiltinProfile(profiles: ConnectionProfile[]): ConnectionProfile[] {
+    return profiles.some((p) => p.id === 'self') ? profiles : [builtinWebProfile(), ...profiles];
+}
+
+/**
+ * The profile a page works with: the preferred one while it is still saved,
+ * else the saved active one, else the built-in one. Every page of the browser
+ * shares the saved active ID, so a page that already works with a server
+ * names it here instead of following another page's switch.
+ */
+function webPageProfile(profiles: ConnectionProfile[], preferredId: string): ConnectionProfile {
+    for (const id of [preferredId, webGetActiveProfileId()]) {
+        const profile = profiles.find((p) => p.id === id);
+        if (profile !== undefined) return profile;
+    }
+    return profiles.find((p) => p.id === 'self') ?? builtinWebProfile();
+}
+
 /**
  * Returns the active profile ID persisted in localStorage, or '' if none.
  */
@@ -282,14 +306,16 @@ export const connManagerStore: ConnManagerState = $state({
  * loading, the store's loading flag is cleared.
  *
  * @param client - The SDK client singleton.
+ * @param preferredId - Web mode: the profile the page already works with. It
+ *   stays active while it is saved, whatever another page made active.
  */
-export async function loadProfiles(client: Client): Promise<void> {
+export async function loadProfiles(client: Client, preferredId = ''): Promise<void> {
     connManagerStore.loading = true;
     try {
         if (isDesktop()) {
             await loadDesktopProfiles(client);
         } else {
-            await loadWebProfiles(client);
+            await loadWebProfiles(client, preferredId);
         }
     } finally {
         connManagerStore.loading = false;
@@ -334,37 +360,28 @@ async function loadDesktopProfiles(client: Client): Promise<void> {
     }
 }
 
-async function loadWebProfiles(client: Client): Promise<void> {
-    let profiles = await persistence.load(client);
+async function loadWebProfiles(client: Client, preferredId: string): Promise<void> {
+    const saved = await persistence.load(client);
 
     // Auto-register the built-in "This Server" profile for the hosting origin
     // if it is not already present in localStorage.
-    const hasSelf = profiles.some((p) => p.id === 'self');
-    if (!hasSelf) {
-        const self = builtinWebProfile();
-        profiles = [self, ...profiles];
-        await persistence.save(client, profiles);
-    }
+    const profiles = withBuiltinProfile(saved);
+    if (profiles !== saved) await persistence.save(client, profiles);
 
     connManagerStore.profiles = profiles;
     // Embedded server creation is not available in web (browser) mode.
     connManagerStore.embeddedAvailable = false;
 
-    // Determine the active profile from localStorage. Default to 'self' when
-    // no active profile has been persisted yet.
-    let activeId = webGetActiveProfileId();
-    if (activeId === '' || !profiles.some((p) => p.id === activeId)) {
-        activeId = 'self';
-        webSetActiveProfileId(activeId);
-    }
+    // The saved active ID is written only when it names no saved profile:
+    // keeping this page's server does not change another page's choice.
+    const active = webPageProfile(profiles, preferredId);
+    const activeId = active.id;
+    if (!profiles.some((p) => p.id === webGetActiveProfileId())) webSetActiveProfileId(activeId);
     connManagerStore.activeProfileId = activeId;
 
-    // App.initialize connected to webStartupTarget(); retarget in case the
-    // saved active profile was missing and fell back to 'self'.
-    const active = profiles.find((p) => p.id === activeId);
-    if (active !== undefined) {
-        await retargetWebClient(client, active);
-    }
+    // App.initialize connected to webStartupServer(); retarget in case the
+    // saved profiles changed since.
+    await retargetWebClient(client, active);
 
     // Resolve connection state for each profile by probing the server.
     // The active profile (self) connects via the REST client that was already
@@ -764,27 +781,27 @@ let webConnectedBase: string | null = null;
  * The REST base URL a web profile targets: its saved server address, or the
  * page origin for the built-in profile (and when no profile is known). This
  * is the single place the web UI picks its REST target; connectProfile,
- * setActiveProfile and startup (webStartupTarget, loadWebProfiles) all use it.
+ * setActiveProfile and startup (webStartupServer, loadWebProfiles) all use it.
  */
 export function webProfileTarget(profile: ConnectionProfile | undefined): string {
     return profile?.external?.address || window.location.origin;
 }
 
+/** The server a web page works with: its profile and its REST base URL. */
+export interface WebServer {
+    profileId: string;
+    target: string;
+}
+
 /**
- * The REST target App.initialize connects to before loading profiles: the
- * persisted active profile's address, so a reload with an external profile
- * saved as active talks to that server rather than the page origin.
+ * The server App.initialize connects to before loading profiles: the page's
+ * own server (preferredId) while it is saved, else the persisted active
+ * profile's, so a reload with an external profile saved as active talks to
+ * that server rather than the page origin.
  */
-export function webStartupTarget(): string {
-    const activeId = webGetActiveProfileId();
-    const raw = localStorage.getItem(WEB_PROFILES_KEY);
-    if (activeId === '' || raw === null) return window.location.origin;
-    try {
-        const profiles = JSON.parse(raw) as ConnectionProfile[];
-        return webProfileTarget(profiles.find((p) => p.id === activeId));
-    } catch {
-        return window.location.origin;
-    }
+export function webStartupServer(preferredId = ''): WebServer {
+    const profile = webPageProfile(withBuiltinProfile(webSavedProfiles()), preferredId);
+    return { profileId: profile.id, target: webProfileTarget(profile) };
 }
 
 /**
