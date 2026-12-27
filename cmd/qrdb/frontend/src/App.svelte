@@ -133,7 +133,7 @@
             // The page's own server refusing an unauthenticated status read
             // is not a startup failure either: an invitee has no credential
             // yet, and invitation redemption is public. Offer it.
-            if (origin === window.location.origin && isAuthRefusal(err)) {
+            if (isSignInRefusal(err, origin)) {
               console.debug("[App] initialize: status refused unauthenticated");
               appState = "unauthenticated";
               return;
@@ -190,6 +190,14 @@
    */
   function isAuthRefusal(err: unknown): boolean {
     return err instanceof TransportError && err.statusCode === 401;
+  }
+
+  /**
+   * Whether a refusal by target leads to the sign-in page: only the page's own
+   * server does. A saved external server's 401 is one more failed read.
+   */
+  function isSignInRefusal(err: unknown, target: string): boolean {
+    return target === window.location.origin && isAuthRefusal(err);
   }
 
   /** Whether a request was refused to an authenticated caller (HTTP 403). */
@@ -273,13 +281,13 @@
   /**
    * Whether the server has left the state the unseal screen is for: it is
    * unsealed, or it refuses the status read in a way initialize() routes (a
-   * cluster hold, 401 or 403). Any other failure is left to the next poll.
+   * cluster hold, a sign-in or 403). Any other failure is left to the next poll.
    */
   async function sealedStateEnded(sdk: Client): Promise<boolean> {
     try {
       return !(await sdk.seal.status()).sealed;
     } catch (err: unknown) {
-      return isClusterHeldError(err) || isAuthRefusal(err) || isStatusForbidden(err);
+      return isClusterHeldError(err) || isSignInRefusal(err, webStartupTarget()) || isStatusForbidden(err);
     }
   }
 
