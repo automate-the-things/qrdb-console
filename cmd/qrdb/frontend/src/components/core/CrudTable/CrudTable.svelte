@@ -59,7 +59,7 @@
     createLabel?: string;
     deleteLabel?: string;
     oncreateclick?: () => void;
-    ondeleteselected?: (indices: Set<number>) => void;
+    ondeleteselected?: (rows: T[]) => void;
     onrowclick?: (event: RowClickEvent<T>) => void;
     formModal?: Snippet;
     formModalTitle?: string;
@@ -76,7 +76,9 @@
   // State
   // ---------------------------------------------------------------------------
 
-  let selectedRows: Set<number> = $state(new Set());
+  let selectedRows: T[] = $state.raw([]);
+  /** The rows the open confirmation names; a refresh under it does not change them. */
+  let rowsToDelete: T[] = $state.raw([]);
   let showFormModal: boolean = $state(false);
   let showDeleteConfirm: boolean = $state(false);
 
@@ -84,15 +86,28 @@
   // Derived
   // ---------------------------------------------------------------------------
 
-  const selectedCount = $derived(selectedRows.size);
+  const selectedCount = $derived(selectedRows.length);
   const hasSelection = $derived(selectedCount > 0);
+
+  /** The confirmation's question; it names the rows when `rowKey` can. */
+  const deleteMessage = $derived.by(() => {
+    const count = rowsToDelete.length;
+    const names = rowKey === undefined ? "" : `: ${rowsToDelete.map(rowName).join(", ")}`;
+    return `Are you sure you want to delete ${count} selected item${count !== 1 ? "s" : ""}${names}? This action cannot be undone.`;
+  });
 
   // ---------------------------------------------------------------------------
   // Handlers
   // ---------------------------------------------------------------------------
 
-  function handleSelectionChange(event: SelectionChangeEvent): void {
-    selectedRows = new Set(event.selectedRows);
+  /** Names a row by its row key. */
+  function rowName(row: T): string {
+    if (rowKey === undefined) return "";
+    return String(typeof rowKey === "function" ? rowKey(row) : row[rowKey]);
+  }
+
+  function handleSelectionChange(event: SelectionChangeEvent<T>): void {
+    selectedRows = event.selectedData;
   }
 
   function handleCreateClick(): void {
@@ -105,13 +120,13 @@
 
   function handleDeleteClick(): void {
     if (!hasSelection) return;
+    rowsToDelete = selectedRows;
     showDeleteConfirm = true;
   }
 
   function handleDeleteConfirm(): void {
     showDeleteConfirm = false;
-    ondeleteselected?.(new Set(selectedRows));
-    selectedRows = new Set();
+    ondeleteselected?.(rowsToDelete);
   }
 
   function handleFormSubmit(): void {
@@ -134,7 +149,7 @@
 
   /** Allows parent to clear selection. */
   export function clearSelection(): void {
-    selectedRows = new Set();
+    selectedRows = [];
   }
 </script>
 
@@ -209,7 +224,7 @@
 <ConfirmModal
   open={showDeleteConfirm}
   title="Confirm Delete"
-  message={`Are you sure you want to delete ${selectedCount} selected item${selectedCount !== 1 ? "s" : ""}? This action cannot be undone.`}
+  message={deleteMessage}
   confirmLabel="Delete"
   variant="error"
   onconfirm={handleDeleteConfirm}

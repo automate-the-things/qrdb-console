@@ -412,6 +412,10 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
     // Sort Actions
     // ---------------------------------------------------------------------------
 
+    // The selection holds positions in the filtered and sorted view, so every
+    // action that changes that view clears it: a kept position would name
+    // another row.
+
     /** Toggles sort on a column. Shift+click adds to multi-sort. */
     function toggleSort(columnId: string, multiSort = false): void {
         const column = columns.find((c) => c.id === columnId);
@@ -419,6 +423,7 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
             return;
         }
 
+        deselectAll();
         const existingIndex = sortState.findIndex((s) => s.columnId === columnId);
 
         if (existingIndex === -1) {
@@ -457,6 +462,7 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
             return;
         }
 
+        deselectAll();
         const existingIndex = sortState.findIndex((s) => s.columnId === columnId);
         const newSort: SortState = { columnId, direction };
 
@@ -473,6 +479,7 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
 
     /** Clears all sorting. */
     function clearSort(): void {
+        deselectAll();
         sortState = [];
     }
 
@@ -487,6 +494,7 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
             return;
         }
 
+        deselectAll();
         const existingIndex = filterState.findIndex((f) => f.columnId === columnId);
         const newFilter: FilterState = { columnId, value, operator };
 
@@ -506,12 +514,14 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
 
     /** Clears filter on a specific column. */
     function clearFilter(columnId: string): void {
+        deselectAll();
         filterState = filterState.filter((f) => f.columnId !== columnId);
         pagination.page = 1;
     }
 
     /** Clears all filters. */
     function clearAllFilters(): void {
+        deselectAll();
         filterState = [];
         pagination.page = 1;
     }

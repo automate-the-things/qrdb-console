@@ -80,7 +80,7 @@
     tableClass?: string | undefined;
     onrowclick?: ((event: RowClickEvent<T>) => void) | undefined;
     onrowdblclick?: ((event: RowClickEvent<T>) => void) | undefined;
-    onselectionchange?: ((event: SelectionChangeEvent) => void) | undefined;
+    onselectionchange?: ((event: SelectionChangeEvent<T>) => void) | undefined;
     onsortchange?: ((event: SortChangeEvent) => void) | undefined;
     onfilterchange?: ((event: FilterChangeEvent) => void) | undefined;
     onpaginationchange?: ((event: PaginationChangeEvent) => void) | undefined;
@@ -190,16 +190,37 @@
   // the internal data state is still stale during the first render with new
   // prop data, resulting in an empty table body despite data being present.
   $effect.pre(() => {
-    table.setData(data);
+    changeView(() => table.setData(data));
   });
 
   // ---------------------------------------------------------------------------
   // Event Handlers
   // ---------------------------------------------------------------------------
 
+  /** Tells the parent which rows are selected now. */
+  function emitSelectionChange(): void {
+    onselectionchange?.({
+      selectedRows: table.selectedRows,
+      selectedData: table.sortedData.filter((_, index) => table.selectedRows.has(index)),
+      cleared: !table.hasSelection,
+    });
+  }
+
+  /**
+   * Runs a sort, filter or data change. These clear the selection, and the
+   * parent is told when there was one, so that its copy does not outlive it.
+   */
+  function changeView(change: () => void): void {
+    const hadSelection = untrack(() => table.hasSelection);
+    change();
+    untrack(() => {
+      if (hadSelection && !table.hasSelection) emitSelectionChange();
+    });
+  }
+
   /** Handles sort change from header. */
   function handleSort(columnId: string, multiSort: boolean): void {
-    table.toggleSort(columnId, multiSort);
+    changeView(() => table.toggleSort(columnId, multiSort));
     onsortchange?.({
       sortState: table.sortState,
       multiSort,
@@ -219,10 +240,7 @@
   /** Handles select all from header. */
   function handleSelectAll(): void {
     table.toggleAll();
-    onselectionchange?.({
-      selectedRows: table.selectedRows,
-      cleared: table.selectedRows.size === 0,
-    });
+    emitSelectionChange();
   }
 
   /** Handles filter toggle from header. */
@@ -248,7 +266,7 @@
     value: import("./types.ts").FilterValue,
     operator?: import("./types.ts").FilterOperator
   ): void {
-    table.setFilter(columnId, value, operator);
+    changeView(() => table.setFilter(columnId, value, operator));
     onfilterchange?.({
       filterState: table.filterState,
       columnId,
@@ -257,7 +275,7 @@
 
   /** Handles filter clear. */
   function handleFilterClear(columnId: string): void {
-    table.clearFilter(columnId);
+    changeView(() => table.clearFilter(columnId));
     onfilterchange?.({
       filterState: table.filterState,
       columnId,
@@ -294,10 +312,7 @@
         lastShiftClickIndex = index;
       }
 
-      onselectionchange?.({
-        selectedRows: table.selectedRows,
-        cleared: table.selectedRows.size === 0,
-      });
+      emitSelectionChange();
     }
 
     // Find original index
@@ -333,10 +348,7 @@
     table.toggleRow(absoluteIndex, multi);
     lastShiftClickIndex = index;
 
-    onselectionchange?.({
-      selectedRows: table.selectedRows,
-      cleared: table.selectedRows.size === 0,
-    });
+    emitSelectionChange();
   }
 
   /** Handles page change. */
@@ -442,10 +454,7 @@
         if ((event.ctrlKey || event.metaKey) && selectionMode === "multiple") {
           event.preventDefault();
           table.selectAll();
-          onselectionchange?.({
-            selectedRows: table.selectedRows,
-            cleared: false,
-          });
+          emitSelectionChange();
         }
         break;
 
@@ -453,10 +462,7 @@
         if (table.hasSelection) {
           event.preventDefault();
           table.deselectAll();
-          onselectionchange?.({
-            selectedRows: table.selectedRows,
-            cleared: true,
-          });
+          emitSelectionChange();
         }
         break;
     }
