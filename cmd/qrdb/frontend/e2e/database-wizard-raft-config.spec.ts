@@ -95,6 +95,7 @@ async function navigateToRaftWithRaftServer(page: Page): Promise<void> {
   await expect(
     page.getByRole("heading", { name: "Storage Backend" }),
   ).toBeVisible({ timeout: STEP_TIMEOUT });
+  await page.locator('input[name="db-storage-backend"][value="raft"]').check();
   await page.getByRole("button", { name: "Next" }).click();
 
   // Confirm we are on the Raft Configuration step.

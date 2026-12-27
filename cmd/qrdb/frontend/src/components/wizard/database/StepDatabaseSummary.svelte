@@ -78,67 +78,72 @@
       </div>
     </div>
 
-    <!-- Storage (embedded only) -->
-    {#if dbWizardStore.mode === "embedded"}
+    <!-- Storage -->
+    <div class="bg-base-200 rounded-lg p-4">
+      <h3
+        class="mb-3 text-sm font-semibold uppercase tracking-wide text-primary"
+      >
+        Storage
+      </h3>
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-base-content/70">Backend</span>
+          <span class="font-medium">
+            {backendLabels[dbWizardStore.backend] ?? dbWizardStore.backend}
+          </span>
+        </div>
+        {#if dbWizardStore.dataDir}
+          <div class="flex items-center justify-between">
+            <span class="text-base-content/70">Data Directory</span>
+            <span class="font-mono text-sm">
+              {dbWizardStore.dataDir}
+            </span>
+          </div>
+        {/if}
+      </div>
+    </div>
+
+    <!-- Raft settings belong to a raft-backend database only; what the Raft
+         step stored stays set when the user goes back to another backend. -->
+    {#if dbWizardStore.backend === "raft" && dbWizardStore.raftConfig !== null}
       <div class="bg-base-200 rounded-lg p-4">
         <h3
           class="mb-3 text-sm font-semibold uppercase tracking-wide text-primary"
         >
-          Storage
+          Raft Cluster
         </h3>
         <div class="space-y-2">
           <div class="flex items-center justify-between">
-            <span class="text-base-content/70">Backend</span>
+            <span class="text-base-content/70">Cluster Mode</span>
             <span class="font-medium">
-              {backendLabels[dbWizardStore.backend] ?? dbWizardStore.backend}
+              {clusterModeLabels[dbWizardStore.raftConfig.clusterMode] ??
+                dbWizardStore.raftConfig.clusterMode}
             </span>
           </div>
-          {#if dbWizardStore.dataDir}
+          {#if dbWizardStore.raftConfig.clusterMode === "local"}
             <div class="flex items-center justify-between">
-              <span class="text-base-content/70">Data Directory</span>
-              <span class="font-mono text-sm">{dbWizardStore.dataDir}</span>
-            </div>
-          {/if}
-        </div>
-      </div>
-
-      <!-- Raft -->
-      {#if dbWizardStore.raftConfig !== null}
-        <div class="bg-base-200 rounded-lg p-4">
-          <h3
-            class="mb-3 text-sm font-semibold uppercase tracking-wide text-primary"
-          >
-            Raft Cluster
-          </h3>
-          <div class="space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="text-base-content/70">Cluster Mode</span>
+              <span class="text-base-content/70">Local Nodes</span>
               <span class="font-medium">
-                {clusterModeLabels[dbWizardStore.raftConfig.clusterMode] ??
-                  dbWizardStore.raftConfig.clusterMode}
+                {dbWizardStore.raftConfig.localNodeCount}
               </span>
             </div>
-            {#if dbWizardStore.raftConfig.clusterMode === "local"}
-              <div class="flex items-center justify-between">
-                <span class="text-base-content/70">Local Nodes</span>
-                <span class="font-medium">
-                  {dbWizardStore.raftConfig.localNodeCount}
-                </span>
-              </div>
-            {/if}
-            {#if dbWizardStore.raftConfig.clusterMode === "distributed"}
-              <div class="flex items-center justify-between">
-                <span class="text-base-content/70">Replica ID</span>
-                <span class="font-mono text-sm">
-                  {dbWizardStore.raftConfig.replicaId}
-                </span>
-              </div>
+          {/if}
+          {#if dbWizardStore.raftConfig.clusterMode === "distributed"}
+            <div class="flex items-center justify-between">
+              <span class="text-base-content/70">Replica ID</span>
+              <span class="font-mono text-sm">
+                {dbWizardStore.raftConfig.replicaId}
+              </span>
+            </div>
+            {#if dbWizardStore.raftConfig.raftAddress}
               <div class="flex items-center justify-between">
                 <span class="text-base-content/70">Raft Address</span>
                 <span class="font-mono text-sm">
                   {dbWizardStore.raftConfig.raftAddress}
                 </span>
               </div>
+            {/if}
+            {#if dbWizardStore.raftConfig.peers.length > 0}
               <div class="flex items-center justify-between">
                 <span class="text-base-content/70">Peers</span>
                 <span class="font-mono text-sm">
@@ -146,9 +151,21 @@
                 </span>
               </div>
             {/if}
+          {/if}
+          <div class="flex items-center justify-between">
+            <span class="text-base-content/70">Replicas</span>
+            <span class="font-medium">
+              {dbWizardStore.replicas}
+            </span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-base-content/70">Dedicated WAL</span>
+            <span class="font-medium">
+              {dbWizardStore.dedicatedWal ? "Enabled" : "Disabled"}
+            </span>
           </div>
         </div>
-      {/if}
+      </div>
     {/if}
 
     <!-- Connection (remote only) -->
