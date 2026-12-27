@@ -39,6 +39,7 @@
   import { closeSheet, openSheet, routerStore } from "../../lib/router/router.svelte.ts";
   import PageHeader from "../../components/PageHeader.svelte";
   import EmptyState from "../../components/EmptyState.svelte";
+  import FailedState from "../../components/ui/EmptyState.svelte";
   import DataTable from "../../components/core/DataTable/DataTable.svelte";
   import SlidePanel from "../../components/core/SlidePanel.svelte";
   import { renderMetadata } from "./rag-metadata.ts";
@@ -61,7 +62,9 @@
   let total = $state(0);
   let offset = $state(0);
   let loading = $state(false);
+  /** Whether documents and total are the answer for this namespace and page. */
   let listed = $state(false);
+  let listFailed = $state(false);
   let selectedDoc = $state<RAGDocumentInfo | null>(null);
 
   // A response applies only while its generation is current: switching the
@@ -83,6 +86,8 @@
   let queryText = $state("");
   let queryTopK = $state("5");
   let queryFilter = $state("");
+  let queryModel = $state("");
+  let queryProvider = $state("");
   let querying = $state(false);
   let queryResults = $state<RAGQueryResult[] | null>(null);
 
@@ -167,6 +172,7 @@
     }
     const gen = generation;
     loading = true;
+    listFailed = false;
     try {
       const resp = await rag.listDocuments({ namespace, limit: PAGE_SIZE, offset });
       if (gen !== generation) return;
@@ -176,7 +182,8 @@
       unavailable = "";
     } catch (err) {
       if (gen !== generation) return;
-      report(err);
+      // Rows stay only when they are the last answer for this same list.
+      if (!report(err)) listFailed = !listed || documents.length === 0;
     } finally {
       if (gen === generation) loading = false;
     }
@@ -222,6 +229,7 @@
     if (next < 0 || (delta > 0 && next >= total)) return;
     generation++;
     offset = next;
+    listed = false;
     selectedDoc = null;
     loading = false;
     void loadDocuments();
@@ -294,6 +302,8 @@
       query: queryText,
       namespace,
       ...(topK !== undefined ? { topK } : {}),
+      ...(queryModel.trim() !== "" ? { model: queryModel.trim() } : {}),
+      ...(queryProvider.trim() !== "" ? { provider: queryProvider.trim() } : {}),
       ...(filter !== undefined ? { filter } : {}),
     };
 
@@ -322,7 +332,10 @@
       if (gen !== generation) return;
       showToast("success", `Document "${resp.documentId}" deleted (${resp.chunksRemoved} chunks).`);
       selectedDoc = null;
-      if (offset > 0 && documents.length === 1) offset = Math.max(0, offset - PAGE_SIZE);
+      if (offset > 0 && documents.length === 1) {
+        offset = Math.max(0, offset - PAGE_SIZE);
+        listed = false;
+      }
       await loadDocuments();
     } catch (err) {
       if (gen !== generation) return;
@@ -399,10 +412,21 @@
         <h3 class="text-sm font-semibold">
           Documents in <span data-testid="rag-current-namespace">{namespace}</span>
         </h3>
-        <span class="text-base-content/60 text-xs" data-testid="rag-total">total {total}</span>
+        {#if !listFailed}
+          <span class="text-base-content/60 text-xs" data-testid="rag-total">total {total}</span>
+        {/if}
       </div>
 
-      {#if listed && total === 0 && documents.length === 0}
+      {#if listFailed}
+        <FailedState
+          icon={FileText}
+          title="Could not load the documents"
+          description="The documents of this namespace are not known until the list loads."
+          actionLabel="Retry"
+          onaction={() => void loadDocuments()}
+          data-testid="rag-list-failed"
+        />
+      {:else if listed && total === 0 && documents.length === 0}
         <div data-testid="rag-no-documents">
           <EmptyState
             icon={FileText}
@@ -501,6 +525,26 @@
               aria-label="Metadata filter"
               data-testid="rag-query-filter"
               bind:value={queryFilter}
+            />
+          </label>
+        </div>
+        <div class="flex gap-3">
+          <label class="form-control flex-1">
+            <div class="label"><span class="label-text">Query model (optional)</span></div>
+            <input
+              class="input input-bordered input-sm"
+              aria-label="Query model"
+              data-testid="rag-query-model"
+              bind:value={queryModel}
+            />
+          </label>
+          <label class="form-control flex-1">
+            <div class="label"><span class="label-text">Query provider (optional)</span></div>
+            <input
+              class="input input-bordered input-sm"
+              aria-label="Query provider"
+              data-testid="rag-query-provider"
+              bind:value={queryProvider}
             />
           </label>
         </div>
