@@ -53,10 +53,9 @@
 
   let documents: DocumentResponse[] = $state([]);
   let loading = $state(false);
-  // The list is one page from the start, made longer by Load more, so a reload
-  // after a write lists the same documents again.
-  let limit = PAGE;
-  let more = $state(false);
+  // The server's token for the page after the listed documents, "" when there
+  // is none. It is an offset into the list, so it holds only until a write.
+  let nextToken = $state("");
   let selected = $state(new Set<string>());
   let current: DocumentResponse | null = $state(null);
   let saving = $state(false);
@@ -103,25 +102,42 @@
 
   // loadSeq drops the answer or the error of a list a newer one superseded.
   let loadSeq = 0;
-  export async function load(size = limit): Promise<void> {
+  /** Lists again from the start, as many documents as are listed now. */
+  export async function load(): Promise<void> {
+    await list("");
+  }
+
+  /** Lists the page a token names after the listed documents; "" starts the list again. */
+  async function list(token: string): Promise<void> {
     const seq = ++loadSeq;
-    const req = { database, collection: collection.name, page_size: size };
+    const target = { database, collection: collection.name };
+    const req =
+      token === ""
+        ? { ...target, page_size: Math.max(PAGE, documents.length) }
+        : { ...target, page_size: PAGE, page_token: token };
     loading = true;
     try {
       const resp = await withRetry(() => collections.listDocuments(req));
       if (seq !== loadSeq) return;
-      limit = size;
-      documents = resp.documents ?? [];
+      const page = resp.documents ?? [];
+      if (token === "") {
+        documents = page;
+      } else {
+        // Another client's insert moves the list on, and the page then starts
+        // with documents that are listed already.
+        const listed = new Set(documents.map((d) => d.id));
+        documents = [...documents, ...page.filter((d) => !listed.has(d.id))];
+      }
       // The desktop answers with an empty token, or none, for the whole list.
-      more = (resp.next_page_token ?? "") !== "";
-      documentTotal = more ? (resp.total_count ?? documents.length) : documents.length;
+      nextToken = resp.next_page_token ?? "";
+      documentTotal = nextToken !== "" ? (resp.total_count ?? documents.length) : documents.length;
     } catch (err: unknown) {
       if (seq !== loadSeq) return;
       showToast("error", errText(err));
       // A Load more that fails leaves the shorter list as it was.
-      if (size === limit) {
+      if (token === "") {
         documents = [];
-        more = false;
+        nextToken = "";
         documentTotal = 0;
       }
     } finally {
@@ -243,8 +259,7 @@
       current = null;
       selected = new Set();
       documents = [];
-      more = false;
-      limit = PAGE;
+      nextToken = "";
       void load();
     });
   });
@@ -324,9 +339,9 @@
       {/if}
     {/snippet}
   </Table>
-  {#if more}
+  {#if nextToken !== ""}
     <div class="flex justify-center">
-      <Button size="sm" busy={loading} onclick={() => void load(limit + PAGE)}>Load more</Button>
+      <Button size="sm" busy={loading} onclick={() => void list(nextToken)}>Load more</Button>
     </div>
   {/if}
 </div>
