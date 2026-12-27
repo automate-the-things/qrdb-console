@@ -93,6 +93,14 @@ async function injectOwnTenantServer(page: Page): Promise<void> {
       return { ...page, roles: page.roles.map(withSystem) };
     };
 
+    // The mock knows no permission; two are enough to have rows to pick.
+    main.RoleBinding.ListPermissions = async () => ({
+      categories: [
+        { name: "Read keys", group: "KV", permissions: ["kv:read"] },
+        { name: "Write keys", group: "KV", permissions: ["kv:write"] },
+      ],
+    });
+
     main.GroupBinding.Create = async (req) =>
       raw.group.Create(confine(record("GroupBinding.Create", req), "tenantID", "create group"));
     main.GroupBinding.List = async (req) =>
@@ -418,6 +426,61 @@ test.describe("Access forms in the caller's own tenant", () => {
       await page.getByPlaceholder("Enter username").fill("dana-2");
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.getByText('User "dana-2" updated')).toBeVisible();
+    });
+  });
+
+  test.describe("built-in role", () => {
+    const NOTE = "Built-in roles cannot be changed";
+
+    // One listed database, so the form has a scope to choose.
+    test.use({
+      mockState: {
+        ...secondLaunchEmbeddedState,
+        tenants: [{ id: OWN, name: "System" }],
+        callerTenant: OWN,
+        databases: [{ name: "orders", backend: "pebble", status: "open" }],
+      },
+    });
+
+    test("shows its permissions, with no active picker and no Save", async ({ page }) => {
+      await seed(page, "role", {
+        name: "builtin-reader",
+        tenantId: OWN,
+        permissions: ["kv:read", "*"],
+        system: true,
+      });
+      await openPage(page, "Roles");
+      await openRecord(page, "builtin-reader");
+
+      await expect(page.getByTestId("role-builtin-note")).toContainText(NOTE);
+      await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Select all" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Clear", exact: true })).toBeDisabled();
+
+      await page.getByText("Read keys", { exact: true }).click();
+      const held = page.getByRole("checkbox", { name: "kv:read", exact: true });
+      await expect(held).toBeVisible();
+      await expect(held).toBeChecked();
+
+      // Every box: the group, both categories, both rows and the scope.
+      await expect(page.getByRole("heading", { name: "Database Scope" })).toBeVisible();
+      await expect(page.locator('main input[type="checkbox"]')).toHaveCount(6);
+      await expect(page.locator('main input[type="checkbox"]:enabled')).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+      expect(await calls(page, "RoleBinding.Update")).toEqual([]);
+    });
+
+    test("a custom role still changes and saves", async ({ page }) => {
+      await seed(page, "role", { name: "auditor", tenantId: OWN, permissions: ["kv:read"] });
+      await openPage(page, "Roles");
+      await openRecord(page, "auditor");
+      await expect(page.getByTestId("role-builtin-note")).toHaveCount(0);
+      await page.getByText("Write keys", { exact: true }).click();
+      await page.getByRole("checkbox", { name: "kv:write", exact: true }).check();
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.getByText('Role "auditor" updated')).toBeVisible();
+      const updates = await calls(page, "RoleBinding.Update");
+      expect(updates.map((u) => u.permissions)).toEqual([["kv:read", "kv:write"]]);
     });
   });
 });

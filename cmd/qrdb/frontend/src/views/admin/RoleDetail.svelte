@@ -51,6 +51,9 @@
   /** Whether we are creating a new role (vs editing an existing one). */
   let isCreate = $derived(roleId === null);
 
+  /** Whether the role is built in: the server refuses every change to it. */
+  let isBuiltIn = $derived((existingRole as Role | null)?.system === true);
+
   /** Page title derived from the operation mode. */
   let pageTitle = $derived(isCreate ? "Create Role" : "Edit Role");
 
@@ -184,7 +187,7 @@
       Back
     </button>
     <h2 class="text-lg font-semibold">{pageTitle}</h2>
-    {#if existingRole !== null && existingRole.system}
+    {#if isBuiltIn}
       <span class="badge badge-info">System Role</span>
     {/if}
   </div>
@@ -196,6 +199,12 @@
   {:else if loadError !== ""}
     <p role="alert" class="text-sm" data-testid="role-load-error">{loadError}</p>
   {:else}
+    {#if isBuiltIn}
+      <p class="text-sm" data-testid="role-builtin-note">
+        Built-in roles cannot be changed. To grant other permissions, create a role.
+      </p>
+    {/if}
+
     <!-- Role form -->
     <div class="card bg-base-200 shadow">
       <div class="card-body">
@@ -210,7 +219,7 @@
               class="input input-bordered input-sm w-full"
               placeholder="Enter role name"
               bind:value={name}
-              disabled={existingRole !== null && existingRole.system}
+              disabled={isBuiltIn}
             />
           </label>
 
@@ -243,12 +252,15 @@
       <div class="card-body">
         <h3 class="card-title text-base">Permissions</h3>
         <p class="text-base-content/70 text-sm">
-          Select the permissions to assign to this role.
+          {isBuiltIn
+            ? "The permissions this role grants."
+            : "Select the permissions to assign to this role."}
         </p>
         <PermissionTreePicker
           {client}
           {selectedPermissions}
           onchange={handlePermissionChange}
+          disabled={isBuiltIn}
         />
       </div>
     </div>
@@ -261,15 +273,18 @@
         <div class="card-body">
           <h3 class="card-title text-base">Database Scope</h3>
           <p class="text-base-content/70 text-sm">
-            Select which databases these permissions apply to. Leave empty for all databases.
+            {isBuiltIn
+              ? "The databases these permissions apply to."
+              : "Select which databases these permissions apply to. Leave empty for all databases."}
           </p>
           <div class="flex flex-wrap gap-2 pt-2">
             {#each databases as db (db.name)}
-              <label class="cursor-pointer">
+              <label class={isBuiltIn ? "" : "cursor-pointer"}>
                 <input
                   type="checkbox"
                   class="hidden"
                   checked={selectedDatabaseScope.includes(db.name)}
+                  disabled={isBuiltIn}
                   onchange={() => toggleDatabaseScope(db.name)}
                 />
                 <span
@@ -293,20 +308,22 @@
 
     <!-- Action buttons -->
     <div class="flex gap-2 pt-2">
-      <button
-        class="btn btn-primary btn-sm"
-        onclick={() => void handleSave()}
-        disabled={saving || name.trim() === ""}
-      >
-        {#if saving}
-          <span class="loading loading-spinner loading-xs"></span>
-        {/if}
-        {isCreate ? "Create" : "Save"}
-      </button>
+      {#if !isBuiltIn}
+        <button
+          class="btn btn-primary btn-sm"
+          onclick={() => void handleSave()}
+          disabled={saving || name.trim() === ""}
+        >
+          {#if saving}
+            <span class="loading loading-spinner loading-xs"></span>
+          {/if}
+          {isCreate ? "Create" : "Save"}
+        </button>
+      {/if}
       <button class="btn btn-ghost btn-sm" onclick={onBack}>
         Cancel
       </button>
-      {#if existingRole !== null && !existingRole.system}
+      {#if existingRole !== null && !isBuiltIn}
         <button
           class="btn btn-error btn-sm ml-auto"
           data-testid="role-delete"
