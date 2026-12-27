@@ -105,7 +105,9 @@
 
   async function keepAlive(id: number): Promise<void> {
     try {
-      await client.lease.keepAlive(id);
+      const renewed = await client.lease.keepAlive(id);
+      // The sheet may have closed or moved to another lease meanwhile.
+      if (selected?.id === id) selected = renewed;
       showToast("success", `Lease ${id} keep-alive sent.`);
       await loadLeases();
     } catch (err: unknown) {
