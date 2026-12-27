@@ -13,7 +13,7 @@
      Contact licensing@automatethethings.com for commercial licensing options.
 -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { Client } from "@qrdb/sdk";
   import { Button } from "../../ui/index.ts";
   import { dbWizardStore, takeBarrierPassphrase } from "$stores/database-wizard.svelte.ts";
@@ -41,6 +41,13 @@
   let currentPhaseIndex: number = $state(-1);
   let progressPercent: number = $state(0);
   let errorMessage: string = $state("");
+
+  /** False once the user has left this step. A create that finishes after that
+   * must not complete the wizard: they are elsewhere, perhaps in a new wizard. */
+  let mounted = true;
+  onDestroy(() => {
+    mounted = false;
+  });
 
   let currentLabel = $derived(
     currentPhaseIndex >= 0 && currentPhaseIndex < phases.length
@@ -227,6 +234,7 @@
     advancePhase(phaseIdx);
     await client.database.create(req);
     console.debug("[StepDatabaseCreating] database created");
+    if (!mounted) return;
     completePhase(phaseIdx);
     phaseIdx++;
 

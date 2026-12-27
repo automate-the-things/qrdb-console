@@ -52,6 +52,71 @@ async function captureCreates(page: Page): Promise<void> {
   });
 }
 
+/**
+ * Holds every create until `releaseCreate`. The mock's `holdCall` does not
+ * reach DatabaseBinding.Create. List calls are counted, because completing
+ * the wizard reloads the database list.
+ */
+async function holdCreates(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as unknown as {
+      __heldCreate?: { open: () => void; done: Promise<unknown> };
+      __listCalls: number;
+      go: {
+        main: {
+          DatabaseBinding: {
+            Create: (req: unknown) => Promise<unknown>;
+            List: () => Promise<unknown>;
+          };
+        };
+      };
+    };
+    const binding = w.go.main.DatabaseBinding;
+    const { Create: create, List: list } = binding;
+    w.__listCalls = 0;
+    binding.List = async () => {
+      w.__listCalls += 1;
+      return list();
+    };
+    binding.Create = (req: unknown) => {
+      let open = (): void => undefined;
+      const gate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const done = gate.then(() => create(req));
+      w.__heldCreate = { open, done };
+      return done;
+    };
+  });
+}
+
+/** Waits until a create is held. */
+async function expectCreateHeld(page: Page): Promise<void> {
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { __heldCreate?: unknown }).__heldCreate !== undefined),
+    )
+    .toBe(true);
+}
+
+/**
+ * Lets the held create succeed and everything waiting on it run, and returns
+ * how many times the database list was loaded meanwhile.
+ */
+async function releaseCreate(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const w = window as unknown as {
+      __heldCreate: { open: () => void; done: Promise<unknown> };
+      __listCalls: number;
+    };
+    const before = w.__listCalls;
+    w.__heldCreate.open();
+    await w.__heldCreate.done;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return w.__listCalls - before;
+  });
+}
+
 async function createRequests(page: Page): Promise<CapturedRequest[]> {
   return page.evaluate(
     () => (window as unknown as { __createRequests: CapturedRequest[] }).__createRequests,
@@ -185,5 +250,39 @@ test.describe("Database Wizard - a refused create", () => {
     await expect(page.getByTestId("database-wizard")).toBeHidden({ timeout: STEP_TIMEOUT });
     const requests = await createRequests(page);
     expect(requests.map((r) => r.barrier?.secret)).toEqual(["first passphrase", "second passphrase"]);
+  });
+});
+
+test.describe("Database Wizard - leaving while the create runs", () => {
+  test.use({ mockState: secondLaunchEmbeddedState });
+
+  test("the finished create does not move the user from where they went", async ({ page }) => {
+    await holdCreates(page);
+    await walkToReview(page, "slow-db");
+    await submit(page);
+    await expectCreateHeld(page);
+
+    await page.locator("aside").getByRole("button", { name: "Home", exact: true }).click();
+    await expect(page.getByTestId("database-wizard")).toBeHidden();
+
+    expect(await releaseCreate(page)).toBe(0);
+    await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible();
+    await expect(page.locator(".breadcrumbs").getByText("slow-db")).toBeHidden();
+  });
+
+  test("the finished create does not advance a wizard opened meanwhile", async ({ page }) => {
+    await holdCreates(page);
+    await walkToReview(page, "slow-db");
+    await submit(page);
+    await expectCreateHeld(page);
+
+    await page.locator("aside").getByRole("button", { name: "Home", exact: true }).click();
+    await expect(page.getByTestId("database-wizard")).toBeHidden();
+    await openWizard(page);
+    await page.locator("#db-name").fill("next-db");
+
+    expect(await releaseCreate(page)).toBe(0);
+    await expectStep(page, "Database Name & Engine");
+    await expect(page.locator("#db-name")).toHaveValue("next-db");
   });
 });
