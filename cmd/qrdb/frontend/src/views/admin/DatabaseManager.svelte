@@ -34,6 +34,8 @@
 
   let databases: DatabaseInfo[] = $state([]);
   let loading = $state(true);
+  /** True when the last list read failed: an unloaded list is not an empty one. */
+  let loadFailed = $state(false);
 
   const detailName = $derived(
     routerStore.sheet.startsWith(DATABASE_SHEET) ? routerStore.sheet.slice(DATABASE_SHEET.length) : null,
@@ -49,7 +51,9 @@
     loading = true;
     try {
       databases = [...(await client.database.list())];
+      loadFailed = false;
     } catch (err: unknown) {
+      loadFailed = true;
       showToast("error", err instanceof Error ? err.message : "Failed to fetch databases");
     } finally {
       loading = false;
@@ -61,6 +65,12 @@
     void fetchDatabases();
   }
 
+  /** Leaves a dropped database's page; its row goes even if the read fails. */
+  function dropped(name: string): void {
+    databases = databases.filter((d) => d.name !== name);
+    back();
+  }
+
   onMount(() => {
     void fetchDatabases();
   });
@@ -70,7 +80,7 @@
   <!-- Keyed by name: a hash move from one database's sheet to another's
        mounts a fresh detail, so its reads and saves target the new one. -->
   {#key detailName}
-    <DatabaseDetail {client} databaseName={detailName} onBack={back} />
+    <DatabaseDetail {client} databaseName={detailName} onBack={back} onDropped={dropped} />
   {/key}
 {:else}
   <div class="flex flex-col gap-6">
@@ -84,6 +94,16 @@
         <Button variant="primary" icon={Plus} onclick={() => navigateToCreateDatabase(connManagerStore.activeProfileId)}>Create database</Button>
       </div>
     </header>
+
+    {#if loadFailed}
+      <div
+        class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-pewter bg-felt p-4 text-sm text-bone"
+        data-testid="database-list-error"
+      >
+        <p>The database list could not be loaded.</p>
+        <Button icon={RefreshCw} busy={loading} onclick={() => void fetchDatabases()}>Retry</Button>
+      </div>
+    {/if}
 
     <Table
       caption="Databases"
@@ -104,7 +124,7 @@
         {/if}
       {/snippet}
       {#snippet empty()}
-        {#if !loading}
+        {#if !loading && !loadFailed}
           <EmptyState
             icon={Database}
             title="No databases"

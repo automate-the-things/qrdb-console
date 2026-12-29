@@ -16,7 +16,8 @@
 <!--
   DatabaseWorkspace renders the database workspace with a horizontal tab bar
   at the top and the active tool view below it. Every database exposes every
-  engine; the SQL tab is shown only when SQL protocol configuration is present,
+  engine; the SQL tab is shown only when the database has a SQL protocol on and
+  the server does not report that it was built without SQL,
   and the Verifiable Logs tab only when the server has a log service.
 
   Navigation is driven through navStore.selectDbTool.
@@ -28,6 +29,7 @@
   import { connManagerStore } from "../../stores/connection-manager.svelte.ts";
   import { revisionSupportFingerprint, type RevisionSupportScope } from "../../lib/revisionSupportCache.ts";
   import { probeLogService } from "../../lib/logService.ts";
+  import { sqlCapabilities, SQL_UNREPORTED } from "../../lib/sqlCapabilities.ts";
   import { Tabs } from "../../components/ui/index.ts";
 
   // Tool view components
@@ -142,14 +144,19 @@
   // when it fails, or when an older server sends no rag flag; then the RAG
   // view's own error reading decides.
   let ragAdvertised = $state<boolean | null>(null);
+  // The same answer's SQL flags: only an explicit false hides the SQL tab.
+  let sqlCaps = $state.raw(SQL_UNREPORTED);
   $effect(() => {
     const admin = client.admin;
     let current = true;
     ragAdvertised = null;
+    sqlCaps = SQL_UNREPORTED;
     admin
       .capabilities()
       .then((caps) => {
-        if (current) ragAdvertised = caps.rag ?? null;
+        if (!current) return;
+        ragAdvertised = caps.rag ?? null;
+        sqlCaps = sqlCapabilities(caps);
       })
       .catch(() => {
         if (current) ragAdvertised = null;
@@ -163,7 +170,7 @@
     const base: TabDef[] = DB_TABS.filter(
       (tab) => (tab.id !== 'vlog' || logService === true) && (tab.id !== 'rag' || ragAdvertised !== false),
     );
-    if (hasSql) base.push(SQL_TAB);
+    if (hasSql && sqlCaps.sql !== false) base.push(SQL_TAB);
     base.push(SETTINGS_TAB);
     return base;
   });
@@ -207,7 +214,11 @@
           <p class="text-sm text-lichen" data-testid="vlog-absent">This server has no verifiable-log service.</p>
         {/if}
       {:else if tool === 'sql'}
-        <SQLBrowserScoped {client} {database} />
+        {#if sqlCaps.sql === false}
+          <p class="text-sm text-lichen" data-testid="sql-absent">This server was built without SQL support.</p>
+        {:else}
+          <SQLBrowserScoped {client} {database} />
+        {/if}
       {:else if tool === 'db-settings'}
         <DatabaseSettingsView {client} {database} />
       {/if}

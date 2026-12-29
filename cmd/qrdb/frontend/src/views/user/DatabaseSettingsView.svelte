@@ -23,13 +23,13 @@
   import type { Tone } from "../../components/ui/index.ts";
   import { showToast } from "../../stores/toast.svelte.ts";
   import { updateDatabase } from "../../stores/database.svelte.ts";
+  import { fetchSqlCapabilities, protocolAbsence, SQL_UNREPORTED } from "../../lib/sqlCapabilities.ts";
+  import type { SqlProtocol } from "../../lib/sqlCapabilities.ts";
   import DatabaseSettingsForms from "../../components/database/DatabaseSettingsForms.svelte";
   import type { SettingsSection } from "../../components/database/DatabaseSettingsForms.svelte";
 
   /** Settings forms the user role may change on its own database. */
   const USER_SECTIONS: readonly SettingsSection[] = ["sql", "compaction"];
-
-  type SQLProtocol = "mysql" | "postgresql";
 
   let { client, database: initialDatabase }: { client: Client; database: DatabaseInfo } = $props();
 
@@ -38,9 +38,21 @@
   let database = $derived(initialDatabase);
   let sqlUpdating = $state(false);
 
+  let sqlCaps = $state.raw(SQL_UNREPORTED);
+  $effect(() => {
+    let current = true;
+    sqlCaps = SQL_UNREPORTED;
+    void fetchSqlCapabilities(client).then((caps) => {
+      if (current) sqlCaps = caps;
+    });
+    return () => {
+      current = false;
+    };
+  });
+
   const STATUS_TONES: Record<string, Tone> = { open: "ok", closed: "warn", error: "danger" };
 
-  function protocolName(p: SQLProtocol): string {
+  function protocolName(p: SqlProtocol): string {
     return p === "mysql" ? "MySQL" : "PostgreSQL";
   }
 
@@ -50,7 +62,7 @@
     updateDatabase(db);
   }
 
-  async function toggleSQL(protocol: SQLProtocol, enabled: boolean): Promise<void> {
+  async function toggleSQL(protocol: SqlProtocol, enabled: boolean): Promise<void> {
     const updated: DatabaseProtocolConfig = {
       mysql: protocol === "mysql" ? enabled : (database.protocol?.mysql ?? false),
       postgresql: protocol === "postgresql" ? enabled : (database.protocol?.postgresql ?? false),
@@ -107,21 +119,20 @@
   <section class="rounded-lg border border-pewter bg-felt p-4" aria-labelledby="db-proto-h" data-testid="db-protocols">
     <h2 id="db-proto-h" class="text-base font-semibold text-bone">SQL wire protocols</h2>
     <p class="mt-1 text-sm text-lichen">Serve this database over a SQL wire protocol. Changes apply at once, without a restart.</p>
+    <!-- Bound to the stored setting: a refused change leaves the switch where it was. -->
     <div class="mt-3 flex flex-col gap-3">
       <Toggle
         label="MySQL"
-        hint="MySQL wire protocol, port 3306"
-        checked={database.protocol?.mysql ?? false}
-        disabled={sqlUpdating}
-        onchange={(on) => void toggleSQL("mysql", on)}
+        hint={protocolAbsence(sqlCaps, "mysql") || "MySQL wire protocol, port 3306"}
+        bind:checked={() => database.protocol?.mysql ?? false, (on) => void toggleSQL("mysql", on)}
+        disabled={sqlUpdating || (sqlCaps.mysql === false && !database.protocol?.mysql)}
         data-testid="db-protocol-mysql"
       />
       <Toggle
         label="PostgreSQL"
-        hint="PostgreSQL wire protocol, port 5432"
-        checked={database.protocol?.postgresql ?? false}
-        disabled={sqlUpdating}
-        onchange={(on) => void toggleSQL("postgresql", on)}
+        hint={protocolAbsence(sqlCaps, "postgresql") || "PostgreSQL wire protocol, port 5432"}
+        bind:checked={() => database.protocol?.postgresql ?? false, (on) => void toggleSQL("postgresql", on)}
+        disabled={sqlUpdating || (sqlCaps.postgresql === false && !database.protocol?.postgresql)}
         data-testid="db-protocol-postgresql"
       />
     </div>

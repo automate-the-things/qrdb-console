@@ -105,6 +105,19 @@ export function updateDatabase(database: DatabaseInfo): void {
     }
 }
 
+/**
+ * Removes a dropped database from the list, and clears the selection when it
+ * was the selected one.
+ *
+ * @param name - The name of the database the server dropped.
+ */
+export function removeDatabase(name: string): void {
+    databaseStore.databases = databaseStore.databases.filter((d) => d.name !== name);
+    if (databaseStore.selectedDatabase?.name === name) {
+        databaseStore.selectedDatabase = null;
+    }
+}
+
 /** Clears the current database selection. */
 export function clearSelection(): void {
     databaseStore.selectedDatabase = null;
