@@ -83,6 +83,32 @@ export function keepDatabases(profileId: string, databases: readonly DatabaseInf
     databaseStore.kept = new Map(databaseStore.kept).set(profileId, databases);
 }
 
+/** How many databases were dropped on each server, by connection profile. */
+const drops = new Map<string, number>();
+
+/**
+ * Reads a server's database list. An answer to a request sent before a drop
+ * succeeded can still name the dropped database, so it is not used: the list
+ * is read again.
+ *
+ * @param profileId - The connection profile the list is read under.
+ * @param read      - Asks the server for its list.
+ * @param isStale   - Whether the client has left that server: nothing is read again.
+ * @returns The list, or null when the client has left the server.
+ */
+export async function readDatabases(
+    profileId: string,
+    read: () => Promise<DatabaseInfo[]>,
+    isStale: () => boolean,
+): Promise<DatabaseInfo[] | null> {
+    for (;;) {
+        const dropsBefore = drops.get(profileId);
+        const databases = await read();
+        if (isStale()) return null;
+        if (drops.get(profileId) === dropsBefore) return databases;
+    }
+}
+
 /**
  * Whether the list is still the one of the server a request went to: another
  * server can have a database of the same name, so a late answer must be
@@ -146,12 +172,14 @@ export function setReplicas(name: string, replicas: number): void {
 
 /**
  * Removes a dropped database from what is kept of its server and, while the
- * list is that server's, from the list and the selection.
+ * list is that server's, from the list and the selection. A list request that
+ * is still open is read again (readDatabases).
  *
  * @param name      - The name of the database the server dropped.
  * @param profileId - The connection profile the drop was sent under.
  */
 export function removeDatabase(name: string, profileId: string): void {
+    drops.set(profileId, (drops.get(profileId) ?? 0) + 1);
     const kept = databaseStore.kept.get(profileId);
     if (kept !== undefined) {
         keepDatabases(profileId, kept.filter((d) => d.name !== name));

@@ -20,6 +20,7 @@ const {
   clearDatabases,
   databaseStore,
   keepDatabases,
+  readDatabases,
   removeDatabase,
   selectDatabase,
   setDatabases,
@@ -72,4 +73,57 @@ test("a scale answer changes the replicas and keeps a protocol enabled meanwhile
 test("a kept list outlives the active list", () => {
   clearDatabases();
   expect(names(databaseStore.kept.get("first"))).toEqual(["orders", "stock"]);
+});
+
+/** Answers each list request by hand, in the order the requests were sent. */
+function heldReads(): { read: () => Promise<DatabaseInfo[]>; answers: ((list: DatabaseInfo[]) => void)[] } {
+  const answers: ((list: DatabaseInfo[]) => void)[] = [];
+  return { answers, read: () => new Promise((resolve) => answers.push(resolve)) };
+}
+
+/** Lets the code that waits for an answer run. */
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("a list asked for before a drop is read again", async () => {
+  const { read, answers } = heldReads();
+  const list = readDatabases("second", read, () => false);
+  removeDatabase("orders", "second");
+  answers[0]?.([orders, stock]);
+  await settle();
+  expect(answers).toHaveLength(2);
+  answers[1]?.([stock]);
+  expect(names((await list) ?? [])).toEqual(["stock"]);
+});
+
+test("a drop during the second read makes that answer invalid as well", async () => {
+  const { read, answers } = heldReads();
+  const list = readDatabases("second", read, () => false);
+  removeDatabase("orders", "second");
+  answers[0]?.([orders, stock]);
+  await settle();
+  expect(answers).toHaveLength(2);
+  removeDatabase("stock", "second");
+  answers[1]?.([stock]);
+  await settle();
+  expect(answers).toHaveLength(3);
+  answers[2]?.([]);
+  expect(await list).toEqual([]);
+});
+
+test("a drop on another server leaves an open list answer valid", async () => {
+  const { read, answers } = heldReads();
+  const list = readDatabases("second", read, () => false);
+  removeDatabase("orders", "first");
+  answers[0]?.([orders, stock]);
+  expect(names((await list) ?? [])).toEqual(["orders", "stock"]);
+  expect(answers).toHaveLength(1);
+});
+
+test("a list answer after a switch is not used and nothing is read from the next server", async () => {
+  const { read, answers } = heldReads();
+  const list = readDatabases("second", read, () => true);
+  removeDatabase("orders", "second");
+  answers[0]?.([orders, stock]);
+  expect(await list).toBeNull();
+  expect(answers).toHaveLength(1);
 });

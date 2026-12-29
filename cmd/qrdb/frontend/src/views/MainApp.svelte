@@ -28,7 +28,7 @@
   import type { Client, SealStatus, DatabaseInfo } from "@qrdb/sdk";
   import { isDesktop } from "@qrdb/sdk";
   import { showToast } from "../stores/toast.svelte.ts";
-  import { clearDatabases, databaseStore, keepDatabases, setDatabases, setLoading } from "../stores/database.svelte.ts";
+  import { clearDatabases, databaseStore, keepDatabases, readDatabases, setDatabases, setLoading } from "../stores/database.svelte.ts";
   import { dbWizardStore, resetDatabaseWizard } from "../stores/database-wizard.svelte.ts";
   import { sealStore, updateSealStatus } from "../stores/seal.svelte.ts";
   import { withRetry } from "../lib/retry.ts";
@@ -434,9 +434,12 @@
     listLoadFor = profileId;
     setLoading(true);
     try {
-      const list = await withRetry(() => client.database.list());
-      if (stale()) return;
-      const databases = list as DatabaseInfo[];
+      const databases = await readDatabases(
+        profileId,
+        () => withRetry(() => client.database.list()) as Promise<DatabaseInfo[]>,
+        stale,
+      );
+      if (databases === null) return;
       setDatabases(databases, profileId);
       if (profileId !== '') {
         keepDatabases(profileId, databases);
