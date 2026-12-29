@@ -242,17 +242,22 @@ test("activating another profile retargets the REST client and back", async ({ p
   // A was never expanded before, so expanded means those reads are over.
   await expect(serverRow(page, "This Server")).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
   await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: 10_000 });
+  // A's Home loads by itself and reads its seal status last. A read that went
+  // to B is in B's log by the time Home shows an answer; one that got no
+  // answer leaves Home without it, and the wait fails.
+  await homeLoaded(page);
   await settled(secondHits);
   expect(reads(secondHits.slice(secondBefore))).toEqual([]);
 
-  // A -> B: activating the external profile moves them back.
-  await homeLoaded(page);
+  // A -> B: activating the external profile moves them back. A's Home has
+  // loaded, so nothing of it is under way at this click either.
   await settled(firstHits);
   const firstBefore = firstHits.length;
   const secondAgain = secondHits.length;
   await page.locator("aside").getByText("Second", { exact: true }).first().click();
   await expect.poll(() => reads(secondHits.slice(secondAgain)).length, { timeout: 10_000 }).toBeGreaterThan(0);
   await expect(serverRow(page, "Second")).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
+  await homeLoaded(page);
   await settled(firstHits);
   expect(reads(firstHits.slice(firstBefore))).toEqual([]);
 });
