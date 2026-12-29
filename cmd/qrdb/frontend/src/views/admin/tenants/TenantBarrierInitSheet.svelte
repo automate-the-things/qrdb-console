@@ -24,7 +24,6 @@
     type Client,
     type OfficerStatus,
     type SealMode,
-    type TenantBarrierInitRequest,
     type TenantBarrierInitResponse,
   } from "@qrdb/sdk";
   import { untrack } from "svelte";
@@ -40,7 +39,7 @@
   } from "../../../components/ui/index.ts";
   import type { Column } from "../../../components/ui/index.ts";
   import { errorText } from "../tenantDefault.ts";
-  import { barrierInitCommand, officerClaimCommand } from "./tenant-sheets.ts";
+  import { barrierInitCommand, officerClaimCommand, type BarrierInitForm } from "./tenant-sheets.ts";
 
   let {
     client,
@@ -179,7 +178,7 @@
   async function initialize(): Promise<void> {
     const id = tenantId;
     const isShamir = strategy === "shamir";
-    const req: TenantBarrierInitRequest = {
+    const req: BarrierInitForm = {
       tenantId: id,
       strategy,
       threshold: isShamir ? Number(threshold) : 0,
