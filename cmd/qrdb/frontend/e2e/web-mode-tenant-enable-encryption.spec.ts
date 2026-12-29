@@ -243,10 +243,14 @@ test.describe("Web mode - tenant enable encryption wizard", () => {
       await test.step(`${m === "" ? "no threshold" : m} of ${n}`, async () => {
         await threshold.fill(m);
         await total.fill(n);
-        // Enter submits: a message still on screen may cover the button.
         await total.press("Enter");
-        await expect(page.getByText(says)).toBeVisible();
-        await expect(confirm).toHaveCount(0);
+        const message = page.getByRole("status").filter({ hasText: says });
+        await expect(message).toBeVisible();
+        // A closed dialog stays in the document, so it is hidden, not absent.
+        await expect(confirm).toBeHidden();
+        // Several pairs share one message: each has to raise its own.
+        await message.getByRole("button", { name: "Dismiss notification" }).click();
+        await expect(message).toHaveCount(0);
       });
     }
     expect(sent).toEqual([]);
