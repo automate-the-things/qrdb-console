@@ -33,6 +33,7 @@
   import HolderRekeyPanel from "../../../components/HolderRekeyPanel.svelte";
   import HolderEnrolmentForms from "../../../components/wizard/HolderEnrolmentForms.svelte";
   import { errorText } from "../tenantDefault.ts";
+  import QuorumSubmitAuthNote from "./QuorumSubmitAuthNote.svelte";
 
   let {
     client,
@@ -201,7 +202,7 @@
       {/if}
     </section>
 
-    <div class="border-t border-pewter pt-4">
+    <div class="flex flex-col gap-3 border-t border-pewter pt-4">
       {#key tenantId}
         <HolderRekeyPanel
           {submitCommand}
@@ -223,6 +224,7 @@
             )}
         />
       {/key}
+      <QuorumSubmitAuthNote />
     </div>
   </div>
 </Sheet>

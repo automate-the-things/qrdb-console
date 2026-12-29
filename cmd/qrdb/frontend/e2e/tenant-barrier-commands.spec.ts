@@ -17,18 +17,32 @@
  * the server refuses.
  */
 
-import { test, expect, secondLaunchEmbeddedState, injectError, clearError } from "./fixtures/wails-mock.ts";
+import {
+  test,
+  expect,
+  secondLaunchEmbeddedState,
+  injectError,
+  clearError,
+} from "./fixtures/wails-mock.ts";
 import type { MockState } from "./fixtures/wails-mock.ts";
 import type { Page } from "@playwright/test";
 
 const LOAD_TIMEOUT = 10_000;
-const HOLDER_FLAGS = "--tenant-id default --username <holder> --envelope <envelope-file> --key <key-file>";
+const AUTH_FLAGS = ["--cert-file <cert> --key-file <key>", "--server <url> --ca-file <ca-cert>"];
+const HOLDER_FLAGS =
+  "--tenant-id default --username <holder> --envelope <envelope-file> --key <key-file>";
 
 function shamirState(sealed: boolean): MockState {
   return {
     ...secondLaunchEmbeddedState,
     tenantBarriers: {
-      default: { sealed, initialized: true, strategy: "shamir", shamir_threshold: 2, shamir_total: 3 },
+      default: {
+        sealed,
+        initialized: true,
+        strategy: "shamir",
+        shamir_threshold: 2,
+        shamir_total: 3,
+      },
     },
     tenantOfficers: {
       default: [
@@ -49,11 +63,21 @@ function shamirState(sealed: boolean): MockState {
   };
 }
 
+/** The sheet says which options a server with authentication needs. */
+async function expectAuthNote(page: Page, sheet: string): Promise<void> {
+  const note = page.getByTestId(sheet).getByTestId("quorum-submit-auth-note");
+  for (const flags of AUTH_FLAGS) await expect(note).toContainText(flags);
+}
+
 async function openTenants(page: Page): Promise<void> {
   await page.goto("/");
-  await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({
+    timeout: LOAD_TIMEOUT,
+  });
   await page.locator("aside").getByText("Tenants").click();
-  await expect(page.getByTestId("tenant-holders-btn-default")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(page.getByTestId("tenant-holders-btn-default")).toBeVisible({
+    timeout: LOAD_TIMEOUT,
+  });
 }
 
 test.describe("Tenant barrier sheets - sealed Shamir barrier", () => {
@@ -66,6 +90,7 @@ test.describe("Tenant barrier sheets - sealed Shamir barrier", () => {
       `qrdb tenant barrier-quorum submit --op unseal ${HOLDER_FLAGS}`,
       { timeout: LOAD_TIMEOUT },
     );
+    await expectAuthNote(page, "tenant-unseal-sheet");
   });
 });
 
@@ -79,6 +104,7 @@ test.describe("Tenant barrier sheets - share holders", () => {
       `qrdb tenant barrier-quorum submit --op rekey ${HOLDER_FLAGS}`,
       { timeout: LOAD_TIMEOUT },
     );
+    await expectAuthNote(page, "tenant-holders-panel");
   });
 
   test("a failed holder read stays in view and never reads as no holders", async ({ page }) => {
@@ -95,7 +121,9 @@ test.describe("Tenant barrier sheets - share holders", () => {
 
     await clearError(page, "OfficerBinding.ListHolders");
     await sheet.getByRole("button", { name: "Refresh share holders" }).click();
-    await expect(page.getByTestId("tenant-holders-table")).toContainText("tina", { timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("tenant-holders-table")).toContainText("tina", {
+      timeout: LOAD_TIMEOUT,
+    });
     await expect(alert).toHaveCount(0);
   });
 });

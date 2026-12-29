@@ -24,6 +24,7 @@
   import { showToast } from "$stores/toast.svelte.ts";
   import { Button, Field, Sheet, TextInput } from "../../../components/ui/index.ts";
   import { errorText } from "../tenantDefault.ts";
+  import QuorumSubmitAuthNote from "./QuorumSubmitAuthNote.svelte";
 
   let {
     client,
@@ -156,6 +157,7 @@
         {status.shamirThreshold ?? 0} of {status.shamirTotal ?? 0} must submit. Each holder submits from
         the qrdb CLI (<span class="font-mono">{submitCommand}</span>) or the desktop app.
       </p>
+      <QuorumSubmitAuthNote />
       <div>
         {@render checkAgain()}
       </div>
