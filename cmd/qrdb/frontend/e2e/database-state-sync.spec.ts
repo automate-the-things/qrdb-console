@@ -175,14 +175,22 @@ function answer(route: Route, body: unknown): Promise<void> {
 }
 
 /**
- * Two servers, each with a database "orders" that has no SQL protocol. A
+ * Two servers, each with a replicated database "orders" that has no SQL
+ * protocol. The answer to a scale request says MySQL is on, so a server it
+ * does not belong to would show the SQL tab. A
  * change of the first server's "orders" is held until `release`.
  */
 async function serveTwoServers(page: Page, first: string): Promise<{ held: () => number; release: () => void }> {
   let release = (): void => {};
   const gate = new Promise<void>((resolve) => (release = resolve));
   let held = 0;
-  const orders = { name: "orders", backend: "pebble", status: "open", protocol: { mysql: false, postgresql: false } };
+  const orders = {
+    name: "orders",
+    backend: "pebble",
+    status: "open",
+    replicas: 1,
+    protocol: { mysql: false, postgresql: false },
+  };
   await page.route(
     (url) =>
       (url.origin === first || url.origin === SECOND) &&
@@ -199,7 +207,9 @@ async function serveTwoServers(page: Page, first: string): Promise<{ held: () =>
       if (url.pathname.endsWith("/databases/orders")) body = orders;
       if (url.pathname.endsWith("/databases/orders/protocol"))
         body = { ...orders, protocol: { mysql: true, postgresql: false } };
-      if (url.origin === first && (method === "DELETE" || method === "PATCH")) {
+      const scaling = url.pathname.endsWith("/databases/orders/scale");
+      if (scaling) body = { ...orders, replicas: 3, protocol: { mysql: true, postgresql: false } };
+      if (url.origin === first && (method === "DELETE" || method === "PATCH" || scaling)) {
         held += 1;
         await gate;
       }
@@ -258,6 +268,22 @@ webTest.describe("A late answer after a switch to another server", () => {
     change.release();
 
     await expect(page.getByText("MySQL enabled")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByRole("tab", { name: "Data", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "SQL browser" })).toHaveCount(0);
+  });
+
+  webTest("a scale leaves the other server's database of the same name alone", async ({ page, baseURL }) => {
+    const change = await serveTwoServers(page, new URL(baseURL ?? "http://127.0.0.1:5173").origin);
+    await openApp(page);
+    await openDetail(page, "orders");
+    await page.getByLabel("Target replicas").fill("3");
+    await page.getByRole("button", { name: "Scale replicas" }).click();
+    await expect.poll(change.held).toBe(1);
+    await switchToSecond(page);
+    await openWorkspace(page, "orders");
+    change.release();
+
+    await expect(page.getByText('Database "orders" scaled to 3 replicas')).toBeVisible({ timeout: LOAD_TIMEOUT });
     await expect(page.getByRole("tab", { name: "Data", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "SQL browser" })).toHaveCount(0);
   });

@@ -134,10 +134,11 @@
       return;
     }
     scaling = true;
+    const profileId = connManagerStore.activeProfileId;
     try {
       const next = await client.database.scale(db.name, n);
       db = next;
-      updateDatabase(next);
+      if (listBelongsTo(profileId)) updateDatabase(next);
       showToast("success", `Database "${next.name}" scaled to ${String(n)} replicas`);
     } catch (err: unknown) {
       showToast("error", errMessage(err, "Failed to scale database"));
