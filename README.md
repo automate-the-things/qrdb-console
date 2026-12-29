@@ -8,7 +8,7 @@ The web UI and desktop GUI front end of [go-qrdb](https://github.com/automate-th
 | `docs/gui/` |
 | `docs/desktop-gui/` |
 
-The paths are the ones these directories have in go-qrdb, so a change written there applies here unchanged. Build output is not kept in this repository.
+The paths are the ones these directories have in go-qrdb. Build output is not kept in this repository.
 
 ## Provenance
 
@@ -16,7 +16,7 @@ Imported from go-qrdb at commit `def0c2ca9e23cd5955edbb5c2e660439a21e891f`. The 
 
 ## Status
 
-Alpha. It does not yet build or test from this repository alone.
+Alpha. It builds and tests from this repository, with `@qrdb/sdk` and the test server taken from go-qrdb releases. The desktop tests also need the Go shell from go-qrdb. How to build and test is in [docs/gui/engineering.md](docs/gui/engineering.md#build).
 
 ## License
 
