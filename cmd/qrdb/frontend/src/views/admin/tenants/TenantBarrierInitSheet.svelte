@@ -39,7 +39,14 @@
   } from "../../../components/ui/index.ts";
   import type { Column } from "../../../components/ui/index.ts";
   import { errorText } from "../tenantDefault.ts";
-  import { barrierInitCommand, officerClaimCommand, type BarrierInitForm } from "./tenant-sheets.ts";
+  import {
+    SHAMIR_MAX_SHARES,
+    SHAMIR_MIN_THRESHOLD,
+    barrierInitCommand,
+    barrierInitProblem,
+    officerClaimCommand,
+    type BarrierInitForm,
+  } from "./tenant-sheets.ts";
 
   let {
     client,
@@ -80,9 +87,6 @@
     { id: "claim", label: "Status", value: (o) => (o.claimedAt ? "Claimed" : "Pending") },
   ];
 
-  /** The server refuses a Shamir threshold below this. */
-  const MIN_THRESHOLD = 2;
-
   let strategy = $state<SealMode>("passphrase");
   let passphrase = $state("");
   let passphraseConfirm = $state("");
@@ -99,12 +103,9 @@
   /** The CLI command to run instead, once the server asked for a signature. */
   let cliCommand = $state("");
 
-  const valid = $derived(
-    strategy === "none"
-      ? true
-      : strategy === "passphrase"
-        ? passphrase.length >= 8 && passphrase === passphraseConfirm
-        : Number(threshold) >= MIN_THRESHOLD && Number(threshold) <= Number(shares),
+  /** What is wrong with the form, or "" when it can be sent. */
+  const problem = $derived(
+    barrierInitProblem({ strategy, passphrase, confirm: passphraseConfirm, threshold, shares }),
   );
 
   // Every opening (or a switch to another tenant) starts from an empty form;
@@ -159,17 +160,8 @@
   function submit(event: SubmitEvent): void {
     event.preventDefault();
     if (busy) return;
-    if (!valid) {
-      if (strategy === "passphrase") {
-        showToast(
-          "error",
-          passphrase.length < 8
-            ? "Passphrase must be at least 8 characters."
-            : "Passphrases do not match.",
-        );
-      } else {
-        showToast("error", "Shares required must be at least 2 and not exceed total shares.");
-      }
+    if (problem !== "") {
+      showToast("error", problem);
       return;
     }
     confirming = true;
@@ -352,12 +344,12 @@
         <div class="grid grid-cols-2 gap-4">
           <Field id="barrier-threshold" label="Shares required (M)">
             {#snippet control(a)}
-              <TextInput {...a} type="number" min={MIN_THRESHOLD} max="10" bind:value={threshold} />
+              <TextInput {...a} type="number" min={SHAMIR_MIN_THRESHOLD} max={SHAMIR_MAX_SHARES} bind:value={threshold} />
             {/snippet}
           </Field>
           <Field id="barrier-shares" label="Total shares (N)">
             {#snippet control(a)}
-              <TextInput {...a} type="number" min={MIN_THRESHOLD} max="10" bind:value={shares} />
+              <TextInput {...a} type="number" min={SHAMIR_MIN_THRESHOLD} max={SHAMIR_MAX_SHARES} bind:value={shares} />
             {/snippet}
           </Field>
         </div>
@@ -403,7 +395,7 @@
           variant="primary"
           type="submit"
           form="tenant-barrier-init-form"
-          disabled={!valid}
+          disabled={problem !== ""}
           {busy}
           data-testid="tenant-barrier-init-submit">Initialize Barrier</Button
         >

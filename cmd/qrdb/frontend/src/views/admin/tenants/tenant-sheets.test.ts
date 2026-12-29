@@ -18,6 +18,7 @@ import { test } from "@playwright/test";
 import assert from "node:assert/strict";
 import {
   barrierInitCommand,
+  barrierInitProblem,
   officerClaimCommand,
   parseBarrierSheet,
   quorumSubmitCommand,
@@ -92,4 +93,24 @@ test("the init command quotes every value and never prints the passphrase", () =
     barrierInitCommand({ tenantId: "acme", strategy: "passphrase", threshold: 0, shares: 0, passphrase: "s3cret-word" }),
     `qrdb tenant barrier-init --id 'acme' --strategy 'passphrase' --passphrase <passphrase>${end}`,
   );
+});
+
+test("the init form takes only a Shamir scheme of whole numbers the server can build", () => {
+  const form = { strategy: "shamir", passphrase: "", confirm: "" } as const;
+  assert.equal(barrierInitProblem({ ...form, threshold: "2.5", shares: "5" }), BAD_THRESHOLD);
+  assert.equal(barrierInitProblem({ ...form, threshold: "1", shares: "5" }), BAD_THRESHOLD);
+  assert.equal(barrierInitProblem({ ...form, threshold: "2", shares: "2.5" }), BAD_TOTAL);
+  assert.equal(barrierInitProblem({ ...form, threshold: "3", shares: "256" }), BAD_TOTAL);
+  assert.equal(barrierInitProblem({ ...form, threshold: "3", shares: "5" }), "");
+});
+
+test("the init form asks for a passphrase of 8 characters, typed twice", () => {
+  const form = { strategy: "passphrase", threshold: "", shares: "" } as const;
+  assert.equal(
+    barrierInitProblem({ ...form, passphrase: "short", confirm: "short" }),
+    "Passphrase must be at least 8 characters.",
+  );
+  assert.equal(barrierInitProblem({ ...form, passphrase: "long-enough", confirm: "other" }), "Passphrases do not match.");
+  assert.equal(barrierInitProblem({ ...form, passphrase: "long-enough", confirm: "long-enough" }), "");
+  assert.equal(barrierInitProblem({ ...form, strategy: "none", passphrase: "", confirm: "" }), "");
 });
