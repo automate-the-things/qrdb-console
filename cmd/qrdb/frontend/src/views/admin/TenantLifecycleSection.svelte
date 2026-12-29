@@ -24,6 +24,7 @@
   import { Button, ConfirmDialog, StatusDot } from "../../components/ui/index.ts";
   import type { IconComponent, Tone } from "../../components/ui/index.ts";
   import { errorText } from "./tenantDefault.ts";
+import { quorumSubmitCommand } from "./tenants/tenant-sheets.ts";
 
   let {
     client,
@@ -153,7 +154,7 @@
   /** How to fix a refused action, after the server's reason. */
   function remedy(a: Action): string {
     if (a.kind === "seal") {
-      return `If the barrier is not initialized, initialize it under Barrier management; if it is held by share holders, a quorum of them seals it (qrdb tenant barrier-quorum submit --op seal --tenant-id ${a.tenant.id}); otherwise check that you may seal tenant barriers, then retry`;
+      return `If the barrier is not initialized, initialize it under Barrier management; if it is held by share holders, a quorum of them seals it (${quorumSubmitCommand("seal", a.tenant.id)}); otherwise check that you may seal tenant barriers, then retry`;
     }
     return `Check that you may set tenant status and that ${a.tenant.id} can move from ${statusOf(a.tenant) === "unset" ? "no status" : statusOf(a.tenant)} to ${a.kind}, then retry`;
   }
@@ -213,7 +214,7 @@
       <p>
         Tenant {quorum.tenantId}'s barrier is held by its share holders: {quorum.threshold} of {quorum.total}
         must submit to seal it. Each holder submits from the qrdb CLI
-        (<span class="font-mono">qrdb tenant barrier-quorum submit --op seal --tenant-id {quorum.tenantId}</span>)
+        (<span class="font-mono">{quorumSubmitCommand("seal", quorum.tenantId)}</span>)
         or the desktop app.
       </p>
       <div>

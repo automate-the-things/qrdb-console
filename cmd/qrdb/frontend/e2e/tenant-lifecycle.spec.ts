@@ -163,7 +163,7 @@ test.describe("Admin - Seal a Shamir tenant barrier", () => {
     const quorum = page.getByTestId("tenant-seal-quorum");
     await expect(quorum).toBeVisible({ timeout: LOAD_TIMEOUT });
     await expect(quorum).toContainText("2 of 3");
-    await expect(quorum).toContainText("qrdb tenant barrier-quorum submit --op seal --tenant-id default");
+    await expect(quorum).toContainText("qrdb tenant barrier-quorum submit --op seal --tenant-id 'default'");
     // No single-admin seal is offered: no confirmation, no refused outcome.
     await expect(page.getByTestId("tenant-lifecycle-confirm")).not.toBeVisible();
     await expect(page.getByTestId("tenant-lifecycle-outcome")).toHaveCount(0);

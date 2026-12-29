@@ -42,7 +42,7 @@ export function parseBarrierSheet(sheet: string): { kind: BarrierSheet; tenantId
 }
 
 /** The command a holder runs to submit a share of the tenant's barrier. */
-export function quorumSubmitCommand(op: "unseal" | "rekey", tenantId: string): string {
+export function quorumSubmitCommand(op: "seal" | "unseal" | "rekey", tenantId: string): string {
   return `qrdb tenant barrier-quorum submit --op ${op} --tenant-id ${shellQuote(tenantId)} --username <holder> --envelope <envelope-file> --key <key-file>`;
 }
 
