@@ -54,6 +54,7 @@
     connManagerStore,
     loadProfiles,
     connectProfile,
+    connectionMark,
     disconnectProfile,
     setActiveProfile,
     isMultiNodeServer,
@@ -157,8 +158,16 @@
     return databaseStore.profileId === activeId;
   });
 
-  /** The profile a database list request is in flight for ('' when none). */
-  let listLoadFor = '';
+  /** The newest database list request in flight: its profile and its connection. */
+  let listLoad: { profileId: string; mark: number } | null = null;
+
+  /**
+   * Whether the list of the active profile is being read on this connection. A
+   * request of an earlier connection does not count: its answer is dropped.
+   */
+  function listLoading(): boolean {
+    return listLoad?.profileId === connManagerStore.activeProfileId && listLoad.mark === connectionMark();
+  }
 
   /**
    * Web mode, on every change of the active profile (whichever view made
@@ -181,7 +190,7 @@
     }
     const status = connManagerStore.states.get(activeId)?.status;
     if (status === undefined || status === 'connecting' || status === 'disconnected') return;
-    if (databaseStore.profileId === activeId || listLoadFor === activeId) return;
+    if (databaseStore.profileId === activeId || listLoading()) return;
     if (status === 'sealed') {
       setDatabases([], activeId);
       return;
@@ -430,18 +439,19 @@
   // ---------------------------------------------------------------------------
 
   async function loadDatabases(): Promise<void> {
-    // The list belongs to the profile active when the request starts. In
-    // web mode a response that lands after a switch is the previous
-    // server's and is dropped.
+    // The list belongs to the connection the request starts on. In web mode
+    // one client serves every profile, so an answer that lands once a switch
+    // has begun can be another server's and is dropped.
     const profileId = connManagerStore.activeProfileId;
-    const stale = (): boolean => !isDesktop() && connManagerStore.activeProfileId !== profileId;
-    listLoadFor = profileId;
+    const load = { profileId, mark: connectionMark() };
+    listLoad = load;
     setLoading(true);
     try {
       const databases = await readDatabases(
         profileId,
-        () => withRetry(() => client.database.list()) as Promise<DatabaseInfo[]>,
-        stale,
+        () => client.database.list() as Promise<DatabaseInfo[]>,
+        // The desktop binding routes each profile by itself.
+        isDesktop() ? () => load.mark : connectionMark,
       );
       if (databases === null) return;
       setDatabases(databases, profileId);
@@ -449,13 +459,12 @@
         keepDatabases(profileId, databases);
       }
     } catch (err: unknown) {
-      if (stale()) return;
       setDatabases([], profileId);
       if (connected) {
         showToast('error', err instanceof Error ? err.message : 'Failed to load databases');
       }
     } finally {
-      if (listLoadFor === profileId) listLoadFor = '';
+      if (listLoad === load) listLoad = null;
       setLoading(false);
     }
   }
@@ -485,7 +494,7 @@
   onMount(() => {
     void loadMetadata();
     // In web mode the active-profile effect may have started the load.
-    if (isDesktop() || listLoadFor === '') void loadDatabases();
+    if (isDesktop() || !listLoading()) void loadDatabases();
 
     // Profiles were loaded by App.svelte before rendering MainApp. React to
     // the already-populated store to set the initial navigation state.

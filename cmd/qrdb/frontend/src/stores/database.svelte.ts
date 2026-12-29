@@ -20,6 +20,7 @@
  */
 
 import type { DatabaseInfo } from "@qrdb/sdk";
+import { withRetry } from "../lib/retry.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -86,26 +87,41 @@ export function keepDatabases(profileId: string, databases: readonly DatabaseInf
 /** How many databases were dropped on each server, by connection profile. */
 const drops = new Map<string, number>();
 
+/** Ends a list read whose server the client has left; it is never shown. */
+class ServerLeft extends Error {}
+
 /**
- * Reads a server's database list. An answer to a request sent before a drop
- * succeeded can still name the dropped database, so it is not used: the list
- * is read again.
+ * Reads a server's database list, with a retry of transient failures. An
+ * answer to a request sent before a drop succeeded can still name the dropped
+ * database, so it is not used: the list is read again.
+ *
+ * One client serves every server, and during a switch it already points to the
+ * next one while the old profile is still the active one. So the connection is
+ * compared before each request and before the answer is used.
  *
  * @param profileId - The connection profile the list is read under.
  * @param read      - Asks the server for its list.
- * @param isStale   - Whether the client has left that server: nothing is read again.
+ * @param mark      - Names the current connection; a new value means another one.
  * @returns The list, or null when the client has left the server.
  */
 export async function readDatabases(
     profileId: string,
     read: () => Promise<DatabaseInfo[]>,
-    isStale: () => boolean,
+    mark: () => number,
 ): Promise<DatabaseInfo[] | null> {
-    for (;;) {
-        const dropsBefore = drops.get(profileId);
-        const databases = await read();
-        if (isStale()) return null;
-        if (drops.get(profileId) === dropsBefore) return databases;
+    const askedOn = mark();
+    const readHere = (): Promise<DatabaseInfo[]> =>
+        mark() === askedOn ? read() : Promise.reject(new ServerLeft());
+    try {
+        for (;;) {
+            const dropsBefore = drops.get(profileId);
+            const databases = await withRetry(readHere);
+            if (mark() !== askedOn) return null;
+            if (drops.get(profileId) === dropsBefore) return databases;
+        }
+    } catch (err: unknown) {
+        if (mark() !== askedOn) return null;
+        throw err;
     }
 }
 

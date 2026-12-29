@@ -86,7 +86,7 @@ const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve,
 
 test("a list asked for before a drop is read again", async () => {
   const { read, answers } = heldReads();
-  const list = readDatabases("second", read, () => false);
+  const list = readDatabases("second", read, () => 0);
   removeDatabase("orders", "second");
   answers[0]?.([orders, stock]);
   await settle();
@@ -97,7 +97,7 @@ test("a list asked for before a drop is read again", async () => {
 
 test("a drop during the second read makes that answer invalid as well", async () => {
   const { read, answers } = heldReads();
-  const list = readDatabases("second", read, () => false);
+  const list = readDatabases("second", read, () => 0);
   removeDatabase("orders", "second");
   answers[0]?.([orders, stock]);
   await settle();
@@ -112,18 +112,41 @@ test("a drop during the second read makes that answer invalid as well", async ()
 
 test("a drop on another server leaves an open list answer valid", async () => {
   const { read, answers } = heldReads();
-  const list = readDatabases("second", read, () => false);
+  const list = readDatabases("second", read, () => 0);
   removeDatabase("orders", "first");
   answers[0]?.([orders, stock]);
   expect(names((await list) ?? [])).toEqual(["orders", "stock"]);
   expect(answers).toHaveLength(1);
 });
 
-test("a list answer after a switch is not used and nothing is read from the next server", async () => {
+test("a drop during a switch asks the next server nothing", async () => {
   const { read, answers } = heldReads();
-  const list = readDatabases("second", read, () => true);
+  let mark = 1;
+  const list = readDatabases("second", read, () => mark);
   removeDatabase("orders", "second");
+  // The client is being pointed at another server; "second" is still the active profile.
+  mark = 2;
   answers[0]?.([orders, stock]);
   expect(await list).toBeNull();
   expect(answers).toHaveLength(1);
+});
+
+test("a list request that failed on a server the client has left is not retried on the next one", async () => {
+  let mark = 1;
+  let requests = 0;
+  const list = readDatabases(
+    "second",
+    () => {
+      requests++;
+      mark = 2;
+      return Promise.reject(new Error("service unavailable"));
+    },
+    () => mark,
+  );
+  expect(await list).toBeNull();
+  expect(requests).toBe(1);
+});
+
+test("a refused list request on the same connection is told", async () => {
+  await expect(readDatabases("second", () => Promise.reject(new Error("refused")), () => 1)).rejects.toThrow("refused");
 });
