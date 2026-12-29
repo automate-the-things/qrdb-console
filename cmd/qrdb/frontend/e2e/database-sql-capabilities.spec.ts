@@ -33,8 +33,8 @@ const LOAD_TIMEOUT = 10_000;
 const NO_MYSQL = "This server was built without MySQL support";
 const NO_POSTGRESQL = "This server was built without PostgreSQL support";
 
-type SqlFlags = { sql?: boolean; mysql?: boolean; postgresql?: boolean };
-const NONE: SqlFlags = { sql: false, mysql: false, postgresql: false };
+type ServerFlags = { sql?: boolean; mysql?: boolean; postgresql?: boolean; etcd?: boolean };
+const NONE: ServerFlags = { sql: false, mysql: false, postgresql: false };
 
 const databases: MockState = {
   ...secondLaunchEmbeddedState,
@@ -53,7 +53,7 @@ async function openApp(page: Page): Promise<void> {
  * Adds `flags` to the server's capabilities answer. With `held`, each answer
  * waits for `releaseCapabilities`.
  */
-async function serveCapabilities(page: Page, flags: SqlFlags, held = false): Promise<void> {
+async function serveCapabilities(page: Page, flags: ServerFlags, held = false): Promise<void> {
   await page.evaluate(
     ({ f, hold }) => {
       const w = window as unknown as {
@@ -303,7 +303,11 @@ test.describe("SQL offered by what the server was built with", () => {
 test.describe("Database wizard - etcd choice while the capabilities are unread", () => {
   test.use({ mockState: raftClusterState });
 
-  test("going back and pressing Next before the answer keeps etcd on", async ({ page }) => {
+  /**
+   * Chooses etcd, then comes back to the Protocols step with `flags` as the
+   * capabilities answer, held until `releaseCapabilities`.
+   */
+  async function returnToProtocols(page: Page, flags: ServerFlags): Promise<{ next: Locator; barrier: Locator }> {
     await captureDatabaseCreates(page);
     await openApp(page);
     await page.locator("aside").getByText("New Database").click();
@@ -319,10 +323,15 @@ test.describe("Database wizard - etcd choice while the capabilities are unread",
     const barrier = page.getByRole("heading", { name: "Database Encryption Barrier" });
     await expect(barrier).toBeVisible({ timeout: LOAD_TIMEOUT });
 
-    // From here the capabilities call never answers.
-    await serveCapabilities(page, {}, true);
+    await serveCapabilities(page, flags, true);
     await page.locator("main").getByRole("button", { name: "Back" }).click();
     await expect(page.getByRole("heading", { name: "Protocols" })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    return { next, barrier };
+  }
+
+  test("going back and pressing Next before the answer keeps etcd on", async ({ page }) => {
+    // The capabilities call never answers.
+    const { next, barrier } = await returnToProtocols(page, {});
     await next.click();
     await expect(barrier).toBeVisible({ timeout: LOAD_TIMEOUT });
     await next.click();
@@ -331,6 +340,29 @@ test.describe("Database wizard - etcd choice while the capabilities are unread",
     await expect.poll(async () => (await capturedDatabaseCreates(page)).length).toBe(1);
     const [create] = await capturedDatabaseCreates(page);
     expect(create.protocol).toMatchObject({ etcd: { enabled: true, listenAddr: "localhost:2379" } });
+  });
+
+  test("an answer without etcd after Next takes etcd out of the new database", async ({ page }) => {
+    const { next, barrier } = await returnToProtocols(page, { etcd: false });
+    await next.click();
+    await expect(barrier).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await releaseCapabilities(page);
+    await expect(page.getByText("etcd is no longer selected: this server does not support it.")).toBeVisible();
+    await next.click();
+    await page.locator("main").getByRole("button", { name: "Create Database" }).click();
+
+    await expect.poll(async () => (await capturedDatabaseCreates(page)).length).toBe(1);
+    const [create] = await capturedDatabaseCreates(page);
+    expect(create.protocol ?? {}).not.toHaveProperty("etcd");
+  });
+
+  test("an answer without etcd on the step clears the choice and says so", async ({ page }) => {
+    await returnToProtocols(page, { etcd: false });
+    await releaseCapabilities(page);
+    await expect(page.getByTestId("db-wizard-sql-cleared")).toHaveText(
+      "etcd was cleared: this server does not support it.",
+    );
+    await expect(page.getByTestId("db-wizard-etcd-enabled")).toHaveCount(0);
   });
 });
 

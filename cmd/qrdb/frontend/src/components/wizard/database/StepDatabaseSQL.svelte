@@ -54,6 +54,10 @@
       sqlPostgreSQL = false;
       cleared.push("PostgreSQL");
     }
+    if (etcdPossible && etcdEnabled && etcdCompiled === false) {
+      etcdEnabled = false;
+      cleared.push("etcd");
+    }
   }
 
   // Next can be pressed before the answer: it then has to reach the choice the
@@ -75,6 +79,12 @@
       dbWizardStore.sqlPostgreSQL = false;
       showToast("warning", "PostgreSQL is no longer selected: this server does not support it.");
     }
+    if (dbWizardStore.etcdEnabled && etcdCompiled === false) {
+      dbWizardStore.etcdEnabled = false;
+      const reason =
+        capabilitiesError === "" ? "this server does not support it" : "the server's capabilities could not be read";
+      showToast("warning", `etcd is no longer selected: ${reason}.`);
+    }
   }
 
   onMount(() => {
@@ -89,6 +99,7 @@
       .catch((err: unknown) => {
         capabilitiesError = errorMessage(err, "the capabilities call failed");
         etcdCompiled = false;
+        clearTakenOver();
       });
   });
 
