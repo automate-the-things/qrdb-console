@@ -19,6 +19,7 @@
 import { test } from "@playwright/test";
 import assert from "node:assert/strict";
 import {
+  boundFromInput,
   dateFilterFromFields,
   fieldsFromDateFilter,
   fieldsFromRangeFilter,
@@ -83,6 +84,17 @@ test("an open date bound is an empty field, and the other keeps its local time",
 test("no bound at all is no filter", () => {
   assert.equal(rangeFilterFromFields("", null), undefined);
   assert.equal(dateFilterFromFields("", ""), undefined);
+});
+
+test("an unfinished number keeps the last valid bound", () => {
+  const unfinished = { value: "", validity: { badInput: true } };
+  assert.equal(boundFromInput(unfinished, "5"), "5");
+  assert.equal(boundFromInput({ value: "-", validity: { badInput: false } }, "5"), "5");
+  assert.equal(boundFromInput({ value: "-3", validity: { badInput: false } }, "5"), "-3");
+});
+
+test("a field that is really empty opens the bound", () => {
+  assert.equal(boundFromInput({ value: "", validity: { badInput: false } }, "5"), "");
 });
 
 test("zero is a bound, not an empty field", () => {

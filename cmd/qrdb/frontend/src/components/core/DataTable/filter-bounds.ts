@@ -26,6 +26,23 @@ export function isOpenBound(field: BoundField): boolean {
   return field === null || field === "";
 }
 
+/** What a bound's number input holds, as an `<input type="number">` reports it. */
+export interface BoundInput {
+  readonly value: string;
+  readonly validity: { readonly badInput: boolean };
+}
+
+/**
+ * The bound a number input states after an edit. The browser reports an
+ * unfinished number, such as a lone minus sign, as bad input with an empty
+ * value: it states no new bound, so the last one stays. Only a field that is
+ * really empty opens the bound.
+ */
+export function boundFromInput(input: BoundInput, last: BoundField): BoundField {
+  if (input.validity.badInput || !Number.isFinite(Number(input.value))) return last;
+  return input.value;
+}
+
 /** The range filter the fields state, or undefined when both bounds are open. */
 export function rangeFilterFromFields(
   min: BoundField,
