@@ -374,7 +374,7 @@ test.describe("Admin - Volume Pools", () => {
     await gotoVolumePools(page);
 
     await expect(page.getByText("volume catalog unavailable")).toBeVisible({ timeout: LOAD_TIMEOUT });
-    await expect(page.locator("main")).toContainText("No volume pools in the catalog.");
+    await expect(page.locator("main")).not.toContainText("No volume pools in the catalog.");
   });
 });
 
