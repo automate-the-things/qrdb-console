@@ -168,7 +168,9 @@ test.describe("Audit log page (web/REST transport)", () => {
     await page.getByTestId("audit-filter-actor").fill("alice");
     await page.getByTestId("audit-apply").click();
     await expect.poll(() => asked.at(-1)?.get("actor"), { timeout: LOAD_TIMEOUT }).toBe("alice");
-    await expect(page.getByTestId("audit-load-more")).toBeEnabled();
+    // The query is out, so the button is busy until its answer landed. A busy
+    // button is not disabled and drops a click: aria-busy is what says so.
+    await expect(page.getByTestId("audit-load-more")).not.toHaveAttribute("aria-busy");
 
     await page.getByTestId("audit-filter-actor").fill("bob");
     await page.getByTestId("audit-load-more").click();
@@ -256,7 +258,7 @@ test.describe("Backups page (web/REST transport)", () => {
     // The open sheet covers the button, so the click is dispatched to it.
     await page.getByTestId("backups-refresh").dispatchEvent("click");
     await expect.poll(() => seen.lists, { timeout: LOAD_TIMEOUT }).toBe(before + 1);
-    await expect(page.getByTestId("backups-refresh")).toBeEnabled();
+    await expect(page.getByTestId("backups-refresh")).not.toHaveAttribute("aria-busy");
     await expect(result).toContainText("Checksum verified.");
     expect(seen.gets).toEqual(["b-a"]);
   });
