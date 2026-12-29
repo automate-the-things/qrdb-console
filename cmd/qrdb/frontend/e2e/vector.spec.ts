@@ -18,6 +18,8 @@ import {
   injectError,
   clearError,
 } from "./fixtures/wails-mock.ts";
+import { wrapBindings } from "./fixtures/wrap-bindings.ts";
+import type { MockGo } from "./fixtures/wrap-bindings.ts";
 
 const LOAD_TIMEOUT = 10_000;
 
@@ -33,15 +35,13 @@ const vectorState = {
  * in-memory implementation so that namespace CRUD, vector upsert/list/delete,
  * search, and maintenance operations behave realistically.
  *
- * Uses addInitScript so the replacement runs before the app boots, but after
- * the wails-mock fixture has already registered `window.go`.
+ * The replacement runs before the app boots, as the wails-mock fixture sets
+ * `window.go`. Must be called before `page.goto()`.
  */
 async function injectStatefulVectorBinding(
   page: import("@playwright/test").Page,
 ): Promise<void> {
-  await page.addInitScript(() => {
-    // The wails-mock addInitScript has already set up window.go by the time
-    // this script runs (addInitScript scripts execute in registration order).
+  const install = (go: MockGo): void => {
     const w = window as unknown as Record<string, unknown>;
 
     interface VectorEntry {
@@ -73,12 +73,6 @@ async function injectStatefulVectorBinding(
         throw new Error(s.errors[method]);
       }
     }
-
-    const go = w.go as {
-      main: {
-        VectorBinding: Record<string, (...args: unknown[]) => Promise<unknown>>;
-      };
-    };
 
     go.main.VectorBinding = {
       CreateNamespace: async (_database: unknown, req: unknown) => {
@@ -332,7 +326,8 @@ async function injectStatefulVectorBinding(
         return { progress: 100, status: "completed" };
       },
     };
-  });
+  };
+  await wrapBindings(page, [install]);
 }
 
 /** Navigate to the Vector database workspace with retry on connection errors. */

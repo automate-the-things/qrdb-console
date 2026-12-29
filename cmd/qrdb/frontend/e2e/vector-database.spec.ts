@@ -24,6 +24,8 @@ import {
   injectError,
   clearError,
 } from "./fixtures/wails-mock.ts";
+import { wrapBindings } from "./fixtures/wrap-bindings.ts";
+import type { MockGo } from "./fixtures/wrap-bindings.ts";
 import type { Page } from "@playwright/test";
 
 const LOAD_TIMEOUT = 10_000;
@@ -47,7 +49,7 @@ const vectorDbState = {
 // ---------------------------------------------------------------------------
 
 async function injectStatefulVectorBinding(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+  const install = (go: MockGo): void => {
     const w = window as unknown as Record<string, unknown>;
 
     interface VectorEntry {
@@ -75,12 +77,6 @@ async function injectStatefulVectorBinding(page: Page): Promise<void> {
         throw new Error(s.errors[method]);
       }
     }
-
-    const go = w.go as {
-      main: {
-        VectorBinding: Record<string, (...args: unknown[]) => Promise<unknown>>;
-      };
-    };
 
     go.main.VectorBinding = {
       CreateNamespace: async (_database: unknown, req: unknown) => {
@@ -191,7 +187,8 @@ async function injectStatefulVectorBinding(page: Page): Promise<void> {
       CompactNamespace: async () => ({}),
       GetCompactionProgress: async () => ({}),
     };
-  });
+  };
+  await wrapBindings(page, [install]);
 }
 
 // ---------------------------------------------------------------------------
