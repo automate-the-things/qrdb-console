@@ -135,6 +135,20 @@ test.describe("Tenant barrier init over REST - authentication on", () => {
 });
 
 test.describe("Tenant barrier init over REST - authentication off", () => {
+  test("a fractional Shamir threshold or share count cannot be sent", async ({ page }) => {
+    await installTenants(page);
+    await openInit(page, TENANT);
+    await page.getByTestId("barrier-strategy-shamir").click();
+    const submit = page.getByTestId("tenant-barrier-init-submit");
+    await expect(submit).toBeEnabled();
+    await page.locator("#barrier-threshold").fill("2.5");
+    await expect(submit).toBeDisabled();
+    await page.locator("#barrier-threshold").fill("2");
+    await expect(submit).toBeEnabled();
+    await page.locator("#barrier-shares").fill("3.5");
+    await expect(submit).toBeDisabled();
+  });
+
   test("the passphrase form initializes the barrier and closes", async ({ page }) => {
     await installTenants(page);
     await page.route("**/barrier/init/begin", (route) => json(route, 200, {}));

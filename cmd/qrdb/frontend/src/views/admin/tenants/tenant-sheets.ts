@@ -79,6 +79,21 @@ export function shamirProblem(threshold: string | number, total: string | number
   return "";
 }
 
+/** What is wrong with the typed init form, or "" when it can be sent. */
+export function barrierInitProblem(form: {
+  strategy: SealMode;
+  passphrase: string;
+  confirm: string;
+  threshold: string | number;
+  shares: string | number;
+}): string {
+  if (form.strategy === "passphrase") {
+    if (form.passphrase.length < 8) return "Passphrase must be at least 8 characters.";
+    return form.passphrase === form.confirm ? "" : "Passphrases do not match.";
+  }
+  return form.strategy === "shamir" ? shamirProblem(form.threshold, form.shares) : "";
+}
+
 /** Triggers a browser download of a PEM certificate. Never a key. */
 export function downloadPem(filename: string, pem: string): void {
   const blob = new Blob([pem], { type: "application/x-pem-file" });
