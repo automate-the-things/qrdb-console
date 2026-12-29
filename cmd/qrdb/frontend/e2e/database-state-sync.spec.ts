@@ -389,6 +389,8 @@ webTest.describe("A late answer after a switch to another server", () => {
     await openWorkspace(page, "orders");
     change.release();
 
+    // No page shows the factor the shared list holds: the database page reads
+    // its own. src/stores/database.test.ts checks that it stays the second server's.
     await expect(page.getByText('Database "orders" scaled to 3 replicas')).toBeVisible({ timeout: LOAD_TIMEOUT });
     await expect(page.getByRole("tab", { name: "Data", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "SQL browser" })).toHaveCount(0);
