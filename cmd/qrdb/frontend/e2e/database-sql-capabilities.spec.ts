@@ -26,7 +26,11 @@ import {
   type MockState,
 } from "./fixtures/wails-mock.ts";
 import { webTest } from "./fixtures/web-mode-mock.ts";
-import { captureDatabaseCreates, capturedDatabaseCreates } from "./fixtures/database-create-capture.ts";
+import {
+  captureDatabaseCreates,
+  capturedDatabaseCreates,
+  databaseCreatesSoFar,
+} from "./fixtures/database-create-capture.ts";
 import type { Locator, Page } from "@playwright/test";
 
 const LOAD_TIMEOUT = 10_000;
@@ -261,13 +265,13 @@ test.describe("SQL offered by what the server was built with", () => {
     await main.getByRole("button", { name: "Create Database" }).click();
     await expect(page.getByRole("heading", { name: "Creating Database" })).toBeVisible();
     await expect(main.getByTestId("db-create-phases")).toBeVisible();
-    expect(await capturedDatabaseCreates(page)).toHaveLength(0);
+    expect(await databaseCreatesSoFar(page)).toHaveLength(0);
 
     await releaseCapabilities(page);
     await expect(main.getByRole("alert")).toContainText(
       "The database was not created: this server does not support MySQL.",
     );
-    expect(await capturedDatabaseCreates(page)).toHaveLength(0);
+    expect(await databaseCreatesSoFar(page)).toHaveLength(0);
   });
 
   test("wizard: Create sends the protocol once the answer says the server serves it", async ({ page }) => {
@@ -283,7 +287,8 @@ test.describe("SQL offered by what the server was built with", () => {
     await next.click();
     await main.getByRole("button", { name: "Create Database" }).click();
     await expect(page.getByRole("heading", { name: "Creating Database" })).toBeVisible();
-    expect(await capturedDatabaseCreates(page)).toHaveLength(0);
+    await expect(main.getByTestId("db-create-phases")).toBeVisible();
+    expect(await databaseCreatesSoFar(page)).toHaveLength(0);
 
     await releaseCapabilities(page);
     await expect.poll(async () => (await capturedDatabaseCreates(page)).length).toBe(1);
