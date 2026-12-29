@@ -17,13 +17,16 @@
   and edit, delete and bulk delete. Sheets live under ?sheet=coll-doc-*.
 -->
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { FileText, Pencil, Plus, RefreshCw, Trash2 } from "@lucide/svelte";
   import { Button, ConfirmDialog, EmptyState, Sheet, Table } from "../ui/index.ts";
   import type { Column } from "../ui/index.ts";
+  import { connectionMark } from "../../stores/connection-manager.svelte.ts";
   import { showToast } from "../../stores/toast.svelte.ts";
   import { withRetry } from "../../lib/retry.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
+  import { bulkDeleteMessage, deleteDocuments } from "./bulk-delete.ts";
+  import type { DocumentsSource } from "./bulk-delete.ts";
   import DocumentFormSheet from "./DocumentFormSheet.svelte";
   import { DOC_SHEET, EDIT_DOC_PREFIX, INSERT_DOC_SHEET } from "./types.ts";
   import type { CollectionClient, CollectionInfo, DocumentResponse } from "./types.ts";
@@ -101,16 +104,26 @@
     return err instanceof Error ? err.message : String(err);
   }
 
+  /** Where the listed documents came from: a bulk delete goes nowhere else. */
+  let source: DocumentsSource | null = null;
+  let closed = false;
+  onDestroy(() => (closed = true));
+
   // loadSeq drops the answer or the error of a list a newer one superseded.
   let loadSeq = 0;
+  let settledSeq = 0;
   export async function load(size = limit): Promise<void> {
     const seq = ++loadSeq;
     const req = { database, collection: collection.name, page_size: size };
+    const asked: DocumentsSource = { database, collection: collection.name, loadedOn: connectionMark() };
     loading = true;
     try {
       const resp = await withRetry(() => collections.listDocuments(req));
       if (seq !== loadSeq) return;
       limit = size;
+      // The rows ticked before belong to an earlier connection.
+      if (source?.loadedOn !== asked.loadedOn) selected = new Set();
+      source = asked;
       documents = resp.documents ?? [];
       // The desktop answers with an empty token, or none, for the whole list.
       more = (resp.next_page_token ?? "") !== "";
@@ -126,6 +139,7 @@
       }
     } finally {
       if (seq === loadSeq) {
+        settledSeq = seq;
         loading = false;
         documentCount = documents.length;
         const ids = new Set(documents.map((d) => d.id));
@@ -202,20 +216,22 @@
 
   async function confirmBulkDelete(): Promise<void> {
     bulkDeleteOpen = false;
-    const ids = [...selected];
+    if (source === null) return;
     loading = true;
-    let ok = 0;
-    let failed = 0;
-    for (const id of ids) {
-      try {
-        await collections.deleteDocument(database, collection.name, id);
-        ok++;
-      } catch {
-        failed++;
-      }
+    const answer = await deleteDocuments(
+      collections,
+      [...selected],
+      source,
+      () => (closed ? null : { database, collection: collection.name }),
+      connectionMark,
+    );
+    const { level, text } = bulkDeleteMessage(answer);
+    showToast(level, text);
+    // What is shown now is not this batch's to change.
+    if (answer.connectionChanged) {
+      loading = settledSeq !== loadSeq;
+      return;
     }
-    if (failed === 0) showToast("success", `Deleted ${ok} documents.`);
-    else showToast("warning", `Deleted ${ok}, failed ${failed}.`);
     selected = new Set();
     if (routerStore.sheet.startsWith(DOC_SHEET)) closeSheet();
     await load();
