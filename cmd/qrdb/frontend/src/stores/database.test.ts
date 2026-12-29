@@ -20,6 +20,7 @@ const {
   clearDatabases,
   databaseStore,
   keepDatabases,
+  listBelongsTo,
   readDatabases,
   removeDatabase,
   selectDatabase,
@@ -68,6 +69,18 @@ test("a scale answer changes the replicas and keeps a protocol enabled meanwhile
   const expected = { ...scaled, replicas: 3, protocol: { mysql: true, postgresql: false } };
   expect(databaseStore.databases).toEqual([expected, stock]);
   expect(databaseStore.selectedDatabase).toEqual(expected);
+});
+
+test("a scale answered after a switch leaves the other server's database of the same name alone", () => {
+  setDatabases([{ ...orders, replicas: 1 }, stock], "second");
+  // What the database page does with an answer, by the profile it was asked under.
+  const answered = (profileId: string): void => {
+    if (listBelongsTo(profileId)) setReplicas("orders", 3);
+  };
+  answered("first");
+  expect(databaseStore.databases[0]?.replicas).toBe(1);
+  answered("second");
+  expect(databaseStore.databases[0]?.replicas).toBe(3);
 });
 
 test("a kept list outlives the active list", () => {
