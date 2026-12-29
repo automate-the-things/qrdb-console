@@ -12,7 +12,7 @@
   2. Commercial License
      Contact licensing@automatethethings.com for commercial licensing options.
 
-  Signet: the seal state of whatever is in scope (docs/gui/design.md,
+  Signet: the seal state of whatever is in scope (docs/gui/engineering.md,
   Direction).
     unsealed  a verdigris ring with an open centre;
     sealed    a wax-red filled disc;

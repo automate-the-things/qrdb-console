@@ -11,9 +11,9 @@
 // 2. Commercial License
 //    Contact licensing@automatethethings.com for commercial licensing options.
 
-// The rail's groups (docs/gui/design.md, Information architecture), shared
-// by the rail and the command palette. Each page shows only when the server
-// allowed the caller its read route (the connect-time probe); a refused
+// The rail's groups (docs/gui/architecture.md, Information architecture),
+// shared by the rail and the command palette. Each page shows only when the
+// server allowed the caller its read route (the connect-time probe); a refused
 // (403) page is not offered, and a group left with no page is dropped.
 
 import { isDesktop } from "@qrdb/sdk";

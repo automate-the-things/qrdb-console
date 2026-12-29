@@ -22,8 +22,8 @@
 @import "@fontsource/ibm-plex-mono/500.css";
 
 /*
- * daisyUI stays until no view uses it (docs/gui/design.md, Components). Its
- * two themes carry the same names as data-theme ("dark", "light") and take
+ * daisyUI stays until no view uses it (docs/gui/engineering.md, Components).
+ * Its two themes carry the same names as data-theme ("dark", "light") and take
  * every colour from the tokens, so the views not yet restyled already wear
  * the palette and follow the theme switch. No built-in themes and no
  * prefers-color-scheme selection: data-theme alone decides.
