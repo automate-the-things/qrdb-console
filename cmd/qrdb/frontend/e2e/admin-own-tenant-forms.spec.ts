@@ -50,7 +50,9 @@ async function injectOwnTenantServer(page: Page): Promise<void> {
     };
     const calls: { method: string; req: Req }[] = [];
     const builtIn = new Set<string>();
-    w.__OWN_TENANT__ = { raw, calls, builtIn };
+    // rolePageSize pages the role list; failRolePage refuses that page.
+    const paging: { rolePageSize?: number; failRolePage?: number } = {};
+    w.__OWN_TENANT__ = Object.assign(paging, { raw, calls, builtIn });
 
     const record = (method: string, req: unknown): Req => {
       const copy = JSON.parse(JSON.stringify(req ?? {})) as Req;
@@ -90,7 +92,11 @@ async function injectOwnTenantServer(page: Page): Promise<void> {
         roles: RoleRow[];
         total: number;
       };
-      return { ...page, roles: page.roles.map(withSystem) };
+      const all = page.roles.map(withSystem);
+      const size = paging.rolePageSize ?? all.length;
+      const n = (r.page as number | undefined) ?? 1;
+      if (n === paging.failRolePage) throw new Error(`role: page ${n} refused`);
+      return { roles: all.slice((n - 1) * size, n * size), total: all.length, hasMore: n * size < all.length };
     };
 
     // The mock knows no permission; two are enough to have rows to pick.
@@ -140,6 +146,29 @@ async function seed(
     },
     { kind, req },
   );
+}
+
+/** Assigns a role to a user, as an earlier session would have. */
+async function assignRole(page: Page, userId: string, roleId: string): Promise<void> {
+  await page.evaluate(
+    ([u, r]) =>
+      (
+        window as unknown as {
+          go: { main: { RoleBinding: { Assign: (u: string, r: string) => Promise<void> } } };
+        }
+      ).go.main.RoleBinding.Assign(u, r),
+    [userId, roleId] as const,
+  );
+}
+
+/** Serves the role list in pages of one role; failPage is refused. */
+async function pageRolesByOne(page: Page, failPage?: number): Promise<void> {
+  await page.evaluate((fail) => {
+    Object.assign((window as unknown as Record<string, object>).__OWN_TENANT__, {
+      rolePageSize: 1,
+      failRolePage: fail,
+    });
+  }, failPage);
 }
 
 /** Opens the edit form of the user or role named in the open list. */
@@ -314,15 +343,7 @@ test.describe("Access forms in the caller's own tenant", () => {
     test("a user loads when the role list is refused too, and says so", async ({ page }) => {
       const roleId = await seed(page, "role", { name: "auditor", tenantId: OWN });
       const userId = await seed(page, "user", { username: "dana", tenant_id: OWN });
-      await page.evaluate(
-        ([u, r]) =>
-          (
-            window as unknown as {
-              go: { main: { RoleBinding: { Assign: (u: string, r: string) => Promise<void> } } };
-            }
-          ).go.main.RoleBinding.Assign(u, r),
-        [userId, roleId] as const,
-      );
+      await assignRole(page, userId, roleId);
       await openPage(page, "Users");
       await injectError(page, "DatabaseBinding.List", REFUSED);
       await injectError(page, "RoleBinding.List", REFUSED);
@@ -407,6 +428,52 @@ test.describe("Access forms in the caller's own tenant", () => {
       await expect(summary).toContainText("Database access is not known.");
       await expect(summary).toContainText(REFUSED);
       await expect(summary).not.toContainText("orders");
+    });
+
+    test("counts a role the server lists on its second page", async ({ page }) => {
+      await seed(page, "role", { name: "first", tenantId: OWN, permissions: [] });
+      const roleId = await seed(page, "role", {
+        name: "reader",
+        tenantId: OWN,
+        permissions: ["kv:read"],
+      });
+      await assignRole(page, await seed(page, "user", { username: "dana", tenant_id: OWN }), roleId);
+      await pageRolesByOne(page);
+      await openPage(page, "Users");
+      await openRecord(page, "dana");
+      await expect(page.getByTestId("user-role-reader")).toBeChecked();
+      const summary = page.getByTestId("user-database-access");
+      await expect(summary).toContainText("orders");
+      await expect(summary).not.toContainText("No database access.");
+    });
+
+    test("claims no access when the second page of roles is refused", async ({ page }) => {
+      await seed(page, "role", { name: "first", tenantId: OWN, permissions: [] });
+      const roleId = await seed(page, "role", {
+        name: "reader",
+        tenantId: OWN,
+        permissions: ["kv:read"],
+      });
+      await assignRole(page, await seed(page, "user", { username: "dana", tenant_id: OWN }), roleId);
+      await pageRolesByOne(page, 2);
+      await openPage(page, "Users");
+      await openRecord(page, "dana");
+      const summary = page.getByTestId("user-database-access");
+      await expect(summary).toContainText("Database access is not known.");
+      await expect(summary).not.toContainText("No database access.");
+      await expect(page.getByTestId("user-roles-note")).toContainText("role: page 2 refused");
+      // The roles that were listed can still be assigned.
+      await expect(page.getByTestId("user-role-first")).toBeVisible();
+    });
+
+    test("claims no access when a role of the user is not listed", async ({ page }) => {
+      const userId = await seed(page, "user", { username: "dana", tenant_id: OWN });
+      await assignRole(page, userId, await seed(page, "role", { name: "gone", tenantId: "default" }));
+      await openPage(page, "Users");
+      await openRecord(page, "dana");
+      const summary = page.getByTestId("user-database-access");
+      await expect(summary).toContainText("Database access is not known.");
+      await expect(summary).not.toContainText("No database access.");
     });
 
     test("follows the permissions of the selected roles", async ({ page }) => {

@@ -36,6 +36,9 @@
     onBack: () => void;
   } = $props();
 
+  /** Upper bound on the pages of roles read, so a faulty server cannot spin. */
+  const MAX_ROLE_PAGES = 100;
+
   // ---------------------------------------------------------------------------
   // State
   // ---------------------------------------------------------------------------
@@ -75,7 +78,7 @@
   /**
    * Databases the user has access to based on their selected roles. A
    * permission without a database scope applies to every database; without
-   * any permission there is no access. Meaningless while rolesNote is set.
+   * any permission there is no access. Meaningless while accessUnknown is set.
    */
   let accessibleDatabases = $derived.by(() => {
     if (databases.length === 0) return [];
@@ -96,6 +99,15 @@
     }
     if (dbNames.size === 0) return databases;
     return databases.filter((db) => dbNames.has(db.name));
+  });
+
+  /** Why the database access cannot be told; empty when every role is known. */
+  let accessUnknown: string = $derived.by(() => {
+    if (rolesNote !== "") return rolesNote;
+    const listed = new Set(availableRoles.map((r) => r.id));
+    return selectedRoleIds.every((id) => listed.has(id))
+      ? ""
+      : "A role of this user is not in the list of roles.";
   });
 
   // ---------------------------------------------------------------------------
@@ -125,13 +137,24 @@
     loading = false;
   }
 
-  /** Lists the roles of the caller's tenant for the role selector. */
+  /**
+   * Lists the roles of the caller's tenant for the role selector, page by
+   * page. A refused page leaves a note and keeps the roles listed before it.
+   */
   async function loadRoles(): Promise<void> {
+    // By id: a role that moves between pages while they are read is kept once.
+    const byId = new Map<string, Role>();
     try {
-      availableRoles = [...(await client.roles.list({})).roles];
+      for (let page = 1; page <= MAX_ROLE_PAGES; page++) {
+        const { roles, hasMore } = await client.roles.list({ page });
+        for (const role of roles) byId.set(role.id, role);
+        if (!hasMore || roles.length === 0) break;
+      }
     } catch (err: unknown) {
-      rolesNote = `The roles could not be listed: ${errorText(err, "the server refused the request")}`;
+      const what = byId.size === 0 ? "The roles" : "Some roles";
+      rolesNote = `${what} could not be listed: ${errorText(err, "the server refused the request")}`;
     }
+    availableRoles = [...byId.values()];
   }
 
   /** Lists the databases for the access summary. */
@@ -564,7 +587,8 @@
             <p class="text-sm" data-testid="user-roles-note">{rolesNote}</p>
           {:else if availableRoles.length === 0}
             <p class="text-base-content/50 text-sm">No roles available.</p>
-          {:else}
+          {/if}
+          {#if availableRoles.length > 0}
             <div class="flex flex-col gap-1 max-h-80 overflow-y-auto">
               {#each availableRoles as role (role.id)}
                 <label class="label cursor-pointer justify-start gap-3 rounded px-2 hover:bg-base-300">
@@ -600,9 +624,9 @@
       <div class="card bg-base-200 shadow" data-testid="user-database-access">
         <div class="card-body">
           <h3 class="card-title text-base">Database Access</h3>
-          {#if rolesNote !== ""}
+          {#if accessUnknown !== ""}
             <p class="text-sm" data-testid="user-database-access-unknown">
-              Database access is not known. {rolesNote}
+              Database access is not known. {accessUnknown}
             </p>
           {:else}
             <p class="text-base-content/70 text-sm">
