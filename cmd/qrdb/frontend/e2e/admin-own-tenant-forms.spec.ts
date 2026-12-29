@@ -31,6 +31,9 @@ interface RecordedCall {
 /**
  * Wraps the user, role and group bindings with the server's tenant rules and
  * records every request. The unwrapped functions stay reachable for seeding.
+ * The shared mock sets window.go from a script of its own, and Playwright does
+ * not promise which of two init scripts runs first. So this one wraps the
+ * bindings when they are set, or at once when they already are.
  */
 async function injectOwnTenantServer(page: Page): Promise<void> {
   await page.addInitScript((own: string) => {
@@ -41,76 +44,93 @@ async function injectOwnTenantServer(page: Page): Promise<void> {
       tenant?: string;
       system?: boolean;
     }
+    interface Go {
+      main: Record<string, Record<string, Fn>>;
+    }
     const w = window as unknown as Record<string, unknown>;
-    const main = (w.go as { main: Record<string, Record<string, Fn>> }).main;
-    const raw = {
-      user: { ...main.UserBinding },
-      role: { ...main.RoleBinding },
-      group: { ...main.GroupBinding },
-    };
-    const calls: { method: string; req: Req }[] = [];
-    const builtIn = new Set<string>();
-    // rolePageSize pages the role list; failRolePage refuses that page.
-    const paging: { rolePageSize?: number; failRolePage?: number } = {};
-    w.__OWN_TENANT__ = Object.assign(paging, { raw, calls, builtIn });
 
-    const record = (method: string, req: unknown): Req => {
-      const copy = JSON.parse(JSON.stringify(req ?? {})) as Req;
-      calls.push({ method, req: copy });
-      return copy;
-    };
-    // pkg/tenant: an absent tenant is the caller's, any other is refused.
-    const confine = (req: Req, key: string, action: string): Req => {
-      const asked = (req[key] as string | undefined) || own;
-      if (asked !== own) {
-        throw new Error(
-          `tenant: caller in tenant ${own} is not permitted to ${action} in tenant ${asked}`,
-        );
-      }
-      return { ...req, [key]: own };
-    };
-    const withSystem = (role: RoleRow): RoleRow =>
-      builtIn.has(role.id) ? { ...role, system: true } : role;
-
-    main.UserBinding.Create = async (req) =>
-      raw.user.Create(confine(record("UserBinding.Create", req), "tenant_id", "create user"));
-    main.UserBinding.Update = async (req) => raw.user.Update(record("UserBinding.Update", req));
-
-    main.RoleBinding.Create = async (req) =>
-      raw.role.Create(confine(record("RoleBinding.Create", req), "tenant_id", "create role"));
-    main.RoleBinding.Update = async (req) => {
-      const r = record("RoleBinding.Update", req);
-      if (builtIn.has(r.id as string) && r.permissions !== undefined) {
-        throw new Error(`role: system role cannot be re-permissioned: ${String(r.id)}`);
-      }
-      return raw.role.Update(r);
-    };
-    main.RoleBinding.Get = async (id) => withSystem((await raw.role.Get(id)) as RoleRow);
-    main.RoleBinding.List = async (req) => {
-      const r = record("RoleBinding.List", req);
-      const page = (await raw.role.List({ ...r, tenant_id: r.tenant_id || own })) as {
-        roles: RoleRow[];
-        total: number;
+    const wrap = ({ main }: Go): void => {
+      const raw = {
+        user: { ...main.UserBinding },
+        role: { ...main.RoleBinding },
+        group: { ...main.GroupBinding },
       };
-      const all = page.roles.map(withSystem);
-      const size = paging.rolePageSize ?? all.length;
-      const n = (r.page as number | undefined) ?? 1;
-      if (n === paging.failRolePage) throw new Error(`role: page ${n} refused`);
-      return { roles: all.slice((n - 1) * size, n * size), total: all.length, hasMore: n * size < all.length };
+      const calls: { method: string; req: Req }[] = [];
+      const builtIn = new Set<string>();
+      // rolePageSize pages the role list; failRolePage refuses that page.
+      const paging: { rolePageSize?: number; failRolePage?: number } = {};
+      w.__OWN_TENANT__ = Object.assign(paging, { raw, calls, builtIn });
+
+      const record = (method: string, req: unknown): Req => {
+        const copy = JSON.parse(JSON.stringify(req ?? {})) as Req;
+        calls.push({ method, req: copy });
+        return copy;
+      };
+      // pkg/tenant: an absent tenant is the caller's, any other is refused.
+      const confine = (req: Req, key: string, action: string): Req => {
+        const asked = (req[key] as string | undefined) || own;
+        if (asked !== own) {
+          throw new Error(
+            `tenant: caller in tenant ${own} is not permitted to ${action} in tenant ${asked}`,
+          );
+        }
+        return { ...req, [key]: own };
+      };
+      const withSystem = (role: RoleRow): RoleRow =>
+        builtIn.has(role.id) ? { ...role, system: true } : role;
+
+      main.UserBinding.Create = async (req) =>
+        raw.user.Create(confine(record("UserBinding.Create", req), "tenant_id", "create user"));
+      main.UserBinding.Update = async (req) => raw.user.Update(record("UserBinding.Update", req));
+
+      main.RoleBinding.Create = async (req) =>
+        raw.role.Create(confine(record("RoleBinding.Create", req), "tenant_id", "create role"));
+      main.RoleBinding.Update = async (req) => {
+        const r = record("RoleBinding.Update", req);
+        if (builtIn.has(r.id as string) && r.permissions !== undefined) {
+          throw new Error(`role: system role cannot be re-permissioned: ${String(r.id)}`);
+        }
+        return raw.role.Update(r);
+      };
+      main.RoleBinding.Get = async (id) => withSystem((await raw.role.Get(id)) as RoleRow);
+      main.RoleBinding.List = async (req) => {
+        const r = record("RoleBinding.List", req);
+        const page = (await raw.role.List({ ...r, tenant_id: r.tenant_id || own })) as {
+          roles: RoleRow[];
+          total: number;
+        };
+        const all = page.roles.map(withSystem);
+        const size = paging.rolePageSize ?? all.length;
+        const n = (r.page as number | undefined) ?? 1;
+        if (n === paging.failRolePage) throw new Error(`role: page ${n} refused`);
+        return { roles: all.slice((n - 1) * size, n * size), total: all.length, hasMore: n * size < all.length };
+      };
+
+      // The mock knows no permission; two are enough to have rows to pick.
+      main.RoleBinding.ListPermissions = async () => ({
+        categories: [
+          { name: "Read keys", group: "KV", permissions: ["kv:read"] },
+          { name: "Write keys", group: "KV", permissions: ["kv:write"] },
+        ],
+      });
+
+      main.GroupBinding.Create = async (req) =>
+        raw.group.Create(confine(record("GroupBinding.Create", req), "tenantID", "create group"));
+      main.GroupBinding.List = async (req) =>
+        raw.group.List(confine(record("GroupBinding.List", req), "tenantID", "list groups"));
     };
 
-    // The mock knows no permission; two are enough to have rows to pick.
-    main.RoleBinding.ListPermissions = async () => ({
-      categories: [
-        { name: "Read keys", group: "KV", permissions: ["kv:read"] },
-        { name: "Write keys", group: "KV", permissions: ["kv:write"] },
-      ],
+    let go = w.go as Go | undefined;
+    if (go !== undefined) wrap(go);
+    Object.defineProperty(w, "go", {
+      configurable: true,
+      enumerable: true,
+      get: () => go,
+      set: (bindings: Go) => {
+        wrap(bindings);
+        go = bindings;
+      },
     });
-
-    main.GroupBinding.Create = async (req) =>
-      raw.group.Create(confine(record("GroupBinding.Create", req), "tenantID", "create group"));
-    main.GroupBinding.List = async (req) =>
-      raw.group.List(confine(record("GroupBinding.List", req), "tenantID", "list groups"));
   }, OWN);
 }
 
