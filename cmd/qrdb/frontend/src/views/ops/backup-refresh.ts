@@ -22,7 +22,10 @@ import type { BackupInfo } from "@qrdb/sdk";
 export type RefreshEffect = "same" | "changed" | "replaced";
 
 /** Compares the backup a sheet shows (null: none could be read) with its row in a refreshed list. */
-export function refreshEffect(shown: BackupInfo | null, row: BackupInfo | undefined): RefreshEffect {
+export function refreshEffect(
+  shown: BackupInfo | null,
+  row: BackupInfo | undefined,
+): RefreshEffect {
   if (row === undefined || row.checksum !== shown?.checksum) return "replaced";
   return row.status === shown.status && row.size === shown.size ? "same" : "changed";
 }

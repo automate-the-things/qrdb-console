@@ -72,7 +72,7 @@
     { id: "id", label: "Backup", mono: true, sortable: true },
     { id: "timestamp", label: "Created", sortable: true },
     { id: "shardCount", label: "Shards", numeric: true, sortable: true },
-    { id: "size", label: "Size", numeric: true, sortable: true, value: (r) => r.size },
+    { id: "size", label: "Size", numeric: true, sortable: true, text: (r) => formatBytes(r.size) },
     { id: "status", label: "Status", sortable: true },
   ];
 
@@ -336,9 +336,6 @@
       onrowclick={(r) => openSheet(`backup-${r.id}`)}
       data-testid="backups-table"
     >
-      {#snippet cell(r, col)}
-        {col.id === "size" ? formatBytes(r.size) : String((r as unknown as Record<string, unknown>)[col.id] ?? "")}
-      {/snippet}
       {#snippet empty()}{listed ? "No backups yet. Create a backup to protect the cluster's data." : "Loading the backups…"}{/snippet}
     </Table>
   {/if}

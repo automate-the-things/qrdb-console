@@ -113,7 +113,10 @@
     try {
       const round = await request;
       if (asked === opening) return round;
-      showToast("info", `Tenant "${id}": a rekey round is open, ${round.required} holders must submit.`);
+      showToast(
+        "info",
+        `Tenant "${id}": a rekey round is open, ${round.required} holders must submit.`,
+      );
     } catch (err: unknown) {
       if (asked === opening) throw err;
       showToast("error", `Tenant "${id}": ${errorText(err, "Failed to open the round")}`);

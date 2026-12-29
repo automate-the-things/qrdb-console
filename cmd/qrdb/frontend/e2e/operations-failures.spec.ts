@@ -318,4 +318,18 @@ test.describe("Backups page (web/REST transport)", () => {
     await expect(rows.nth(0).locator("td")).toHaveText(["b-small", "2026-12-01T00:00:00Z", "3", "900.0 KB", "completed"]);
     await expect(rows.nth(1).locator("td").nth(3)).toHaveText("1.0 MB");
   });
+
+  test("the filter finds a backup by the size it shows", async ({ page }) => {
+    await routeBackups(page, [backup("b-big", 1024 * 1024), backup("b-small", 900 * 1024)]);
+    await openBackups(page);
+    const rows = page.getByTestId("backups-table-row");
+    await expect(rows).toHaveCount(2, { timeout: LOAD_TIMEOUT });
+
+    await page.getByTestId("backups-table-filter").fill("900.0 kb");
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("b-small");
+    // The raw byte count is on no row, so it finds none.
+    await page.getByTestId("backups-table-filter").fill(String(900 * 1024));
+    await expect(rows).toHaveCount(0);
+  });
 });
