@@ -57,6 +57,41 @@ async function seedPool(page: Page, name: string): Promise<void> {
   }, name);
 }
 
+type HeldList = { releaseFirstList: () => Promise<void> };
+
+/**
+ * Holds the answer of the next database list read until `releaseFirstList`,
+ * and refuses every read after it.
+ */
+async function holdFirstList(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      go: { main: { DatabaseBinding: { List: (...args: unknown[]) => Promise<unknown> } } };
+    } & HeldList;
+    const binding = w.go.main.DatabaseBinding;
+    const original = binding.List;
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    w.releaseFirstList = async () => {
+      release();
+      // Two frames: the released answer has been handled and drawn.
+      await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+    };
+    let calls = 0;
+    binding.List = async (...args) => {
+      calls += 1;
+      if (calls > 1) throw new Error("list refused");
+      const answer = structuredClone(await original(...args));
+      await gate;
+      return answer;
+    };
+  });
+}
+
+async function releaseFirstList(page: Page): Promise<void> {
+  await page.evaluate(() => (window as unknown as HeldList).releaseFirstList());
+}
+
 test.describe("Database list", () => {
   test.describe("with databases", () => {
     test.use({ mockState: withDatabases });
@@ -92,6 +127,28 @@ test.describe("Database list", () => {
       await main.getByRole("button", { name: "Refresh" }).click();
       await expect(main.getByTestId("database-list-error")).toBeVisible({ timeout: LOAD_TIMEOUT });
       await expect(main.getByText("orders", { exact: true })).toBeVisible();
+    });
+
+    test("an older list answer neither brings a dropped row back nor hides Retry", async ({ page }) => {
+      await openApp(page);
+      await gotoDatabases(page);
+      const main = page.locator("main");
+      const row = main.getByTestId("database-table").getByText("orders", { exact: true });
+      await expect(row).toBeVisible({ timeout: LOAD_TIMEOUT });
+      await holdFirstList(page);
+
+      // The first read is held; the drop starts the second, which is refused.
+      await main.getByRole("button", { name: "Refresh" }).click();
+      await row.click();
+      await main.getByTestId("database-drop").click();
+      await page.getByTestId("database-drop-confirm-confirm").click();
+      const block = main.getByTestId("database-list-error");
+      await expect(block).toBeVisible({ timeout: LOAD_TIMEOUT });
+      await expect(row).toHaveCount(0);
+
+      await releaseFirstList(page);
+      await expect(block.getByRole("button", { name: "Retry" })).toBeEnabled();
+      await expect(row).toHaveCount(0);
     });
 
     test("a refused detail says so, and Retry loads it", async ({ page }) => {
