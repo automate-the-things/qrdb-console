@@ -182,6 +182,29 @@ test.describe("Vector honest view (web mode)", () => {
     expect(server.cursors).toEqual([null, "100", null]);
   });
 
+  test("after a refresh that failed, Load more waits until the list is read again", async ({ page }) => {
+    const server = await openVectors(page, {
+      list: (cursor) => (cursor === null ? listOf(1, 10, "10") : listOf(11, 20)),
+    });
+    await selectNamespace(page);
+    await expect(loadMore(page)).toBeEnabled({ timeout: LOAD_TIMEOUT });
+
+    // The rows are old now: a new page would not belong to them.
+    server.failList = true;
+    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+    await refresh.click();
+    await expect(page.getByText("Could not refresh the vectors. This is the last list that loaded.")).toBeVisible();
+    await expect(row(page, "10")).toBeVisible();
+    await expect(loadMore(page)).toBeDisabled();
+
+    server.failList = false;
+    await refresh.click();
+    await expect(loadMore(page)).toBeEnabled();
+    await loadMore(page).click();
+    await expect(row(page, "20")).toBeVisible();
+    expect(server.cursors).toEqual([null, null, null, "10"]);
+  });
+
   test("a cursor that is not exact is not sent, and the list says it is cut", async ({ page }) => {
     const server = await openVectors(page, { list: () => listOf(1, 100, "9007199254740993") });
     await selectNamespace(page);

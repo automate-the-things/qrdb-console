@@ -279,7 +279,8 @@
         <span role="status">{rows.length} vectors are listed. There are more, but this page cannot ask for them exactly.</span>
       {:else}
         <span role="status">{rows.length} vectors are listed. There are more.</span>
-        <Button size="sm" busy={loadingMore} disabled={loading} onclick={() => void loadMore()}>Load more</Button>
+        <!-- After a failed refresh the rows are old, and a new page would not belong to them. -->
+        <Button size="sm" busy={loadingMore} disabled={loading || failed} onclick={() => void loadMore()}>Load more</Button>
       {/if}
     </div>
   {/if}

@@ -152,7 +152,10 @@ The rail groups the pages by job:
 - A caller who administers nothing gets Data and You, plus Tenant keys if the
   caller's role grants it.
 - In a browser, a server whose topology shows one node or more counts as Raft.
-  A server whose topology cannot be read counts as standalone.
+  A server without the topology route (404 or 501) counts as standalone. When
+  the topology is refused, a peers or rebalance report read that answers with a
+  shard or node shows Raft too. Otherwise a failed read keeps the last known
+  mode, or standalone when none is known.
 
 An open database has one tab per tool: Data, Collections, Indexes,
 Transactions, Batch, Watch, Leases, Locks, Time series, Vectors, RAG

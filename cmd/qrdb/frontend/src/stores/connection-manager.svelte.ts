@@ -23,7 +23,7 @@
  * tab can manage multiple qrdbd servers without any desktop dependency.
  */
 
-import type { Client } from "@qrdb/sdk";
+import type { Client, ImbalanceReport, PeersResponse } from "@qrdb/sdk";
 import { isDesktop, TransportError } from "@qrdb/sdk";
 import { isEmbeddingServiceAbsent } from "../lib/embeddingService.ts";
 
@@ -170,6 +170,35 @@ const WEB_PROFILES_KEY = 'qrdb:profiles:v1';
 /** localStorage key used to store the active profile ID in web mode. */
 const WEB_ACTIVE_KEY = 'qrdb:active-profile:v1';
 
+/** The detected mode of one saved server, as stored under {@link webModeKey}. */
+interface RecordedMode {
+    /** The address that answered; the record says nothing about another one. */
+    address: string | undefined;
+    serverMode: 'standalone' | 'raft';
+    clusterNodeCount: number;
+}
+
+/**
+ * localStorage key of the detected mode of one saved server. It is kept apart
+ * from the profile list: the list is shared by every tab, and writing it back
+ * to record a mode would undo what another tab saved or deleted.
+ */
+function webModeKey(profileId: string): string {
+    return `qrdb:server-mode:v1:${profileId}`;
+}
+
+/** The profile with the mode last detected at its address, if one is recorded. */
+function withRecordedMode(profile: ConnectionProfile): ConnectionProfile {
+    const raw = localStorage.getItem(webModeKey(profile.id));
+    if (raw === null) return profile;
+    try {
+        const { address, serverMode, clusterNodeCount } = JSON.parse(raw) as RecordedMode;
+        return address === profile.external?.address ? { ...profile, serverMode, clusterNodeCount } : profile;
+    } catch {
+        return profile;
+    }
+}
+
 /**
  * LocalStoragePersistence persists connection profiles to localStorage.
  *
@@ -182,7 +211,7 @@ const localStoragePersistence: ProfilePersistence = {
         const raw = localStorage.getItem(WEB_PROFILES_KEY);
         if (raw === null) return [];
         try {
-            return JSON.parse(raw) as ConnectionProfile[];
+            return (JSON.parse(raw) as ConnectionProfile[]).map(withRecordedMode);
         } catch {
             return [];
         }
@@ -439,19 +468,26 @@ function refusedViewsOf(
  * cluster would always present the standalone UI. We derive the mode from the
  * live topology: a server whose topology loads with at least one replica is
  * "raft", so a single-node Raft server still exposes the Cluster surfaces
- * (minting its first join token is how it grows). Only a server with no
- * readable topology (a minimal embeddable server, forbidden or unreachable)
- * resolves to "standalone". The database wizard keys its multi-node steps on
- * the node count, not on this mode (see isMultiNodeServer).
+ * (minting its first join token is how it grows). A caller refused the
+ * topology may still read the peers or the rebalance report, and either one
+ * shows a Raft server too (see clusterReadAnswered); that answer comes later,
+ * in `clusterAnswered`, so the connect does not wait for it. The database wizard
+ * keys its multi-node steps on the node count, not on this mode (see
+ * isMultiNodeServer).
  *
- * @returns The detected mode and the distinct cluster node count (0 when the
- *   topology could not be read).
+ * A server without the topology route (404, 501) is standalone. Any other
+ * failed read says nothing about the server, so what is known of it holds.
+ *
+ * @returns The detected mode with the distinct cluster node count (0 when it
+ *   is unknown), undefined when the read said nothing.
  */
-async function detectWebServerMode(
-    client: Client,
-): Promise<{ serverMode: 'standalone' | 'raft'; nodeCount: number; topologyRefused: boolean; refusedViews: Promise<string[]> }> {
-    let serverMode: 'standalone' | 'raft' = 'standalone';
-    let nodeCount = 0;
+async function detectWebServerMode(client: Client): Promise<{
+    detected: { serverMode: 'standalone' | 'raft'; nodeCount: number } | undefined;
+    topologyRefused: boolean;
+    refusedViews: Promise<string[]>;
+    clusterAnswered: Promise<boolean>;
+}> {
+    let detected: { serverMode: 'standalone' | 'raft'; nodeCount: number } | undefined;
     let topologyRefused = false;
     // Every probe runs at once; the connect does not wait for them.
     const probes = adminViewProbes(client);
@@ -460,6 +496,7 @@ async function detectWebServerMode(
     // view's own read route: a refusal (403) hides that view; any other
     // error keeps it, so the view shows its own error.
     const refusedViews = settled.then((results) => refusedViewsOf(probes, results));
+    const clusterAnswered = settled.then((results) => clusterReadAnswered(probes, results));
     try {
         const topology = await client.admin.getTopology();
         const replicaIds = new Set<string>();
@@ -468,14 +505,32 @@ async function detectWebServerMode(
                 replicaIds.add(replicaId);
             }
         }
-        nodeCount = replicaIds.size;
-        serverMode = nodeCount >= 1 ? 'raft' : 'standalone';
+        detected = { serverMode: replicaIds.size >= 1 ? 'raft' : 'standalone', nodeCount: replicaIds.size };
     } catch (err) {
-        // No topology endpoint (minimal embeddable server), forbidden, or
-        // unreachable → treat as standalone; cluster surfaces stay hidden.
-        if (isRefused(err)) topologyRefused = true;
+        if (isRefused(err)) {
+            topologyRefused = true;
+        } else if (err instanceof TransportError && (err.statusCode === 404 || err.statusCode === 501)) {
+            detected = { serverMode: 'standalone', nodeCount: 0 };
+        }
     }
-    return { serverMode, nodeCount, topologyRefused, refusedViews };
+    return { detected, topologyRefused, refusedViews, clusterAnswered };
+}
+
+/**
+ * Whether the peers or the rebalance report read answered with at least one
+ * shard or node, which only a Raft server does.
+ */
+function clusterReadAnswered(
+    probes: ReadonlyArray<readonly [string, unknown]>,
+    results: ReadonlyArray<PromiseSettledResult<unknown>>,
+): boolean {
+    return results.some((r, i) => {
+        if (r.status !== 'fulfilled') return false;
+        const view = probes[i]![0];
+        if (view === 'cluster') return ((r.value as Partial<PeersResponse>).shards ?? []).length > 0;
+        if (view === 'rebalance') return ((r.value as Partial<ImbalanceReport>).nodes ?? []).length > 0;
+        return false;
+    });
 }
 
 /**
@@ -639,13 +694,21 @@ export function isMultiNodeServer(): boolean {
  * reloads without re-probing being strictly required.
  */
 async function applyWebServerMode(client: Client, profileId: string): Promise<void> {
-    const { serverMode, nodeCount, topologyRefused, refusedViews } = await detectWebServerMode(client);
+    const saved = (): ConnectionProfile | undefined => connManagerStore.profiles.find((p) => p.id === profileId);
+    const asked = saved();
+    const { detected, topologyRefused, refusedViews, clusterAnswered } = await detectWebServerMode(client);
+    // Read again only now: a cluster answer of an earlier connect may have
+    // recorded Raft while this read was under way, and a read that says
+    // nothing keeps it.
+    const known = saved();
+    const { serverMode, nodeCount } = detected ?? {
+        serverMode: known?.serverMode ?? 'standalone',
+        nodeCount: known?.clusterNodeCount ?? 0,
+    };
     const generation = (viewProbeGeneration.get(profileId) ?? 0) + 1;
     viewProbeGeneration.set(profileId, generation);
     const topologyViews = topologyRefused ? ['topology'] : [];
-    connManagerStore.profiles = connManagerStore.profiles.map((p) =>
-        p.id === profileId ? { ...p, serverMode, clusterNodeCount: nodeCount } : p,
-    );
+    recordServerMode(profileId, serverMode, nodeCount);
     // Views refused by an earlier probe stay hidden until this probe settles.
     // With no earlier probe, the caller holds no admin view until this one
     // settles (see hasAdminViews): a plain user is never shown the admin
@@ -656,23 +719,54 @@ async function applyWebServerMode(client: Client, profileId: string): Promise<vo
         ...connManagerStore.refusedAdminViews,
         [profileId]: [...topologyViews, ...earlierViews, ...pending],
     };
-    if (connManagerStore.activeProfileId === profileId) {
-        connManagerStore.activeServerMode = serverMode;
-        connManagerStore.activeClusterNodeCount = nodeCount;
-    }
     // The view probes settle later; only the newest probe of a profile applies.
-    void refusedViews.then((views) => {
+    void Promise.all([refusedViews, clusterAnswered]).then(async ([views, answered]) => {
         if (viewProbeGeneration.get(profileId) !== generation) return;
+        // Neither read counts the nodes as the topology does, so the count
+        // stays as recorded: 0, unknown, unless an earlier topology gave it.
+        const isRaft = topologyRefused && answered;
+        if (isRaft) recordServerMode(profileId, 'raft', nodeCount);
         connManagerStore.refusedAdminViews = {
             ...connManagerStore.refusedAdminViews,
             [profileId]: [...topologyViews, ...views],
         };
+        if (isRaft) await persistServerMode(client, asked, 'raft', nodeCount);
     });
-    await persistence.save(client, connManagerStore.profiles).catch(() => {
-        // Persistence is best-effort; the in-memory mode is what the UI reads.
-    });
+    await persistServerMode(client, asked, serverMode, nodeCount);
 }
 
+/** Records a profile's mode and node count, and the active fields when it is the active one. */
+function recordServerMode(profileId: string, serverMode: 'standalone' | 'raft', nodeCount: number): void {
+    connManagerStore.profiles = connManagerStore.profiles.map((p) =>
+        p.id === profileId ? { ...p, serverMode, clusterNodeCount: nodeCount } : p,
+    );
+    if (connManagerStore.activeProfileId === profileId) {
+        connManagerStore.activeServerMode = serverMode;
+        connManagerStore.activeClusterNodeCount = nodeCount;
+    }
+}
+
+/**
+ * Records the mode of the server that was asked, in an entry of its own (see
+ * webModeKey), and only while the saved list still names that server at the
+ * address that was asked. Best-effort: the in-memory mode is what the UI reads.
+ */
+async function persistServerMode(
+    client: Client,
+    asked: ConnectionProfile | undefined,
+    serverMode: 'standalone' | 'raft',
+    nodeCount: number,
+): Promise<void> {
+    try {
+        const saved = await persistence.load(client);
+        const entry = saved.find((p) => p.id === asked?.id);
+        if (entry === undefined || entry.external?.address !== asked?.external?.address) return;
+        const record: RecordedMode = { address: entry.external?.address, serverMode, clusterNodeCount: nodeCount };
+        localStorage.setItem(webModeKey(entry.id), JSON.stringify(record));
+    } catch {
+        // Storage is blocked or full: the mode is detected again on the next load.
+    }
+}
 
 /**
  * Desktop: probe each admin view's read route on the active connection and
@@ -765,6 +859,19 @@ let webConnectedBase: string | null = null;
  */
 export function webProfileTarget(profile: ConnectionProfile | undefined): string {
     return profile?.external?.address || window.location.origin;
+}
+
+/**
+ * Names the server a profile stands for, so that what is known of a server is
+ * shared by every web profile saved for its address: the target, with the
+ * spelling differences removed that reach the same server (letter case of the
+ * host, the default port, a trailing slash). A desktop profile, which may be
+ * an embedded server without an address, is named by its own id.
+ */
+export function profileServerKey(profileId: string): string {
+    if (isDesktop()) return profileId;
+    const target = webProfileTarget(connManagerStore.profiles.find((p) => p.id === profileId));
+    return (URL.canParse(target) ? new URL(target).href : target).replace(/\/$/, '');
 }
 
 /**
@@ -992,6 +1099,7 @@ export async function deleteProfile(
     } else {
         const updated = connManagerStore.profiles.filter((p) => p.id !== profileId);
         await persistence.save(client, updated);
+        localStorage.removeItem(webModeKey(profileId));
     }
 
     connManagerStore.profiles = connManagerStore.profiles.filter(
