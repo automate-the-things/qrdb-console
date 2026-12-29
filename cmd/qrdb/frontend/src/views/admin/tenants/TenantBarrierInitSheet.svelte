@@ -94,6 +94,8 @@
   let shamirResult = $state<TenantBarrierInitResponse | null>(null);
   let claims = $state<OfficerStatus[]>([]);
   let claimsLoading = $state(false);
+  /** Why the last claim status read failed, or ""; stays until one succeeds. */
+  let claimsError = $state("");
   /** The CLI command to run instead, once the server asked for a signature. */
   let cliCommand = $state("");
 
@@ -133,6 +135,7 @@
     shamirResult = null;
     claims = [];
     claimsLoading = false;
+    claimsError = "";
     cliCommand = "";
   }
 
@@ -151,9 +154,11 @@
     claimsLoading = true;
     try {
       const list = await client.officers.listTenantOfficers(id);
-      if (isShown(id)) claims = list;
-    } catch {
-      // Non-fatal: the table says the status is unavailable.
+      if (!isShown(id)) return;
+      claims = list;
+      claimsError = "";
+    } catch (err: unknown) {
+      if (isShown(id)) claimsError = errorText(err, "Failed to read the claim status");
     } finally {
       if (isShown(id)) claimsLoading = false;
     }
@@ -265,12 +270,24 @@
           onclick={() => void refreshClaims()}>Refresh</Button
         >
       </div>
-      {#if claims.length === 0}
-        <p class="text-sm text-lichen">
-          {claimsLoading
-            ? "Loading..."
-            : "No officers registered yet, or claim status unavailable."}
+      {#if claimsError !== ""}
+        <p
+          role="alert"
+          class="rounded-lg border border-wax p-3 text-sm text-bone"
+          data-testid="tenant-claims-error"
+        >
+          The claim status could not be read: {claimsError}
+          {#if claims.length > 0}
+            <span class="block">The rows below are from an earlier read.</span>
+          {/if}
         </p>
+      {/if}
+      {#if claims.length === 0}
+        {#if claimsLoading}
+          <p class="text-sm text-lichen">Loading...</p>
+        {:else if claimsError === ""}
+          <p class="text-sm text-lichen">No officers registered yet.</p>
+        {/if}
       {:else}
         <Table
           caption="Holder claim status"

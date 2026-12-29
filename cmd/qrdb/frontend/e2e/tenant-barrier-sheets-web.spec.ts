@@ -177,6 +177,45 @@ test.describe("Tenant barrier init over REST - authentication off", () => {
     await expect(confirm).toBeVisible();
     await expect(sheet).toBeVisible();
   });
+
+  test("a failed claim status read shows its error until a refresh succeeds", async ({ page }) => {
+    // The two answers of a Shamir init: the split, then the same split keyed.
+    const split = { threshold: 3, shareCount: 5, roster: "roster-1", unsealKeyCheck: "check-1" };
+    let failure = "holders unavailable";
+    await installTenants(page);
+    await page.route("**/barrier/init/begin", (route) => json(route, 200, {}));
+    await page.route("**/barrier/init/complete", (route) => json(route, 200, split));
+    await page.route(`**/${TENANT}/**/officers`, (route) =>
+      failure === ""
+        ? json(route, 200, { officers: [{ username: "alice", role: "custodian", shareIndex: 1 }] })
+        : json(route, 503, { error: failure }),
+    );
+    await openInit(page, TENANT);
+    await page.getByTestId("barrier-strategy-shamir").click();
+    await confirmInit(page);
+
+    const result = page.getByTestId("tenant-shamir-result");
+    const error = result.getByTestId("tenant-claims-error");
+    const rows = result.getByTestId("tenant-officer-claim-status-table");
+    const refresh = result.getByRole("button", { name: "Refresh" });
+
+    // The first read failed: an error, not an empty list.
+    await expect(error).toContainText("holders unavailable", { timeout: LOAD_TIMEOUT });
+    await expect(result).not.toContainText("No officers registered yet.");
+    await expect(rows).toHaveCount(0);
+
+    failure = "";
+    await refresh.click();
+    await expect(rows).toContainText("alice");
+    await expect(error).toHaveCount(0);
+
+    // A later failure keeps the rows and says they are older.
+    failure = "holders gone away";
+    await refresh.click();
+    await expect(error).toContainText("holders gone away");
+    await expect(error).toContainText("from an earlier read");
+    await expect(rows).toContainText("alice");
+  });
 });
 
 test.describe("Tenant unseal sheet over REST", () => {

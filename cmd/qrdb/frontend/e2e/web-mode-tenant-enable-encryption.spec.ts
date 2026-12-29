@@ -228,7 +228,6 @@ test.describe("Web mode - tenant enable encryption wizard", () => {
     await sheet.getByTestId("tenant-enable-encryption-strategy").selectOption("shamir");
     const threshold = sheet.getByLabel("Threshold (M)");
     const total = sheet.getByLabel("Total shares (N)");
-    const submit = sheet.getByTestId("tenant-enable-encryption-submit");
     const confirm = page.getByTestId("tenant-enable-encryption-confirm-confirm");
     await expect(threshold).toHaveAttribute("min", "2");
 
@@ -244,8 +243,9 @@ test.describe("Web mode - tenant enable encryption wizard", () => {
       await test.step(`${m === "" ? "no threshold" : m} of ${n}`, async () => {
         await threshold.fill(m);
         await total.fill(n);
-        await submit.click();
-        await expect(page.getByText(says).last()).toBeVisible();
+        // Enter submits: a message still on screen may cover the button.
+        await total.press("Enter");
+        await expect(page.getByText(says)).toBeVisible();
         await expect(confirm).toHaveCount(0);
       });
     }
@@ -254,7 +254,7 @@ test.describe("Web mode - tenant enable encryption wizard", () => {
     // The smallest scheme the server builds goes through as numbers.
     await threshold.fill("2");
     await total.fill("2");
-    await submit.click();
+    await total.press("Enter");
     await confirm.click();
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0]).toMatchObject({ strategy: "shamir", shamir_threshold: 2, shamir_total: 2 });
