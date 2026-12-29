@@ -375,6 +375,34 @@ test.describe("Database wizard - etcd choice while the capabilities are unread",
     expect(create.protocol ?? {}).not.toHaveProperty("etcd");
   });
 
+  test("a failure of an earlier visit leaves the choice of the latest visit", async ({ page }) => {
+    const { next, barrier } = await returnToProtocols(page, "refused");
+    // The held visit is left; the next one is answered at once, with etcd.
+    await page.locator("main").getByRole("button", { name: "Back" }).click();
+    await expect(page.getByRole("heading", { name: "Raft Configuration" })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        go: { main: { AdminBinding: { Capabilities: () => Promise<Record<string, unknown>> } } };
+      };
+      w.go.main.AdminBinding.Capabilities = async () => ({ etcd: true });
+    });
+    await next.click();
+    await page.getByTestId("db-wizard-etcd-enabled").check();
+    await next.click();
+    await expect(barrier).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await releaseCapabilities(page);
+    await page.evaluate(
+      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+    );
+    await expect(page.getByText("etcd is no longer selected")).toHaveCount(0);
+    await next.click();
+    await page.locator("main").getByRole("button", { name: "Create Database" }).click();
+
+    await expect.poll(async () => (await capturedDatabaseCreates(page)).length).toBe(1);
+    const [create] = await capturedDatabaseCreates(page);
+    expect(create.protocol).toMatchObject({ etcd: { enabled: true } });
+  });
+
   test("an answer without etcd on the step clears the choice and says so", async ({ page }) => {
     await returnToProtocols(page, { etcd: false });
     await releaseCapabilities(page);
