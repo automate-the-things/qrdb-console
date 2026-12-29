@@ -19,8 +19,9 @@
   import { dbWizardStore } from "$stores/database-wizard.svelte.ts";
   import { connManagerStore, isMultiNodeServer } from "$stores/connection-manager.svelte.ts";
   import { showToast } from "$stores/toast.svelte.ts";
-  import { protocolAbsence, sqlCapabilities, SQL_UNREPORTED } from "../../../lib/sqlCapabilities.ts";
-  import { errorMessage, splitList } from "../../database/settings-validation.ts";
+  import { protocolAbsence, SQL_UNREPORTED } from "../../../lib/sqlCapabilities.ts";
+  import { wizardCapabilities } from "./capability-request.ts";
+  import { splitList } from "../../database/settings-validation.ts";
 
   let { client, onNext, onBack }: { client: Client; onNext: () => void; onBack: () => void } =
     $props();
@@ -88,19 +89,13 @@
   }
 
   onMount(() => {
-    client.admin
-      .capabilities()
-      .then((caps) => {
-        etcdCompiled = caps.etcd === true;
-        sqlCaps = sqlCapabilities(caps);
-        clearUnsupported();
-        clearTakenOver();
-      })
-      .catch((err: unknown) => {
-        capabilitiesError = errorMessage(err, "the capabilities call failed");
-        etcdCompiled = false;
-        clearTakenOver();
-      });
+    void wizardCapabilities.ask(client.admin, (answer) => {
+      etcdCompiled = answer.etcd;
+      sqlCaps = answer.sql;
+      capabilitiesError = answer.error;
+      if (answer.error === "") clearUnsupported();
+      clearTakenOver();
+    });
   });
 
   // The etcd control shows only where the server can serve it: a raft
