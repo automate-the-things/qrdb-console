@@ -30,7 +30,7 @@ import type { Page } from "@playwright/test";
 const LOAD_TIMEOUT = 10_000;
 const AUTH_FLAGS = ["--cert-file <cert> --key-file <key>", "--server <url> --ca-file <ca-cert>"];
 const HOLDER_FLAGS =
-  "--tenant-id default --username <holder> --envelope <envelope-file> --key <key-file>";
+  "--tenant-id 'default' --username <holder> --envelope <envelope-file> --key <key-file>";
 
 function shamirState(sealed: boolean): MockState {
   return {

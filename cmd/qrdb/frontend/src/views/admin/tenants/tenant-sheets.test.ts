@@ -16,7 +16,13 @@
 
 import { test } from "@playwright/test";
 import assert from "node:assert/strict";
-import { shamirProblem } from "./tenant-sheets.ts";
+import {
+  barrierInitCommand,
+  officerClaimCommand,
+  parseBarrierSheet,
+  quorumSubmitCommand,
+  shamirProblem,
+} from "./tenant-sheets.ts";
 
 const BAD_THRESHOLD = "The threshold must be a whole number of at least 2.";
 const BAD_TOTAL = "Total shares must be a whole number from the threshold to 255.";
@@ -37,4 +43,53 @@ test("shamirProblem accepts the smallest and the largest scheme", () => {
   assert.equal(shamirProblem("2", "2"), "");
   assert.equal(shamirProblem("255", "255"), "");
   assert.equal(shamirProblem(3, 5), "");
+});
+
+test("parseBarrierSheet names the sheet and its tenant", () => {
+  assert.deepEqual(parseBarrierSheet("unseal-acme-1"), { kind: "unseal", tenantId: "acme-1" });
+  assert.deepEqual(parseBarrierSheet("barrier-init-acme"), { kind: "barrier-init", tenantId: "acme" });
+  assert.deepEqual(parseBarrierSheet("enable-encryption-Acme_2"), {
+    kind: "enable-encryption",
+    tenantId: "Acme_2",
+  });
+});
+
+test("parseBarrierSheet opens no sheet without a valid tenant ID", () => {
+  for (const sheet of ["", "holders", "holders-", "holders- ", "unseal- acme", "unseal-acme\n", "other-acme"]) {
+    assert.equal(parseBarrierSheet(sheet), null, JSON.stringify(sheet));
+  }
+});
+
+const ODD_ID = "a'b; $(c) \"d\"";
+const ODD_ARG = `'a'\\''b; $(c) "d"'`;
+
+test("the quorum commands print the tenant as one quoted argument", () => {
+  for (const op of ["unseal", "rekey"] as const) {
+    assert.equal(
+      quorumSubmitCommand(op, "acme"),
+      `qrdb tenant barrier-quorum submit --op ${op} --tenant-id 'acme' --username <holder> --envelope <envelope-file> --key <key-file>`,
+    );
+    assert.ok(quorumSubmitCommand(op, ODD_ID).includes(` --tenant-id ${ODD_ARG} --username `));
+  }
+});
+
+test("the holder claim command prints the tenant as one quoted argument", () => {
+  assert.equal(officerClaimCommand("acme"), "qrdb tenant barrier-officer claim --tenant-id 'acme'");
+  assert.equal(officerClaimCommand(ODD_ID), `qrdb tenant barrier-officer claim --tenant-id ${ODD_ARG}`);
+});
+
+test("the init command quotes every value and never prints the passphrase", () => {
+  const end = " --cert-file <cert> --key-file <key>";
+  assert.equal(
+    barrierInitCommand({ tenantId: ODD_ID, strategy: "none", threshold: 0, shares: 0 }),
+    `qrdb tenant barrier-init --id ${ODD_ARG} --strategy 'none'${end}`,
+  );
+  assert.equal(
+    barrierInitCommand({ tenantId: "acme", strategy: "shamir", threshold: 3, shares: 5 }),
+    `qrdb tenant barrier-init --id 'acme' --strategy 'shamir' --threshold '3' --shares '5'${end}`,
+  );
+  assert.equal(
+    barrierInitCommand({ tenantId: "acme", strategy: "passphrase", threshold: 0, shares: 0, passphrase: "s3cret-word" }),
+    `qrdb tenant barrier-init --id 'acme' --strategy 'passphrase' --passphrase <passphrase>${end}`,
+  );
 });

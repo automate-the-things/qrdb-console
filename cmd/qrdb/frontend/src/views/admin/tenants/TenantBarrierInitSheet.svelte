@@ -40,6 +40,7 @@
   } from "../../../components/ui/index.ts";
   import type { Column } from "../../../components/ui/index.ts";
   import { errorText } from "../tenantDefault.ts";
+  import { barrierInitCommand, officerClaimCommand } from "./tenant-sheets.ts";
 
   let {
     client,
@@ -139,15 +140,6 @@
     cliCommand = "";
   }
 
-  /** The init command for a request; a passphrase is only ever a placeholder. */
-  function initCommand(req: TenantBarrierInitRequest): string {
-    const options: Partial<Record<SealMode, string>> = {
-      passphrase: " --passphrase <passphrase>",
-      shamir: ` --threshold ${req.threshold} --shares ${req.shares}`,
-    };
-    return `qrdb tenant barrier-init --id ${req.tenantId} --strategy ${strategy}${options[strategy] ?? ""} --cert-file <cert> --key-file <key>`;
-  }
-
   /** Refreshes the holder claim status for the tenant barrier. */
   async function refreshClaims(): Promise<void> {
     const id = tenantId;
@@ -222,7 +214,7 @@
       }
       confirming = false;
       if (err instanceof DesktopOnlyError) {
-        cliCommand = initCommand(req);
+        cliCommand = barrierInitCommand(req);
         passphrase = "";
         passphraseConfirm = "";
         return;
@@ -257,7 +249,7 @@
       <p class="text-sm text-bone">
         A {r.threshold ?? 0}-of-{r.shareCount ?? r.totalShares ?? 0} Shamir scheme has been initialized.
         Each holder claims its sealed envelope over its own holder certificate from the qrdb CLI (<span
-          class="font-mono">qrdb tenant barrier-officer claim --tenant-id {tenantId}</span
+          class="font-mono">{officerClaimCommand(tenantId)}</span
         >) or the desktop app. No share is shown here.
       </p>
       <div class="flex items-center justify-between">

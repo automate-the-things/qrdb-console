@@ -25,6 +25,7 @@
   import { Button, Field, Sheet, TextInput } from "../../../components/ui/index.ts";
   import { errorText } from "../tenantDefault.ts";
   import QuorumSubmitAuthNote from "./QuorumSubmitAuthNote.svelte";
+  import { quorumSubmitCommand } from "./tenant-sheets.ts";
 
   let {
     client,
@@ -47,9 +48,7 @@
   let passphrase = $state("");
   let busy = $state(false);
 
-  const submitCommand = $derived(
-    `qrdb tenant barrier-quorum submit --op unseal --tenant-id ${tenantId} --username <holder> --envelope <envelope-file> --key <key-file>`,
-  );
+  const submitCommand = $derived(quorumSubmitCommand("unseal", tenantId));
 
   // Every opening (or a switch to another tenant) re-reads the barrier status.
   $effect(() => {

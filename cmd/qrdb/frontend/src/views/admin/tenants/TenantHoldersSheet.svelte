@@ -34,6 +34,7 @@
   import HolderEnrolmentForms from "../../../components/wizard/HolderEnrolmentForms.svelte";
   import { errorText } from "../tenantDefault.ts";
   import QuorumSubmitAuthNote from "./QuorumSubmitAuthNote.svelte";
+  import { quorumSubmitCommand } from "./tenant-sheets.ts";
 
   let {
     client,
@@ -61,9 +62,7 @@
   let enrolRegistered = $state(0);
   /** Changes whenever the sheet opens, closes or moves to another tenant. */
   let opening = 0;
-  const submitCommand = $derived(
-    `qrdb tenant barrier-quorum submit --op rekey --tenant-id ${tenantId} --username <holder> --envelope <envelope-file> --key <key-file>`,
-  );
+  const submitCommand = $derived(quorumSubmitCommand("rekey", tenantId));
 
   // Every opening (or a switch to another tenant) re-reads the holder list.
   $effect(() => {
