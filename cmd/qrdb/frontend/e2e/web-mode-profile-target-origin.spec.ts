@@ -108,6 +108,27 @@ async function settled(hits: string[]): Promise<void> {
     .toBe(true);
 }
 
+/**
+ * Stops the page's clock from its first load on. No timer of the app fires
+ * then, Home's five-second refresh included, and no animation frame either:
+ * twoFrames() would wait for ever.
+ */
+async function stopTime(page: Page): Promise<void> {
+  await page.clock.install({ time: new Date("2026-06-01T12:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-06-01T13:00:00Z"));
+}
+
+/**
+ * Waits until Home shows an unsealed server. Home shows its summary only when
+ * its whole load is over, and "Unsealed" only when its seal status read, the
+ * second step of that load, was answered.
+ */
+async function homeLoaded(page: Page): Promise<void> {
+  await expect(page.getByTestId("home-page").getByTestId("home-seal")).toContainText("Unsealed", {
+    timeout: 10_000,
+  });
+}
+
 /** Lets the page issue what the end of a switch still triggers. */
 async function twoFrames(page: Page): Promise<void> {
   await page.evaluate(
@@ -196,6 +217,7 @@ test("activating another profile retargets the REST client and back", async ({ p
   await mockServer(page, SECOND, secondHits);
   await allowPreflight(page);
   await saveProfiles(page, pageOrigin, "second");
+  await stopTime(page);
 
   await page.goto("/");
   await expect.poll(() => reads(secondHits).length, { timeout: 10_000 }).toBeGreaterThan(0);
@@ -207,10 +229,10 @@ test("activating another profile retargets the REST client and back", async ({ p
 
   // B -> A: activating the built-in profile moves reads to the page origin.
   // The baselines are taken before the click, so a read sent to the old server
-  // during the switch fails the test. The only read that may rightly be under
-  // way at the click is the seal status of Home's refresh, which runs every
-  // five seconds from the moment Home opens: a settled log puts the click
-  // between two refreshes, so none is expected and none is excused.
+  // during the switch fails the test. No read may rightly be under way at the
+  // click: Home's first load is over, the log has settled, and Home's periodic
+  // refresh cannot fire while the page's clock stands still.
+  await homeLoaded(page);
   await settled(secondHits);
   const secondBefore = secondHits.length;
   await page.locator("aside").getByText("This Server", { exact: true }).first().click();
@@ -220,17 +242,18 @@ test("activating another profile retargets the REST client and back", async ({ p
   // A was never expanded before, so expanded means those reads are over.
   await expect(serverRow(page, "This Server")).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
   await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: 10_000 });
-  await twoFrames(page);
+  await settled(secondHits);
   expect(reads(secondHits.slice(secondBefore))).toEqual([]);
 
   // A -> B: activating the external profile moves them back.
+  await homeLoaded(page);
   await settled(firstHits);
   const firstBefore = firstHits.length;
   const secondAgain = secondHits.length;
   await page.locator("aside").getByText("Second", { exact: true }).first().click();
   await expect.poll(() => reads(secondHits.slice(secondAgain)).length, { timeout: 10_000 }).toBeGreaterThan(0);
   await expect(serverRow(page, "Second")).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
-  await twoFrames(page);
+  await settled(firstHits);
   expect(reads(firstHits.slice(firstBefore))).toEqual([]);
 });
 
