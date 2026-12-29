@@ -26,7 +26,8 @@
  *
  * The same holds for the bulk delete of the Tenants page, where the second
  * server can have tenants of the same names. A switch away and back stops it
- * too: the batch belongs to the connection it was confirmed on.
+ * too: the batch belongs to the connection its rows were loaded from. While a
+ * switch is under way the old server's page is closed.
  */
 import { webTest as test, expect } from "./fixtures/web-mode-mock.ts";
 import type { Page, Route } from "@playwright/test";
@@ -170,6 +171,46 @@ test("a bulk delete held on A sends nothing to B after a profile switch", async 
     timeout: LOAD_TIMEOUT,
   });
   expect(aDeleteRequests).toHaveLength(1);
+  expect(secondRequests.filter((r) => r.startsWith("DELETE "))).toEqual([]);
+});
+
+test("the tenants page closes while the client already points at B", async ({ page, baseURL }) => {
+  const pageOrigin = new URL(baseURL ?? "http://127.0.0.1:5173").origin;
+  const secondRequests: string[] = [];
+  await mockServer(page, pageOrigin, []);
+  await mockServer(page, SECOND, []);
+  const tenant = { id: "acme", name: "acme", status: "active", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" };
+  await page.route("**/v1/tenants/**", (route) =>
+    json(route, route.request().url().includes("/deleted/") ? { tombstones: [] } : { tenants: [tenant], total: 1 }),
+  );
+  // B's seal status is held: the client points at B, the page still names A.
+  const held = gate();
+  let reached = 0;
+  await page.route(`${SECOND}/**`, async (route) => {
+    reached += 1;
+    await held.wait;
+    await route.fallback();
+  });
+  await recordSecond(page, secondRequests);
+  await saveProfiles(page, pageOrigin);
+
+  await page.goto("/");
+  const crumbs = page.locator(".breadcrumbs");
+  await expect(crumbs.getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
+  const aside = page.locator("aside");
+  await aside.getByText("Tenants").first().click();
+  await page.getByRole("checkbox", { name: "Select row 1", exact: true }).check();
+  await page.getByRole("button", { name: "Delete Selected" }).click();
+  const confirm = page.getByRole("dialog").filter({ hasText: "Confirm Delete" });
+  await expect(confirm).toBeVisible();
+  // The dialog covers the page: the switch comes from the server list behind it.
+  await aside.getByText("Second", { exact: true }).first().dispatchEvent("click");
+  await expect.poll(() => reached, { timeout: LOAD_TIMEOUT }).toBeGreaterThan(0);
+
+  await expect(page.getByTestId("workspace-not-connected")).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  held.open();
+  await expect(crumbs.getByText("Second")).toBeVisible({ timeout: LOAD_TIMEOUT });
   expect(secondRequests.filter((r) => r.startsWith("DELETE "))).toEqual([]);
 });
 
