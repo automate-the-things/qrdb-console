@@ -17,6 +17,7 @@
   import { isClusterHeldError } from "../../lib/clusterHeld.ts";
   import { onMount } from "svelte";
   import { AlertTriangle, Info, RefreshCw, Lock, UserPlus, CheckCircle, Clock, AlertCircle, Copy, Download } from "@lucide/svelte";
+  import { followRefusedStatusReads, isForbidden } from "$stores/connection-manager.svelte.ts";
   import { sealStore, updateSealStatus, updateOfficers, setOfficersLoading } from "$stores/seal.svelte.ts";
   import { showToast } from "$stores/toast.svelte.ts";
   import PageHeader from "../../components/PageHeader.svelte";
@@ -24,7 +25,7 @@
   import RecoveryKeyPanel from "../../components/RecoveryKeyPanel.svelte";
   import HolderEnrolmentForms from "../../components/wizard/HolderEnrolmentForms.svelte";
 
-  let { client, onReconfigure, onClusterReleased }: {
+  let { client, onReconfigure, onClusterReleased, onUnsealed }: {
     client: Client;
     onReconfigure?: () => void;
     /**
@@ -33,7 +34,20 @@
      * so the full app shell loads once the hold is gone.
      */
     onClusterReleased?: () => void;
+    /**
+     * Called whenever this view finds the server unsealed, on every poll too:
+     * the caller updates what it shows of a server that it knew as sealed.
+     */
+    onUnsealed?: () => void;
   } = $props();
+
+  /**
+   * Set once this view is gone. The client may talk to another server then,
+   * so an answer that arrives later changes nothing.
+   */
+  let unmounted = false;
+  // svelte-ignore state_referenced_locally
+  const refusals = followRefusedStatusReads(client);
 
   let passphraseInput: string = $state("");
   let unsealLoading: boolean = $state(false);
@@ -246,8 +260,11 @@
    * once on that transition, never on ordinary polls of a node never held.
    */
   async function fetchSealStatus(): Promise<void> {
+    if (unmounted) return;
     try {
       const status = await client.seal.status();
+      if (unmounted) return;
+      refusals.answered();
       if (status.clusterHeld === true) {
         // The desktop binding turns the 503 SEALED refusal into this flag.
         enterClusterHeld();
@@ -259,7 +276,11 @@
       clusterMigration = status.clusterMigration ?? null;
       clusterHeld = false;
       if (released) onClusterReleased?.();
+      if (!status.sealed) onUnsealed?.();
     } catch (err: unknown) {
+      if (unmounted) return;
+      if (isForbidden(err)) void noteRefusedStatus();
+      else refusals.answered();
       if (isClusterHeldError(err)) {
         enterClusterHeld();
         return;
@@ -269,6 +290,14 @@
     } finally {
       statusLoading = false;
     }
+  }
+
+  /**
+   * Follows up a status read this user may not make: the server refuses it
+   * after the unseal too, so whether it serves requests tells.
+   */
+  async function noteRefusedStatus(): Promise<void> {
+    if ((await refusals.refused()) && !unmounted) onUnsealed?.();
   }
 
   /**
@@ -300,6 +329,8 @@
       passphraseInput = "";
       if (!progress.sealed) {
         showToast("success", "Server unsealed successfully");
+        // Told here too: the status read below may be refused to this user.
+        if (!unmounted) onUnsealed?.();
       }
       await fetchSealStatus();
     } catch (err: unknown) {
@@ -553,6 +584,7 @@
       void (async () => {
         try {
           const status = await client.seal.status();
+          if (unmounted) return;
           updateSealStatus(status);
           const keyed = status.strategy !== "none" && status.strategy !== "";
           if (keyed || status.sealed) {
@@ -711,6 +743,7 @@
 
   onMount(() => {
     void fetchSealStatus().then(() => {
+      if (unmounted) return;
       // Fetch officers after seal status is available; only meaningful for shamir barriers.
       if (sealStore.strategy === "shamir" || sealStore.sharesTotal > 0) {
         void fetchOfficers();
@@ -720,6 +753,7 @@
     void fetchCeremonyStatus();
 
     return () => {
+      unmounted = true;
       stopPolling();
       stopEnablePolling();
     };
