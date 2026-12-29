@@ -19,14 +19,21 @@
  * prevents unbounded memory growth.
  */
 
+import type { WatchHandle } from "@qrdb/sdk";
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
 /** Represents a single active watch subscription. */
 export interface ActiveWatch {
-    /** Server-assigned watch identifier. */
+    /**
+     * Local identifier, unique in this page. The server's own identifier is
+     * not usable here: in the browser it is 0 until the first frame arrives.
+     */
     readonly id: number;
+    /** Database the watch reads. */
+    readonly database: string;
     /** Key or key prefix being watched. */
     readonly key: string;
     /** Whether this watch matches keys by prefix. */
@@ -73,21 +80,61 @@ export const watchStore: WatchState = $state({
 // ---------------------------------------------------------------------------
 
 /**
- * Registers a new active watch subscription.
- *
- * @param watch - The watch subscription to track.
+ * Handles of the active watches by local id. They live here, not in the
+ * view, so a watch can be cancelled after its tab was left.
  */
-export function addWatch(watch: ActiveWatch): void {
-    watchStore.watches = [...watchStore.watches, watch];
+const handles = new Map<number, WatchHandle>();
+
+let lastWatchId = 0;
+
+/**
+ * Registers a started watch and returns its local id.
+ *
+ * @param handle - The handle the SDK returned for the watch.
+ * @param watch  - What the watch reads.
+ */
+export function addWatch(handle: WatchHandle, watch: Omit<ActiveWatch, "id">): number {
+    const id = ++lastWatchId;
+    handles.set(id, handle);
+    watchStore.watches = [...watchStore.watches, { id, ...watch }];
+    return id;
+}
+
+/** Stops tracking a watch; returns its handle, or undefined if it is gone. */
+function takeWatch(id: number): WatchHandle | undefined {
+    const handle = handles.get(id);
+    handles.delete(id);
+    watchStore.watches = watchStore.watches.filter((w) => w.id !== id);
+    return handle;
 }
 
 /**
- * Removes an active watch subscription by its server-assigned ID.
+ * Cancels an active watch for the user. Rejects when the server could not be
+ * told; the watch is no longer listed either way.
  *
- * @param id - Watch identifier to remove.
+ * @param id - Local id of the watch.
  */
-export function removeWatch(id: number): void {
-    watchStore.watches = watchStore.watches.filter((w) => w.id !== id);
+export async function cancelWatch(id: number): Promise<void> {
+    await takeWatch(id)?.cancel();
+}
+
+/** Cancels every active watch; rejects with the first failure. */
+export async function cancelAllWatches(): Promise<void> {
+    await Promise.all([...handles.keys()].map(cancelWatch));
+}
+
+/**
+ * Drops a watch the server ended. Returns false when it was no longer active:
+ * the user cancelled it, or its end was already handled.
+ *
+ * @param id - Local id of the watch.
+ */
+export function endWatch(id: number): boolean {
+    const handle = takeWatch(id);
+    if (handle === undefined) return false;
+    // Only unsubscribes: the server's side is gone, so a refusal says nothing.
+    handle.cancel().catch(() => undefined);
+    return true;
 }
 
 /**
