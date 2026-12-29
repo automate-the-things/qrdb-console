@@ -257,7 +257,10 @@ for (const first of ["connected", "sealed"]) {
 
     const form = page.locator(".modal-box").getByTestId("add-server-form");
     await expect(form.getByRole("alert")).toHaveText("Profile not found", { timeout: LOAD_TIMEOUT });
-    await expect(page.getByTestId("scope-server")).toContainText("This Server");
+    // The page's own server stays the active one. It is the only one left, so
+    // the breadcrumb names it as plain text: scope-server is the menu of two or more.
+    await expect(page.getByTestId("scope-switcher").getByText("This Server", { exact: true })).toBeVisible();
+    expect(await page.evaluate((k) => localStorage.getItem(k), ACTIVE_KEY)).toBe("self");
     await expect(page.getByText("Server is sealed. Use Seal Manager to unseal.")).toHaveCount(0);
     expect(await activations()).toBe(0);
   });
