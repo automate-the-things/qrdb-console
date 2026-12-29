@@ -23,7 +23,7 @@
  * of both origins, so the app reaches the shell instead of Connection Error.
  */
 import { webTest as test, expect } from "./fixtures/web-mode-mock.ts";
-import type { Page, Route } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 
 const SECOND = "https://second-server.test:9443";
 const PROFILES_KEY = "qrdb:profiles:v1";
@@ -80,6 +80,14 @@ function pageOriginOf(baseURL: string | undefined): string {
 /** Reads (seal probe, database list) among the recorded hits. */
 function reads(hits: string[]): string[] {
   return hits.filter((p) => p.includes("seal") || p.includes("barrier") || p.includes("database"));
+}
+
+/**
+ * A server's own entry in the rail. A switch ends by expanding it and landing
+ * on the server's Home, after the server is active and its Home first showed.
+ */
+function serverRow(page: Page, name: string): Locator {
+  return page.locator("aside").getByRole("button", { name, exact: true });
 }
 
 /** Persists the built-in profile plus an external profile for SECOND. */
@@ -171,6 +179,9 @@ test("activating another profile retargets the REST client and back", async ({ p
   await page.locator("aside").getByText("This Server", { exact: true }).first().click();
   await expect(page.locator(".breadcrumbs").getByText("This Server")).toBeVisible({ timeout: 10_000 });
   await expect.poll(() => reads(firstHits).length, { timeout: 10_000 }).toBeGreaterThan(0);
+  // The switch still reads A's databases and seal status after A is active;
+  // A was never expanded before, so expanded means those reads are over.
+  await expect(serverRow(page, "This Server")).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
   // Requests B received before the switch completed are not counted.
   const secondBefore = secondHits.length;
   await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: 10_000 });
@@ -293,25 +304,27 @@ test("switching servers on the Metrics page reloads metrics and drops the previo
   await saveProfiles(page, pageOrigin, "self");
 
   const family = (name: string) => page.locator(`[data-testid="metrics-family"][data-family="${name}"]`);
-  const aside = page.locator("aside");
 
   await page.goto("/#/ops/metrics");
   await expect(family(A_FAMILY)).toHaveCount(1, { timeout: 10_000 });
 
-  // A server switch lands on Home; the hash link reopens Metrics there.
-  const openMetrics = async () => {
+  // Leaves one server for another and opens Metrics there. The new server's
+  // Home shows before the switch has ended, and its end lands on Home again,
+  // closing a page opened in between: wait for the end. The server being left
+  // is collapsed first, so that it is expanded only by the end of a switch.
+  const switchAndOpenMetrics = async (from: string, to: string) => {
+    await expect(serverRow(page, from)).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
+    await serverRow(page, from).click();
+    await expect(serverRow(page, from)).toHaveAttribute("aria-expanded", "false");
+    await serverRow(page, to).click();
+    await expect(serverRow(page, to)).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
     await expect(page.getByTestId("home-page")).toBeVisible({ timeout: 10_000 });
-    // The switch may still be landing on Home when the hash changes; set it
-    // again until Metrics holds.
-    await expect(async () => {
-      await page.evaluate(() => (location.hash = "#/ops/metrics"));
-      await expect(page.getByTestId("metrics-page")).toBeVisible({ timeout: 1_000 });
-    }).toPass({ timeout: 10_000 });
+    await page.evaluate(() => (location.hash = "#/ops/metrics"));
+    await expect(page.getByTestId("metrics-page")).toBeVisible({ timeout: 10_000 });
   };
 
   // A -> B while B's metrics are in flight: A's metrics are gone at once.
-  await aside.getByText("Second", { exact: true }).first().click();
-  await openMetrics();
+  await switchAndOpenMetrics("This Server", "Second");
   await expect.poll(() => bCalls, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
   await expect.poll(() => secondHits.some((p) => p.includes("health")), { timeout: 10_000 }).toBe(true);
   await expect(family(A_FAMILY)).toHaveCount(0, { timeout: 10_000 });
@@ -319,11 +332,9 @@ test("switching servers on the Metrics page reloads metrics and drops the previo
   await expect(family(B_FAMILY)).toHaveCount(1, { timeout: 10_000 });
 
   // B -> A with A's metrics held, then A -> B: A's late answer is dropped.
-  await aside.getByText("This Server", { exact: true }).first().click();
-  await openMetrics();
+  await switchAndOpenMetrics("Second", "This Server");
   await expect.poll(() => aCalls, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
-  await aside.getByText("Second", { exact: true }).first().click();
-  await openMetrics();
+  await switchAndOpenMetrics("This Server", "Second");
   await expect.poll(() => bCalls, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
   await expect(family(B_FAMILY)).toHaveCount(1, { timeout: 10_000 });
   aLate.open();
