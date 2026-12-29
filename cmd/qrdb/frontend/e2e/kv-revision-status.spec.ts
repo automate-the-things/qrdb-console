@@ -37,6 +37,27 @@ function historyControls(page: Page) {
   ];
 }
 
+/** Writes one key straight into a database's store. */
+async function seedKey(page: Page, database: string, key: string): Promise<void> {
+  await page.evaluate(
+    async ([db, k]) => {
+      const w = window as unknown as {
+        go: { main: { KVBinding: { Put: (database: string, key: string, value: string) => Promise<void> } } };
+      };
+      await w.go.main.KVBinding.Put(db!, k!, "v1");
+    },
+    [database, key],
+  );
+}
+
+/** Puts the restore sheet's address on the open page and lets it be drawn. */
+async function gotoRestoreAddress(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    window.location.hash = `${window.location.hash.split("?")[0]}?sheet=kv-restore`;
+    await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+  });
+}
+
 test.describe("KV Explorer revision status", () => {
   test.use({
     mockState: {
@@ -67,6 +88,52 @@ test.describe("KV Explorer revision status", () => {
       await expect(control).toBeEnabled();
       await expect(control).not.toHaveAttribute("title");
     }
+  });
+
+  test("an entry of a store without revisions offers no lookup and no restore", async ({ page }) => {
+    await page.goto("/");
+    await seedKey(page, "kv-plain", "alpha");
+    await openDatabase(page, "kv-plain");
+    await expect(page.getByTestId("kv-revisions-unavailable")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    const row = page.getByTestId("kv-table").getByText("alpha", { exact: true });
+    await row.click();
+    const sheet = page.getByTestId("kv-entry-sheet");
+    await expect(sheet.getByLabel("Value at revision")).toBeDisabled();
+    const lookUp = sheet.getByRole("button", { name: "Look up" });
+    await expect(lookUp).toBeDisabled();
+    await expect(lookUp).toHaveAttribute("title", NO_HISTORY);
+    await page.keyboard.press("Escape");
+
+    // A revision being viewed stays across the switch, and its entries offer
+    // "Restore this key".
+    await openDatabase(page, "kv-mvcc");
+    await page.getByLabel("As of revision").fill("1");
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await expect(page.getByText("Viewing historical state as of revision")).toBeVisible();
+    await openDatabase(page, "kv-plain");
+    await expect(page.getByTestId("kv-revisions-unavailable")).toBeVisible();
+    await row.click();
+    const restore = sheet.getByRole("button", { name: "Restore this key" });
+    await expect(restore).toBeDisabled();
+    await expect(restore).toHaveAttribute("title", NO_HISTORY);
+  });
+
+  test("the restore address opens nothing on a store without revisions", async ({ page }) => {
+    await page.goto("/");
+    const sheet = page.getByTestId("kv-restore-sheet");
+    await openDatabase(page, "kv-mvcc");
+    await expect(page.getByTestId("kv-current-revision")).toHaveText(/Current revision:\s*0/, { timeout: LOAD_TIMEOUT });
+    await gotoRestoreAddress(page);
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+
+    await openDatabase(page, "kv-plain");
+    await expect(page.getByTestId("kv-revisions-unavailable")).toBeVisible();
+    await gotoRestoreAddress(page);
+    await expect(sheet).toBeHidden();
+    // The address is dropped, so the next database does not open the sheet.
+    await expect(page).not.toHaveURL(/sheet=/);
   });
 
   test("Back to live works on a store without revisions", async ({ page }) => {
