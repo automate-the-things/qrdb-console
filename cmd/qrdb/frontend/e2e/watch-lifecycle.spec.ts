@@ -17,6 +17,7 @@
 
 import type { Page } from "@playwright/test";
 import { defaultWebMockState, webTest as test, expect } from "./fixtures/web-mode-mock.ts";
+import { test as bindingTest, secondLaunchEmbeddedState } from "./fixtures/wails-mock.ts";
 
 const LOAD_TIMEOUT = 15_000;
 
@@ -221,5 +222,86 @@ test.describe("Watch lifecycle", () => {
     await startWatch(page, "a");
     const chips = page.getByRole("region", { name: "Active watches" });
     await expect(chips.getByText("orders", { exact: true })).toBeVisible();
+  });
+});
+
+/** The ids the binding gave each watched key, and the ids it was told to cancel. */
+interface BindingCalls {
+  started: Record<string, number>;
+  cancelled: unknown[][];
+}
+
+/**
+ * Records the watch calls that reach the binding. Its ids start at 701, far
+ * from the ids the page counts for itself, so one cannot pass for the other.
+ */
+async function recordWatchCalls(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      go: {
+        main: {
+          WatchBinding: {
+            Watch: (database: string, key: string) => Promise<number>;
+            CancelWatch: (...args: unknown[]) => Promise<void>;
+          };
+        };
+      };
+      __watchCalls: BindingCalls;
+    };
+    const calls: BindingCalls = { started: {}, cancelled: [] };
+    w.__watchCalls = calls;
+    let lastId = 700;
+    w.go.main.WatchBinding.Watch = (_database, key) => {
+      calls.started[key] = ++lastId;
+      return Promise.resolve(lastId);
+    };
+    w.go.main.WatchBinding.CancelWatch = (...args) => {
+      calls.cancelled.push(args);
+      return Promise.resolve();
+    };
+  });
+}
+
+function watchCalls(page: Page): Promise<BindingCalls> {
+  return page.evaluate(() => (window as unknown as { __watchCalls: BindingCalls }).__watchCalls);
+}
+
+bindingTest.describe("Watch ids at the binding after the tab was left", () => {
+  bindingTest.use({
+    mockState: {
+      ...secondLaunchEmbeddedState,
+      databases: [{ name: "orders", backend: "pebble", status: "open" }],
+    },
+  });
+
+  bindingTest.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await page.locator("aside").getByText("orders").click();
+    await openTab(page, "Watch");
+    await recordWatchCalls(page);
+    for (const key of ["a", "b", "c"]) {
+      await page.getByPlaceholder("Exact key...").fill(key);
+      await page.getByRole("button", { name: "Start watch" }).click();
+      await expect(chip(page, key)).toHaveCount(1);
+    }
+    expect(await watchCalls(page)).toEqual({ started: { a: 701, b: 702, c: 703 }, cancelled: [] });
+
+    await openTab(page, "Data");
+    await expect(page.getByRole("heading", { name: "Keys", exact: true })).toBeVisible();
+    await openTab(page, "Watch");
+  });
+
+  bindingTest("Cancel sends the id of its own watch", async ({ page }) => {
+    await chip(page, "b").click();
+    await expect(chip(page, "b")).toHaveCount(0);
+    await expect.poll(async () => (await watchCalls(page)).cancelled).toEqual([[702]]);
+    await expect(chip(page, "a")).toHaveCount(1);
+    await expect(chip(page, "c")).toHaveCount(1);
+  });
+
+  bindingTest("Cancel all sends the id of every watch once", async ({ page }) => {
+    await page.getByRole("button", { name: "Cancel all" }).click();
+    await expect(page.getByText(/active watch/)).toHaveCount(0);
+    await expect.poll(async () => (await watchCalls(page)).cancelled).toEqual([[701], [702], [703]]);
   });
 });
