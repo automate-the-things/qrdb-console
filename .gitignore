@@ -6,4 +6,7 @@ node_modules/
 cmd/qrdb/frontend/dist/
 cmd/qrdb/frontend/test-results/
 cmd/qrdb/frontend/playwright-report/
+cmd/qrdb/frontend/playwright-report-desktop/
+cmd/qrdb/frontend/playwright-report-dom/
+cmd/qrdb/frontend/playwright-report-real/
 cmd/qrdb/frontend/blob-report/
