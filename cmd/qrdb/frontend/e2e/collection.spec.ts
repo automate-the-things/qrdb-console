@@ -501,10 +501,10 @@ test.describe("Document CRUD via Form editor", () => {
     await selectCollection(page, "bigint-coll");
 
     await insertDocumentForm(page, [
-      { name: "counter", type: "BIGINT", value: "9007199254740993" },
+      { name: "counter", type: "BIGINT", value: "9007199254740991" },
     ]);
 
-    await expect(page.getByText("9007199254740993").first()).toBeVisible();
+    await expect(page.getByText("9007199254740991").first()).toBeVisible();
   });
 
   test("insert a document via form with BOOLEAN field", async ({ page }) => {

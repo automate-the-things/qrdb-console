@@ -81,11 +81,73 @@ async function serveCollections(page: Page, sizes: Record<string, number>): Prom
   return server;
 }
 
+/**
+ * Records in the page that it has handled an answer whose URL holds urlPart.
+ * The task set once the body is read runs after everything the page does with
+ * that body, its render included: all of that is promise continuations, which
+ * the browser finishes before the next task. Call it before page.goto.
+ */
+async function trackHandled(page: Page, urlPart: string): Promise<() => Promise<boolean>> {
+  await page.addInitScript((part: string) => {
+    const mark = (r: Response): void => {
+      if (r.url.includes(part)) setTimeout(() => (document.documentElement.dataset["answerHandled"] = part), 0);
+    };
+    const { json: readJSON, text: readText } = Response.prototype;
+    Response.prototype.json = function (this: Response): Promise<unknown> {
+      return readJSON.call(this).finally(() => mark(this));
+    };
+    Response.prototype.text = function (this: Response): Promise<string> {
+      return readText.call(this).finally(() => mark(this));
+    };
+  }, urlPart);
+  return () => page.evaluate((part: string) => document.documentElement.dataset["answerHandled"] === part, urlPart);
+}
+
 async function openCollection(page: Page, name: string): Promise<Locator> {
   await page.getByTestId("collection-list").getByRole("button", { name: new RegExp(`^${name} `) }).click();
   const detail = page.getByTestId("collection-detail");
   await expect(detail.getByRole("heading", { name })).toBeVisible();
   return detail;
+}
+
+/**
+ * Records the URL of each JSON answer once the page has handled it. The page
+ * handles an answer in the microtasks that follow the read of its body, so a
+ * task queued by that read runs after them, whether the answer was used or
+ * dropped. Call it before the page is opened.
+ */
+async function recordHandled(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const handled: string[] = [];
+    (window as unknown as { __handled: string[] }).__handled = handled;
+    const read = Response.prototype.json;
+    Response.prototype.json = async function (this: Response): Promise<unknown> {
+      const body: unknown = await read.call(this);
+      setTimeout(() => handled.push(this.url), 0);
+      return body;
+    };
+  });
+}
+
+/** How many answers whose URL contains the text the page has handled. */
+async function handledCount(page: Page, text: string): Promise<number> {
+  return page.evaluate(
+    (part) => (window as unknown as { __handled: string[] }).__handled.filter((url) => url.includes(part)).length,
+    text,
+  );
+}
+
+/** The ids of every listed document, read from each page of the table in turn. */
+async function listedIds(detail: Locator): Promise<string[]> {
+  const boxes = detail.getByRole("checkbox", { name: /^Select [a-z]+-\d+$/ });
+  const next = detail.getByRole("button", { name: "Next page" });
+  const listed: string[] = [];
+  for (;;) {
+    listed.push(...(await boxes.evaluateAll((all) => all.map((b) => (b.getAttribute("aria-label") ?? "").slice(7)))));
+    // A list of one page has no page buttons.
+    if ((await next.count()) === 0 || (await next.isDisabled())) return listed;
+    await next.click();
+  }
 }
 
 test.describe("Collection document paging", () => {
@@ -105,6 +167,43 @@ test.describe("Collection document paging", () => {
     await detail.getByRole("button", { name: "Load more" }).click();
     await expect(detail.getByText("130 documents", { exact: true })).toBeVisible();
     await expect(detail.getByRole("button", { name: "Load more" })).toHaveCount(0);
+  });
+
+  test("Load more skips no document when another client deletes a listed one", async ({ page }) => {
+    const server = await serveCollections(page, { big: 130 });
+    await page.goto("/#/db/orders/collections");
+    const detail = await openCollection(page, "big");
+    await expect(detail.getByText("100 of 130 documents", { exact: true })).toBeVisible();
+
+    const left = ids("big", 130).slice(1);
+    server.documents.set("big", left);
+    await detail.getByRole("button", { name: "Load more" }).click();
+
+    await expect(detail.getByRole("button", { name: "Load more" })).toHaveCount(0);
+    expect(await listedIds(detail)).toEqual(left);
+    expect(server.lists).toEqual(["big:100", "big:200"]);
+  });
+
+  test("a late Load more of the collection left behind adds nothing", async ({ page }) => {
+    await recordHandled(page);
+    const server = await serveCollections(page, { slow: 130, small: 3 });
+    await page.goto("/#/db/orders/collections");
+    const detail = await openCollection(page, "slow");
+    await expect(detail.getByText("100 of 130 documents", { exact: true })).toBeVisible();
+    let release = (): void => {};
+    server.hold = { collection: "slow", released: new Promise<void>((resolve) => (release = resolve)) };
+    await detail.getByRole("button", { name: "Load more" }).click();
+    await openCollection(page, "small");
+    await expect(detail.getByText("3 documents", { exact: true })).toBeVisible();
+
+    // The first page of the slow collection is handled; its longer list is not.
+    expect(await handledCount(page, "/orders/slow/documents")).toBe(1);
+    release();
+    await expect.poll(() => handledCount(page, "/orders/slow/documents")).toBe(2);
+    expect(await listedIds(detail)).toEqual(ids("small", 3));
+    await expect(detail.getByText("3 documents", { exact: true })).toBeVisible();
+    await expect(detail.getByRole("button", { name: "Load more" })).toHaveCount(0);
+    expect(server.lists).toEqual(["slow:100", "slow:200", "small:100"]);
   });
 
   test("another collection starts at the first page again", async ({ page }) => {
@@ -169,15 +268,16 @@ test.describe("Collection document paging", () => {
     const server = await serveCollections(page, { slow: 130, small: 3 });
     let release = (): void => {};
     server.hold = { collection: "slow", released: new Promise<void>((resolve) => (release = resolve)) };
+    const lateHandled = await trackHandled(page, "/orders/slow/documents");
     await page.goto("/#/db/orders/collections");
     const detail = await openCollection(page, "slow");
     await openCollection(page, "small");
     await expect(detail.getByText("3 documents", { exact: true })).toBeVisible();
     await detail.getByRole("checkbox", { name: "Select small-001" }).check();
 
-    const late = page.waitForResponse((r) => r.url().includes("/orders/slow/documents"));
+    expect(await lateHandled()).toBe(false);
     release();
-    await (await late).finished();
+    await expect.poll(lateHandled).toBe(true);
 
     await expect(detail.getByText("1 selected", { exact: true })).toBeVisible();
     await expect(detail.getByText("3 documents", { exact: true })).toBeVisible();

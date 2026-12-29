@@ -97,8 +97,9 @@ export function errorStatus(err: unknown): number {
   if (typeof err === "string") return statusInText(err);
   if (typeof err !== "object" || err === null) return 0;
   const e = err as { statusCode?: unknown; status?: unknown; message?: unknown };
-  if (typeof e.statusCode === "number") return e.statusCode;
-  if (typeof e.status === "number") return e.status;
+  // The SDK leaves the status out, or 0, when no HTTP answer came.
+  const status = [e.statusCode, e.status].find((v) => typeof v === "number" && v !== 0);
+  if (typeof status === "number") return status;
   return typeof e.message === "string" ? statusInText(e.message) : 0;
 }
 

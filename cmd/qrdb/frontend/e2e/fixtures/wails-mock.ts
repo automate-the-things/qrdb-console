@@ -2062,7 +2062,8 @@ let authFactorSetVersion = 0;
                 keys = [];
                 idx.entries.set(fk, keys);
               }
-              if (!keys.includes(docId)) keys.push(docId);
+              const key = `__col:${database}:${collection}#1/${docId}`;
+              if (!keys.includes(key)) keys.push(key);
             }
           }
 
@@ -2094,7 +2095,7 @@ let authFactorSetVersion = 0;
                       keys = [];
                       entries.set(fk, keys);
                     }
-                    keys.push(docId);
+                    keys.push(`__col:${database}:${collection}#1/${docId}`);
                   }
                 }
               }

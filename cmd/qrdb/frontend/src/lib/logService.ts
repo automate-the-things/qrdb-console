@@ -12,22 +12,32 @@
 //    Contact licensing@automatethethings.com for commercial licensing options.
 
 import type { Client } from "@qrdb/sdk";
+import { errorStatus } from "./embeddingService.ts";
+
+/** The text of an error that says the server has no verifiable-log service. */
+const ABSENT_TEXT = /must not be nil|\b501\b|not implemented/i;
 
 /**
  * Reports whether err says the server has no verifiable-log service: a REST
  * 501 Not Implemented, the SDK's NotImplementedError, or the desktop
  * binding's embedded NilServiceError ("embedded: <service> must not be nil").
+ * The text of an error counts only when it carries no status, in a field or in
+ * its own place in the text (see {@link errorStatus}): a 500 that mentions
+ * entry 501 is a failure of a service that is there.
  * Any other failure (a refusal, a network error) leaves the service present,
  * so the view can show it.
  */
 export function isLogServiceAbsent(err: unknown): boolean {
-  if (typeof err === "string") return /must not be nil|\b501\b|not implemented/i.test(err);
-  if (typeof err !== "object" || err === null) return false;
-  const e = err as { name?: unknown; statusCode?: unknown; status?: unknown; message?: unknown };
-  if (e.name === "NotImplementedError" || e.name === "NilServiceError") return true;
-  if (e.statusCode === 501 || e.status === 501) return true;
-  const msg = typeof e.message === "string" ? e.message : "";
-  return /must not be nil|\b501\b|not implemented/i.test(msg);
+  let msg = "";
+  if (typeof err === "string") {
+    msg = err;
+  } else if (typeof err === "object" && err !== null) {
+    const e = err as { name?: unknown; message?: unknown };
+    if (e.name === "NotImplementedError" || e.name === "NilServiceError") return true;
+    if (typeof e.message === "string") msg = e.message;
+  }
+  const status = errorStatus(err);
+  return status !== 0 ? status === 501 : ABSENT_TEXT.test(msg);
 }
 
 /**
