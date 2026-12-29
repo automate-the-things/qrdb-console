@@ -17,7 +17,7 @@
 import { test } from "@playwright/test";
 import assert from "node:assert/strict";
 import type { BackupInfo, VerifyResult } from "@qrdb/sdk";
-import { checkedAnother, refreshEffect, shownVerification } from "./backup-refresh.ts";
+import { checkedAnother, readBackup, refreshEffect, shownVerification } from "./backup-refresh.ts";
 
 const shown: BackupInfo = {
   id: "b-a",
@@ -100,4 +100,62 @@ test("a verification that failed before a checksum was known shows its failure",
   const result: VerifyResult = { ...valid, valid: false, checksumMatch: false, expectedChecksum: "", errors: ["unreadable"] };
   assert.equal(checkedAnother("sum-1", result), false);
   assert.deepEqual(shownVerification({ ...asked, result }, 1, shown), { of: "shown", result });
+});
+
+/** A sheet's read whose answers the test gives by hand, beside a list it can replace. */
+function heldRead(row?: BackupInfo): {
+  list: { reads: number; row: BackupInfo | undefined };
+  answers: ((info: BackupInfo) => void)[];
+  sheet: { open: boolean };
+  read: Promise<BackupInfo | null>;
+} {
+  const answers: ((info: BackupInfo) => void)[] = [];
+  const list = { reads: 0, row };
+  const sheet = { open: true };
+  const get = (): Promise<BackupInfo> => new Promise((resolve) => answers.push(resolve));
+  return { list, answers, sheet, read: readBackup(get, () => list, () => sheet.open) };
+}
+
+/** Lets the code that waits for an answer run. */
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+const rewritten: BackupInfo = { ...shown, checksum: "sum-2" };
+
+for (const [what, row] of [
+  ["another version", rewritten],
+  ["no such backup", undefined],
+] as const) {
+  test(`an answer older than a list that shows ${what} is not used: the backup is read again`, async () => {
+    const { list, answers, read } = heldRead();
+    Object.assign(list, { reads: 1, row });
+    answers[0]?.(shown);
+    await settle();
+    assert.equal(answers.length, 2);
+    answers[1]?.(rewritten);
+    assert.equal(await read, rewritten);
+  });
+}
+
+test("an answer that agrees with a list read meanwhile is used", async () => {
+  const { list, answers, read } = heldRead();
+  Object.assign(list, { reads: 1, row: { ...shown, metadata: {} } });
+  answers[0]?.(shown);
+  assert.equal(await read, shown);
+  assert.equal(answers.length, 1);
+});
+
+test("an answer newer than the list is used", async () => {
+  const { answers, read } = heldRead(shown);
+  answers[0]?.(rewritten);
+  assert.equal(await read, rewritten);
+  assert.equal(answers.length, 1);
+});
+
+test("a sheet that was closed or asked again reads nothing more", async () => {
+  const { list, answers, sheet, read } = heldRead();
+  Object.assign(list, { reads: 1, row: rewritten });
+  sheet.open = false;
+  answers[0]?.(shown);
+  assert.equal(await read, null);
+  assert.equal(answers.length, 1);
 });

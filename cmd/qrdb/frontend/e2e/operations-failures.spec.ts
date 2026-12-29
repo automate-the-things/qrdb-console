@@ -320,6 +320,34 @@ test.describe("Backups page (web/REST transport)", () => {
     await expect(page.getByTestId("backup-verify-result")).toContainText("Checksum verified.", { timeout: LOAD_TIMEOUT });
   });
 
+  test("a first read older than a refreshed list does not fill the sheet", async ({ page }) => {
+    const replaced = { ...backup("b-a"), checksum: "sum-replaced" };
+    const first = gate();
+    let gets = 0;
+    let lists = 0;
+    await page.route("**/v1/backups/list**", (route) => {
+      lists += 1;
+      return json(route, { backups: lists === 1 ? [] : [replaced] });
+    });
+    await page.route("**/v1/backups/b-a", async (route) => {
+      gets += 1;
+      if (gets > 1) return json(route, replaced);
+      await first.opened;
+      return json(route, backup("b-a"));
+    });
+    await openBackups(page);
+    await expect(page.getByText(NO_BACKUPS)).toBeVisible({ timeout: LOAD_TIMEOUT });
+    const asked = page.waitForRequest("**/v1/backups/b-a");
+    await setSheet(page, "backup-b-a");
+    await asked;
+    // The open sheet covers the button, so the click is dispatched to it.
+    await page.getByTestId("backups-refresh").dispatchEvent("click");
+    await expect(page.getByTestId("backups-table-row").filter({ hasText: "b-a" })).toHaveCount(1, { timeout: LOAD_TIMEOUT });
+    first.open();
+    await expect(page.getByTestId("backup-detail")).toContainText("sum-replaced", { timeout: LOAD_TIMEOUT });
+    expect(gets).toBe(2);
+  });
+
   test("a verification of a backup replaced under its id is not told as one of the shown checksum", async ({ page }) => {
     const server: { now: Record<string, unknown> } = { now: backup("b-a") };
     const reread = gate();

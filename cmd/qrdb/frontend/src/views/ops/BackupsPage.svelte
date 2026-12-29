@@ -25,7 +25,7 @@
   import type { Column } from "../../components/ui/index.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
   import { errorText } from "../cluster/cluster-form.ts";
-  import { checkedAnother, refreshEffect, shownVerification } from "./backup-refresh.ts";
+  import { checkedAnother, readBackup, refreshEffect, shownVerification } from "./backup-refresh.ts";
   import type { Verification } from "./backup-refresh.ts";
 
   let { client }: { client: Client } = $props();
@@ -48,6 +48,8 @@
   let confirmDelete = $state(false);
   // Identity of the latest detail lookup; a newer one or closing drops it.
   let detailRequest = 0;
+  // Counts the list reads that succeeded: a detail lookup open meanwhile checks its answer.
+  let listReads = 0;
 
   let destination = $state("");
   let compression = $state("zstd");
@@ -131,6 +133,7 @@
       backups = [...(await client.backups.list()).backups];
       listError = "";
       listed = true;
+      listReads += 1;
       refreshOpenDetail();
     } catch (err: unknown) {
       listError = `The node did not return its backups: ${errorText(err)}. Check the connection, then refresh.`;
@@ -146,8 +149,12 @@
     detailError = "";
     detailLoading = true;
     try {
-      const info = await client.backups.get(id);
-      if (request === detailRequest) detail = info;
+      const info = await readBackup(
+        () => client.backups.get(id),
+        () => ({ reads: listReads, row: backups.find((b) => b.id === id) }),
+        () => request === detailRequest,
+      );
+      if (info !== null) detail = info;
     } catch (err: unknown) {
       if (request === detailRequest) detailError = `The node did not return the backup: ${errorText(err)}.`;
     } finally {
@@ -158,7 +165,8 @@
   /** Brings the open backup's sheet in line with the list that was just read. */
   function refreshOpenDetail(): void {
     const id = detailId;
-    // Nothing shown yet: the sheet's own first read is still on its way.
+    // Nothing shown yet: the sheet's own first read is still on its way, and
+    // compares its answer with this list.
     if (id === null || (detail === null && detailLoading)) return;
     const effect = refreshEffect(detail, backups.find((b) => b.id === id));
     if (effect === "same") return;
