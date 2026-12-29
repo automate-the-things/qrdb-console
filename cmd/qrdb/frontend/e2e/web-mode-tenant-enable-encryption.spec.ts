@@ -244,12 +244,12 @@ test.describe("Web mode - tenant enable encryption wizard", () => {
         await threshold.fill(m);
         await total.fill(n);
         await total.press("Enter");
-        const message = page.getByRole("status").filter({ hasText: says });
+        const message = page.getByRole("alert").filter({ hasText: says });
         await expect(message).toBeVisible();
         // A closed dialog stays in the document, so it is hidden, not absent.
         await expect(confirm).toBeHidden();
         // Several pairs share one message: each has to raise its own.
-        await message.getByRole("button", { name: "Dismiss notification" }).click();
+        await message.getByRole("button", { name: "Dismiss", exact: true }).click();
         await expect(message).toHaveCount(0);
       });
     }
