@@ -22,6 +22,7 @@
     FilterType,
   } from "./types.ts";
   import {
+    boundFromInput,
     dateFilterFromFields,
     fieldsFromDateFilter,
     fieldsFromRangeFilter,
@@ -290,7 +291,8 @@
           type="number"
           class="input input-bordered input-sm w-full"
           placeholder="Min"
-          bind:value={rangeMin}
+          value={rangeMin}
+          oninput={(event) => (rangeMin = boundFromInput(event.currentTarget, rangeMin))}
           onkeydown={handleKeyDown}
         />
         <span class="text-base-content/50">to</span>
@@ -298,7 +300,8 @@
           type="number"
           class="input input-bordered input-sm w-full"
           placeholder="Max"
-          bind:value={rangeMax}
+          value={rangeMax}
+          oninput={(event) => (rangeMax = boundFromInput(event.currentTarget, rangeMax))}
           onkeydown={handleKeyDown}
         />
       </div>
