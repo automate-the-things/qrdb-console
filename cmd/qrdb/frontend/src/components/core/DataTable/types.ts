@@ -228,9 +228,11 @@ export interface CellClickEvent<T> {
 }
 
 /** Payload for selection change events. */
-export interface SelectionChangeEvent {
+export interface SelectionChangeEvent<T = unknown> {
     /** Set of selected row indices (in filtered/sorted data). */
     readonly selectedRows: Set<number>;
+    /** The selected rows themselves, in the order the table shows them. */
+    readonly selectedData: T[];
     /** Whether the selection was cleared. */
     readonly cleared: boolean;
 }
