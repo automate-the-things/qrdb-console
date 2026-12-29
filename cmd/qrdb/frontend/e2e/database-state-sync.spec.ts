@@ -207,21 +207,30 @@ function answer(route: Route, body: unknown): Promise<void> {
 
 /**
  * Two servers, each with a replicated database "orders" that has no SQL
- * protocol. The answer to a scale request says MySQL is on, so a server it
- * does not belong to would show the SQL tab. A
- * change of the first server's "orders" is held until `release`.
+ * protocol; `extra` adds to its record. The first server's answers to a scale
+ * request, to an etcd change and to the read after a seal say MySQL is on, so
+ * a server they do not belong to would show the SQL tab. A change of the
+ * first server's "orders", and the read after a seal, is held until `release`.
  */
-async function serveTwoServers(page: Page, first: string): Promise<{ held: () => number; release: () => void }> {
+async function serveTwoServers(
+  page: Page,
+  first: string,
+  extra: Record<string, unknown> = {},
+): Promise<{ held: () => number; release: () => void }> {
   let release = (): void => {};
   const gate = new Promise<void>((resolve) => (release = resolve));
   let held = 0;
+  let sealed = false;
   const orders = {
     name: "orders",
     backend: "pebble",
     status: "open",
     replicas: 1,
     protocol: { mysql: false, postgresql: false },
+    ...extra,
   };
+  const withMySQL = { ...orders, protocol: { mysql: true, postgresql: false } };
+  await page.route("**/capabilities", (route) => answer(route, { kv: true, mvcc: true, etcd: true }));
   await page.route(
     (url) =>
       (url.origin === first || url.origin === SECOND) &&
@@ -237,10 +246,16 @@ async function serveTwoServers(page: Page, first: string): Promise<{ held: () =>
       if (url.pathname.endsWith("/databases/list")) body = { databases: [orders] };
       if (url.pathname.endsWith("/databases/orders")) body = orders;
       if (url.pathname.endsWith("/databases/orders/protocol"))
-        body = { ...orders, protocol: { mysql: true, postgresql: false } };
+        body = withMySQL;
+      if (url.pathname.endsWith("/databases/orders/etcd")) body = withMySQL;
       const scaling = url.pathname.endsWith("/databases/orders/scale");
-      if (scaling) body = { ...orders, replicas: 3, protocol: { mysql: true, postgresql: false } };
-      if (url.origin === first && (method === "DELETE" || method === "PATCH" || scaling)) {
+      if (scaling) body = { ...withMySQL, replicas: 3 };
+      if (url.pathname.endsWith("/databases/orders/barrier/status"))
+        body = { sealed, strategy: "none", hardware_backed: false, initialized_at: "2026-01-01T00:00:00Z" };
+      const reread = sealed && url.origin === first && url.pathname.endsWith("/databases/orders");
+      if (reread) body = withMySQL;
+      if (url.pathname.endsWith("/databases/orders/seal")) sealed = true;
+      if (url.origin === first && (method === "DELETE" || method === "PATCH" || scaling || reread)) {
         held += 1;
         await gate;
       }
@@ -315,6 +330,47 @@ webTest.describe("A late answer after a switch to another server", () => {
     change.release();
 
     await expect(page.getByText('Database "orders" scaled to 3 replicas')).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByRole("tab", { name: "Data", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "SQL browser" })).toHaveCount(0);
+  });
+
+  webTest("the read after a seal leaves the other server's database of the same name alone", async ({ page, baseURL }) => {
+    const first = new URL(baseURL ?? "http://127.0.0.1:5173").origin;
+    const change = await serveTwoServers(page, first, { barrier: { enabled: true, mode: "none" } });
+    await openApp(page);
+    await openDetail(page, "orders");
+    await page.getByTestId("database-seal-button").click();
+    await page.getByTestId("database-seal-confirm-confirm").click();
+    await expect.poll(change.held).toBe(1);
+    await switchToSecond(page);
+    await openWorkspace(page, "orders");
+    const late = page.waitForResponse((r) => r.url() === `${first}/v1/databases/orders`);
+    change.release();
+    await (await late).finished();
+    // Nothing announces this answer. Two frames: it has been handled and drawn.
+    await page.evaluate(
+      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+    );
+
+    await expect(page.getByRole("tab", { name: "Data", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "SQL browser" })).toHaveCount(0);
+  });
+
+  webTest("an etcd change leaves the other server's database of the same name alone", async ({ page, baseURL }) => {
+    const first = new URL(baseURL ?? "http://127.0.0.1:5173").origin;
+    const change = await serveTwoServers(page, first, { backend: "raft" });
+    await openApp(page);
+    await openDetail(page, "orders");
+    const etcd = page.getByTestId("db-settings-etcd");
+    await etcd.getByTestId("db-settings-etcd-enabled").click();
+    await etcd.getByLabel("Listen address").fill("127.0.0.1:2379");
+    await etcd.getByRole("button", { name: "Save etcd listener" }).click();
+    await expect.poll(change.held).toBe(1);
+    await switchToSecond(page);
+    await openWorkspace(page, "orders");
+    change.release();
+
+    await expect(page.getByText("etcd listener saved.")).toBeVisible({ timeout: LOAD_TIMEOUT });
     await expect(page.getByRole("tab", { name: "Data", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "SQL browser" })).toHaveCount(0);
   });
