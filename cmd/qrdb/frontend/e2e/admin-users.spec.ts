@@ -203,15 +203,16 @@ test.describe("Admin - User Management", () => {
       },
     });
 
-    test("tenant defaults to the first tenant the server lists", async ({
+    test("creates the user in the caller's tenant without asking for one", async ({
       page,
     }) => {
       await navigateToUsers(page);
       await page.getByRole("button", { name: "Create User" }).click();
 
-      const tenantSelect = page.locator("select#user-detail-tenant");
-      await expect(tenantSelect).toBeVisible({ timeout: LOAD_TIMEOUT });
-      await expect(tenantSelect).toHaveValue("system");
+      await expect(page.getByTestId("user-tenant")).toContainText("Your tenant", {
+        timeout: LOAD_TIMEOUT,
+      });
+      await expect(page.locator("#user-detail-tenant")).toHaveCount(0);
 
       await page.getByPlaceholder("Enter username").fill("dana");
       await page.getByRole("button", { name: "Create" }).click();

@@ -12,7 +12,7 @@
   2. Commercial License
      Contact licensing@automatethethings.com for commercial licensing options.
 
-  Groups (#/access/groups): a tenant's groups, sets of users of that tenant
+  Groups (#/access/groups): the caller's tenant's groups, sets of users of that tenant
   that share roles. Create one (?sheet=create-group); a group's detail
   (?sheet=group-<id>) edits its name, description and roles, adds and
   removes members, and deletes it after a confirmation that names it.
@@ -22,26 +22,20 @@
   import { onMount } from "svelte";
   import { Plus, RefreshCw, UsersRound } from "@lucide/svelte";
   import { showToast } from "$stores/toast.svelte.ts";
-  import { identityStore } from "$stores/identity.svelte.ts";
   import {
     Button,
     EmptyState,
-    Field,
-    Select,
     Sheet,
     Skeleton,
     Table,
   } from "../../components/ui/index.ts";
-  import type { Column, Option } from "../../components/ui/index.ts";
+  import type { Column } from "../../components/ui/index.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
   import { errorText } from "../cluster/cluster-form.ts";
   import GroupSheet from "./GroupSheet.svelte";
 
   let { client }: { client: Client } = $props();
 
-  /** Tenant whose groups are listed; empty means the caller's own tenant. */
-  let tenantFilter = $state(identityStore.tenantId || "");
-  let tenants = $state<Option[]>([]);
   let groups = $state<Group[]>([]);
   let listError = $state("");
   let loaded = $state(false);
@@ -53,16 +47,6 @@
   let createOpen = $derived(sheet === "create-group");
   let detailId = $derived(sheet.startsWith("group-") ? sheet.slice("group-".length) : null);
   let detail = $derived(detailId === null ? null : (groups.find((g) => g.id === detailId) ?? null));
-  let filterOptions = $derived<Option[]>([
-    { value: "", label: "Your tenant" },
-    ...tenants,
-    ...(tenantFilter !== "" && !tenants.some((t) => t.value === tenantFilter)
-      ? [{ value: tenantFilter, label: tenantFilter }]
-      : []),
-  ]);
-  let createTenantId = $derived(
-    tenantFilter || identityStore.tenantId || (tenants[0]?.value ?? ""),
-  );
 
   const columns: Column<Group>[] = [
     { id: "name", label: "Name", sortable: true },
@@ -72,25 +56,13 @@
     { id: "id", label: "Group", mono: true },
   ];
 
-  async function loadTenants(): Promise<void> {
-    try {
-      const resp = await client.tenants.list();
-      tenants = (resp.tenants ?? []).map((t) => ({
-        value: t.id,
-        label: t.name ? `${t.name} (${t.id})` : t.id,
-      }));
-    } catch {
-      // A caller without the tenant list still lists its own tenant's groups.
-      tenants = [];
-    }
-  }
-
   async function loadGroups(): Promise<void> {
-    const tid = tenantFilter;
     const request = ++listRequest;
     listBusy = true;
     try {
-      const resp = await client.groups.list(tid !== "" ? { tenantId: tid } : {});
+      // No tenantId: the server lists the caller's own tenant and refuses
+      // any other.
+      const resp = await client.groups.list({});
       if (request !== listRequest) return;
       groups = [...(resp.groups ?? [])];
       listError = "";
@@ -107,29 +79,13 @@
     }
   }
 
-  function selectTenant(tid: string): void {
-    if (tid === tenantFilter) return;
-    tenantFilter = tid;
-    groups = [];
-    // A group of the previous tenant must not stay open under this one.
-    if (detailId !== null) closeSheet();
-    void loadGroups();
-  }
-
-  function created(g: Group): void {
-    // Show the tenant the group was created in, so the new row is in view.
-    tenantFilter = g.tenantId;
+  function created(): void {
     closeSheet();
     void loadGroups();
   }
 
-  async function refresh(): Promise<void> {
-    await loadTenants();
-    await loadGroups();
-  }
-
   onMount(() => {
-    void refresh();
+    void loadGroups();
   });
 </script>
 
@@ -143,7 +99,7 @@
       <Button
         icon={RefreshCw}
         busy={listBusy}
-        onclick={() => void refresh()}
+        onclick={() => void loadGroups()}
         data-testid="groups-refresh">Refresh</Button
       >
       <Button
@@ -154,20 +110,6 @@
       >
     </div>
   </header>
-
-  <div class="md:w-72">
-    <Field label="Tenant" hint="The tenant whose groups are listed.">
-      {#snippet control(c)}
-        <Select
-          {...c}
-          options={filterOptions}
-          value={tenantFilter}
-          onchange={(e) => selectTenant((e.currentTarget as HTMLSelectElement).value)}
-          data-testid="groups-tenant"
-        />
-      {/snippet}
-    </Field>
-  </div>
 
   {#if listError !== ""}
     <p role="alert" class="text-sm" data-testid="groups-error">{listError}</p>
@@ -217,8 +159,6 @@
   <GroupSheet
     {client}
     group={null}
-    {tenants}
-    defaultTenantId={createTenantId}
     onclose={closeSheet}
     oncreated={created}
     onchanged={() => void loadGroups()}
@@ -228,8 +168,6 @@
     <GroupSheet
       {client}
       group={detail}
-      {tenants}
-      defaultTenantId={detail.tenantId}
       onclose={closeSheet}
       oncreated={created}
       onchanged={() => void loadGroups()}
@@ -241,7 +179,7 @@
       <Skeleton lines={4} />
     {:else}
       <p class="text-sm text-lichen" data-testid="group-detail-missing">
-        This group is not among the listed groups. Choose its tenant above, or refresh the list.
+        This group is not among the listed groups. Refresh the list.
       </p>
     {/if}
   </Sheet>

@@ -170,7 +170,6 @@ test("user update, disable/enable and cert bindings round-trip (UI ↔ live daem
   await expect(page.getByRole("heading", { name: "Create User" })).toBeVisible();
   await page.getByPlaceholder("Enter username").fill(USERNAME);
   await page.getByPlaceholder("user@example.com").fill(EMAIL);
-  await page.locator("#user-detail-tenant").selectOption("system");
   await page.getByRole("checkbox", { name: /^user system/ }).check();
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.locator(".toast .alert").last()).toContainText(`User "${USERNAME}" created`, {

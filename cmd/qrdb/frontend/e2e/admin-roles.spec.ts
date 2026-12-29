@@ -222,17 +222,17 @@ test.describe("Admin - Role Management", () => {
       await expect(page.getByText("No roles found.")).toBeVisible();
     });
 
-    test("tenant ID defaults to 'default' in create form", async ({
+    test("create form names the caller's tenant and offers no choice", async ({
       page,
     }) => {
       await navigateToRoles(page);
 
       await page.getByRole("button", { name: "Create Role" }).click();
 
-      // The tenant field is a TenantSelect dropdown preselected to "default".
-      const tenantSelect = page.locator("select#role-detail-tenant");
-      await expect(tenantSelect).toBeVisible({ timeout: LOAD_TIMEOUT });
-      await expect(tenantSelect).toHaveValue("default");
+      await expect(page.getByTestId("role-tenant")).toContainText("Your tenant", {
+        timeout: LOAD_TIMEOUT,
+      });
+      await expect(page.locator("#role-detail-tenant")).toHaveCount(0);
     });
   });
 
@@ -245,15 +245,16 @@ test.describe("Admin - Role Management", () => {
       },
     });
 
-    test("tenant defaults to the first tenant the server lists", async ({
+    test("creates the role in the caller's tenant without asking for one", async ({
       page,
     }) => {
       await navigateToRoles(page);
       await page.getByRole("button", { name: "Create Role" }).click();
 
-      const tenantSelect = page.locator("select#role-detail-tenant");
-      await expect(tenantSelect).toBeVisible({ timeout: LOAD_TIMEOUT });
-      await expect(tenantSelect).toHaveValue("system");
+      await expect(page.getByTestId("role-tenant")).toContainText("Your tenant", {
+        timeout: LOAD_TIMEOUT,
+      });
+      await expect(page.locator("#role-detail-tenant")).toHaveCount(0);
 
       await page.getByPlaceholder("Enter role name").fill("ops");
       await page.getByRole("button", { name: "Create" }).click();

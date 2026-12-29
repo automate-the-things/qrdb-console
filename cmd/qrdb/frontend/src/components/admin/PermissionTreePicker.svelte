@@ -20,10 +20,16 @@
     client,
     selectedPermissions,
     onchange,
+    disabled = false,
   }: {
     client: Client;
     selectedPermissions: string[];
     onchange: (permissions: string[]) => void;
+    /**
+     * Shows the selection without letting it change, permissions the catalog
+     * does not list included; the filter still works.
+     */
+    disabled?: boolean;
   } = $props();
 
   // ---------------------------------------------------------------------------
@@ -44,9 +50,21 @@
   let loading: boolean = $state(true);
   let searchQuery: string = $state("");
 
+  /** Name of the group and category of the permissions outside the catalog. */
+  const UNLISTED = "Other permissions";
+
+  /** The selected permissions, such as `*`, that no catalog category lists. */
+  let unlisted = $derived.by<string[]>(() => {
+    const catalog = new Set(categories.flatMap((c) => c.permissions));
+    return [...new Set(selectedPermissions)].filter((p) => !catalog.has(p));
+  });
+
   let groupMap = $derived<Map<string, PermissionCategory[]>>(
     (() => {
       const map = new Map<string, PermissionCategory[]>();
+      if (disabled && unlisted.length > 0) {
+        map.set(UNLISTED, [{ name: UNLISTED, group: UNLISTED, permissions: unlisted }]);
+      }
       for (const cat of categories) {
         const existing = map.get(cat.group);
         if (existing !== undefined) {
@@ -61,8 +79,8 @@
 
   let filteredGroupMap = $derived<Map<string, PermissionCategory[]>>(
     (() => {
-      if (searchQuery.trim() === "") return groupMap;
-      const query = searchQuery.toLowerCase();
+      const query = searchQuery.trim().toLowerCase();
+      if (query === "") return groupMap;
       const filtered = new Map<string, PermissionCategory[]>();
       for (const [group, cats] of groupMap) {
         const matchingCats = cats
@@ -208,7 +226,7 @@
       type="button"
       class="btn btn-ghost btn-sm"
       onclick={selectAll}
-      disabled={loading || categories.length === 0}
+      disabled={disabled || loading || categories.length === 0}
       title="Select every permission"
     >
       Select all
@@ -217,7 +235,7 @@
       type="button"
       class="btn btn-ghost btn-sm"
       onclick={clearAll}
-      disabled={loading || selectedPermissions.length === 0}
+      disabled={disabled || loading || selectedPermissions.length === 0}
       title="Clear all selections"
     >
       Clear
@@ -234,7 +252,7 @@
   {:else if filteredGroupNames.length === 0}
     <div class="bg-base-200 rounded-lg py-8 text-center">
       <p class="text-base-content/60 text-sm">
-        {categories.length === 0
+        {groupMap.size === 0
           ? "No permissions available."
           : "No permissions match the filter."}
       </p>
@@ -274,6 +292,7 @@
               class="checkbox checkbox-sm checkbox-primary"
               checked={groupSelected}
               indeterminate={groupIndeterminate}
+              {disabled}
               onclick={(e: MouseEvent) => e.stopPropagation()}
               onchange={() => toggleGroup(groupCats)}
               aria-label="Toggle all permissions in {groupName}"
@@ -290,7 +309,10 @@
               {@const catIndeterminate = isCategoryPartiallySelected(cat)}
               {@const catHit = cat.permissions.filter((p) => isSelected(p)).length}
 
-              <details class="group/cat border-base-300 border-b last:border-b-0">
+              <details
+                class="group/cat border-base-300 border-b last:border-b-0"
+                open={cat.group === UNLISTED}
+              >
                       <summary
                   class="hover:bg-base-300/40 flex cursor-pointer select-none list-none items-center gap-3 px-4 py-2"
                 >
@@ -311,6 +333,7 @@
                     class="checkbox checkbox-xs checkbox-secondary"
                     checked={catSelected}
                     indeterminate={catIndeterminate}
+                    {disabled}
                     onclick={(e: MouseEvent) => {
                       e.stopPropagation();
                       e.preventDefault();
@@ -334,6 +357,7 @@
                           type="checkbox"
                           class="checkbox checkbox-xs"
                           checked={isSelected(perm)}
+                          {disabled}
                           onchange={() => togglePermission(perm)}
                         />
                         <span class="font-mono text-xs break-all">{perm}</span>
