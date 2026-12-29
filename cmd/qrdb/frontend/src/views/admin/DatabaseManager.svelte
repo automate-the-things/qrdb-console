@@ -47,16 +47,23 @@
     { id: "status", label: "Status", sortable: true, value: (d) => d.status },
   ];
 
+  /** Bumped on every list read: only the latest one's outcome is applied. */
+  let listRead = 0;
+
   async function fetchDatabases(): Promise<void> {
+    const read = ++listRead;
     loading = true;
     try {
-      databases = [...(await client.database.list())];
+      const list = await client.database.list();
+      if (read !== listRead) return;
+      databases = [...list];
       loadFailed = false;
     } catch (err: unknown) {
+      if (read !== listRead) return;
       loadFailed = true;
       showToast("error", err instanceof Error ? err.message : "Failed to fetch databases");
     } finally {
-      loading = false;
+      if (read === listRead) loading = false;
     }
   }
 
