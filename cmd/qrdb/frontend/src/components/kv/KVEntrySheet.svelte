@@ -30,6 +30,7 @@
     metaPending,
     asOfRevision,
     readConsistency,
+    noHistoryReason,
     onclose,
     onedit,
     ondelete,
@@ -47,6 +48,8 @@
     asOfRevision: number | null;
     /** The level Re-read reads the live key at (kv.get); a revision lookup is MVCC and takes none. */
     readConsistency: KVReadConsistency;
+    /** Why the store has no revisions to look up or restore; undefined when it has. */
+    noHistoryReason: string | undefined;
     onclose: () => void;
     onedit: () => void;
     ondelete: () => void;
@@ -159,11 +162,11 @@
         <div class="flex-1">
           <Field label="Value at revision">
             {#snippet control(a)}
-              <TextInput {...a} type="number" min="1" mono placeholder="revision" bind:value={atRevisionInput} />
+              <TextInput {...a} type="number" min="1" mono placeholder="revision" disabled={noHistoryReason !== undefined} bind:value={atRevisionInput} />
             {/snippet}
           </Field>
         </div>
-        <Button type="submit" busy={atRevisionBusy}>Look up</Button>
+        <Button type="submit" busy={atRevisionBusy} disabled={noHistoryReason !== undefined} title={noHistoryReason}>Look up</Button>
       </form>
       {#if atRevisionResult}
         <pre
@@ -177,7 +180,7 @@
   {/if}
   {#snippet footer()}
     {#if historical}
-      <Button variant="primary" icon={History} onclick={onrestore}>Restore this key</Button>
+      <Button variant="primary" icon={History} disabled={noHistoryReason !== undefined} title={noHistoryReason} onclick={onrestore}>Restore this key</Button>
     {:else}
       <Button
         icon={Pencil}

@@ -53,7 +53,7 @@
     Toggle,
   } from "../../components/ui/index.ts";
   import type { Column } from "../../components/ui/index.ts";
-  import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
+  import { closeSheet, closeSheetReplace, openSheet, routerStore } from "../../lib/router/index.ts";
   import { showToast } from "../../stores/toast.svelte.ts";
   import { withRetry } from "../../lib/retry.ts";
   import { rangeBoundsForPrefix } from "../../lib/kvRange.ts";
@@ -197,7 +197,7 @@
   let asOfRevision: number | null = $state(null);
 
   // Restore sheet (?sheet=kv-restore) and the keys it opens scoped to.
-  const showRestoreModal = $derived(routerStore.sheet === RESTORE_SHEET);
+  const showRestoreModal = $derived(routerStore.sheet === RESTORE_SHEET && !revisionsUnsupported);
   let restoreKeys: string[] = $state([]);
 
   // Rows ticked for a bulk delete, by key, and the generation they were
@@ -860,6 +860,12 @@
     openRestoreModal([selectedEntry.key]);
   }
 
+  // The restore sheet's address leads nowhere on a store without revisions; it
+  // is dropped, or the sheet would open by itself in the next database.
+  $effect(() => {
+    if (routerStore.sheet === RESTORE_SHEET && revisionsUnsupported) closeSheetReplace();
+  });
+
   // The sheet in the URL drives the open entry: closing its sheet (Escape,
   // Back) closes the entry, and a deep link to a key opens it.
   $effect(() => {
@@ -1130,6 +1136,7 @@
   metaPending={entryMetaPending}
   {asOfRevision}
   {readConsistency}
+  noHistoryReason={revisionControlTitle}
   onclose={closeEntry}
   onedit={() => selectedEntry !== null && openEditPanel(selectedEntry)}
   ondelete={() => selectedEntry !== null && requestDeleteEntry(selectedEntry.key)}
