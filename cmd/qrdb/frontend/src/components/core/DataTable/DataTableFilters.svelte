@@ -21,6 +21,14 @@
     TextFilterOperator,
     FilterType,
   } from "./types.ts";
+  import {
+    dateFilterFromFields,
+    fieldsFromDateFilter,
+    fieldsFromRangeFilter,
+    isOpenBound,
+    rangeFilterFromFields,
+    type BoundField,
+  } from "./filter-bounds.ts";
 
   // ---------------------------------------------------------------------------
   // Props
@@ -52,8 +60,8 @@
 
   let textValue = $state("");
   let selectValue = $state("");
-  let rangeMin = $state("");
-  let rangeMax = $state("");
+  let rangeMin = $state<BoundField>("");
+  let rangeMax = $state<BoundField>("");
   let dateFrom = $state("");
   let dateTo = $state("");
   let textOperator = $state<TextFilterOperator>("contains");
@@ -81,7 +89,7 @@
       case "select":
         return selectValue !== "";
       case "range":
-        return rangeMin !== "" || rangeMax !== "";
+        return !isOpenBound(rangeMin) || !isOpenBound(rangeMax);
       case "date":
         return dateFrom !== "" || dateTo !== "";
       default:
@@ -111,28 +119,17 @@
           typeof value[0] === "number" &&
           typeof value[1] === "number"
         ) {
-          rangeMin = String(value[0]);
-          rangeMax = String(value[1]);
+          [rangeMin, rangeMax] = fieldsFromRangeFilter([value[0], value[1]]);
         } else if (
           filterType === "date" &&
           value[0] instanceof Date &&
           value[1] instanceof Date
         ) {
-          dateFrom = formatDateForInput(value[0]);
-          dateTo = formatDateForInput(value[1]);
+          [dateFrom, dateTo] = fieldsFromDateFilter([value[0], value[1]]);
         }
       }
     }
   });
-
-  // ---------------------------------------------------------------------------
-  // Helpers
-  // ---------------------------------------------------------------------------
-
-  /** Formats a Date for datetime-local input. */
-  function formatDateForInput(date: Date): string {
-    return date.toISOString().slice(0, 16);
-  }
 
   // ---------------------------------------------------------------------------
   // Handlers
@@ -140,7 +137,7 @@
 
   /** Applies the current filter. */
   function applyFilter(): void {
-    let value: FilterValue;
+    let value: FilterValue | undefined;
     let operator: FilterOperator | undefined;
 
     switch (filterType) {
@@ -154,23 +151,24 @@
         break;
 
       case "range": {
-        const min = rangeMin !== "" ? parseFloat(rangeMin) : -Infinity;
-        const max = rangeMax !== "" ? parseFloat(rangeMax) : Infinity;
-        value = [min, max];
+        value = rangeFilterFromFields(rangeMin, rangeMax);
         operator = "between";
         break;
       }
 
       case "date": {
-        const from = dateFrom !== "" ? new Date(dateFrom) : new Date(0);
-        const to = dateTo !== "" ? new Date(dateTo) : new Date(8640000000000000);
-        value = [from, to];
+        value = dateFilterFromFields(dateFrom, dateTo);
         operator = "between";
         break;
       }
 
       default:
         return;
+    }
+
+    if (value === undefined) {
+      clearFilter();
+      return;
     }
 
     onfilter?.(column.id, value, operator);
