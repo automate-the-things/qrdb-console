@@ -25,7 +25,7 @@
   import type { Tone } from "../../components/ui/index.ts";
   import { showToast } from "$stores/toast.svelte.ts";
   import { connManagerStore } from "$stores/connection-manager.svelte.ts";
-  import { listBelongsTo, removeDatabase, updateDatabase } from "$stores/database.svelte.ts";
+  import { listBelongsTo, removeDatabase, setReplicas, updateDatabase } from "$stores/database.svelte.ts";
   import { fetchSqlCapabilities, protocolAbsence, SQL_UNREPORTED } from "../../lib/sqlCapabilities.ts";
   import DatabaseHoldersPanel from "../../components/DatabaseHoldersPanel.svelte";
   import DatabaseSettingsForms from "../../components/database/DatabaseSettingsForms.svelte";
@@ -141,8 +141,10 @@
     const profileId = connManagerStore.activeProfileId;
     try {
       const next = await client.database.scale(db.name, n);
-      db = next;
-      if (listBelongsTo(profileId)) updateDatabase(next);
+      const replicas = next.replicas ?? n;
+      // The answer's other fields can be older than a change made meanwhile.
+      if (db !== null) db = { ...db, replicas };
+      if (listBelongsTo(profileId)) setReplicas(next.name, replicas);
       showToast("success", `Database "${next.name}" scaled to ${String(n)} replicas`);
     } catch (err: unknown) {
       showToast("error", errMessage(err, "Failed to scale database"));

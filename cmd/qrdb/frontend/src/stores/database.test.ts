@@ -16,9 +16,16 @@ import type { DatabaseInfo } from "@qrdb/sdk";
 
 // The store is plain state: in Node, the rune hands its value back.
 Object.assign(globalThis, { $state: <T>(value: T): T => value });
-const { clearDatabases, databaseStore, keepDatabases, removeDatabase, selectDatabase, setDatabases } = await import(
-  "./database.svelte.ts"
-);
+const {
+  clearDatabases,
+  databaseStore,
+  keepDatabases,
+  removeDatabase,
+  selectDatabase,
+  setDatabases,
+  setReplicas,
+  updateDatabase,
+} = await import("./database.svelte.ts");
 
 test.describe.configure({ mode: "default" });
 
@@ -48,6 +55,18 @@ test("a database dropped on the active server leaves its list, its kept list and
   expect(names(databaseStore.kept.get("second"))).toEqual(["stock"]);
   expect(names(databaseStore.kept.get("first"))).toEqual(["orders", "stock"]);
   expect(databaseStore.selectedDatabase).toBeNull();
+});
+
+test("a scale answer changes the replicas and keeps a protocol enabled meanwhile", () => {
+  const scaled: DatabaseInfo = { ...orders, replicas: 1, protocol: { mysql: false, postgresql: false } };
+  setDatabases([scaled, stock], "second");
+  selectDatabase(scaled);
+  // MySQL is enabled while the scale request is pending.
+  updateDatabase({ ...scaled, protocol: { mysql: true, postgresql: false } });
+  setReplicas("orders", 3);
+  const expected = { ...scaled, replicas: 3, protocol: { mysql: true, postgresql: false } };
+  expect(databaseStore.databases).toEqual([expected, stock]);
+  expect(databaseStore.selectedDatabase).toEqual(expected);
 });
 
 test("a kept list outlives the active list", () => {

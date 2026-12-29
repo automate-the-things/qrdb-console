@@ -133,6 +133,18 @@ export function updateDatabase(database: DatabaseInfo): void {
 }
 
 /**
+ * Takes over the answer to a scale change: only the replication factor. Every
+ * other field keeps what a change made during the request has set.
+ *
+ * @param name     - The scaled database.
+ * @param replicas - Its new replication factor.
+ */
+export function setReplicas(name: string, replicas: number): void {
+    const current = databaseStore.databases.find((d) => d.name === name);
+    if (current !== undefined) updateDatabase({ ...current, replicas });
+}
+
+/**
  * Removes a dropped database from what is kept of its server and, while the
  * list is that server's, from the list and the selection.
  *
