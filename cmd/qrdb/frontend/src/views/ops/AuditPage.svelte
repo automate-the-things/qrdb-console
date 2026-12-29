@@ -44,6 +44,8 @@
   let nextCursor = $state("");
   /** Set when the audit API is not available on the active connection. */
   let unavailable = $state(false);
+  /** Why the last query for the list failed; empty once one succeeds. */
+  let loadError = $state("");
 
   let filterTenant = $state("");
   let filterActor = $state("");
@@ -101,7 +103,7 @@
   const dateInput =
     "h-8 w-full min-w-0 rounded-sm border border-outline bg-basalt px-3 text-sm text-bone hover:border-lichen focus-visible:border-verdigris";
 
-  function buildFilter(cursor = ""): AuditFilter {
+  function buildFilter(): AuditFilter {
     const f: AuditFilter = { limit: AUDIT_PAGE_SIZE };
     if (filterTenant.trim() !== "") f.tenantId = filterTenant.trim();
     if (filterActor.trim() !== "") f.actor = filterActor.trim();
@@ -110,7 +112,6 @@
     if (filterOutcome !== "") f.outcome = filterOutcome;
     if (filterFrom !== "") f.from = new Date(filterFrom).toISOString();
     if (filterTo !== "") f.to = new Date(filterTo).toISOString();
-    if (cursor !== "") f.cursor = cursor;
     return f;
   }
 
@@ -128,6 +129,9 @@
    */
   let requestGen = 0;
 
+  /** The filter the listed events were asked with: their cursor belongs to it. */
+  let listedFilter: AuditFilter = {};
+
   /** Replaces the loaded events and their keyed rows in one step. */
   function setEvents(next: WireAuditEvent[]): void {
     events = next;
@@ -137,10 +141,15 @@
   async function fetchEvents(): Promise<void> {
     const gen = ++requestGen;
     loading = true;
-    unavailable = false;
+    // The last outcome stays on the page until this query has its own: clearing
+    // it here would show an empty list while the retry is in flight.
     try {
-      const page = await client.audit.query(buildFilter());
+      const filter = buildFilter();
+      const page = await client.audit.query(filter);
       if (!isCurrentRequest(gen, requestGen)) return;
+      unavailable = false;
+      loadError = "";
+      listedFilter = filter;
       setEvents([...page.events]);
       total = page.total;
       nextCursor = page.next ?? "";
@@ -150,8 +159,10 @@
       setEvents([]);
       total = 0;
       nextCursor = "";
-      if (isUnavailable(err)) unavailable = true;
-      else showToast("error", `${errorText(err)}.`);
+      unavailable = isUnavailable(err);
+      loadError = unavailable
+        ? ""
+        : `The node did not return its audit events: ${errorText(err)}. Check the connection, then refresh.`;
     } finally {
       if (isCurrentRequest(gen, requestGen)) loading = false;
     }
@@ -164,7 +175,7 @@
     const gen = ++requestGen;
     loading = true;
     try {
-      const page = await client.audit.query(buildFilter(nextCursor));
+      const page = await client.audit.query({ ...listedFilter, cursor: nextCursor });
       if (!isCurrentRequest(gen, requestGen)) return;
       // A cursor page's total counts the events from the cursor onward
       // (-1 means the server does not know it).
@@ -316,6 +327,8 @@
       The audit log API is not available on this connection. Configure an audit logger on the server, and give the user
       the <code class="font-mono">audit:query</code> permission.
     </p>
+  {:else if loadError !== ""}
+    <p role="alert" class="text-sm" data-testid="audit-error">{loadError}</p>
   {:else}
     <Table
       {columns}
@@ -327,7 +340,7 @@
       onrowclick={(r) => openSheet(`audit-${r.key}`)}
       data-testid="audit-table"
     >
-      {#snippet empty()}No audit events match these filters.{/snippet}
+      {#snippet empty()}{okRows === null ? "Loading the audit events…" : "No audit events match these filters."}{/snippet}
     </Table>
     <div class="flex flex-wrap items-center justify-between gap-3">
       {#if total >= 0 && events.length > 0}
