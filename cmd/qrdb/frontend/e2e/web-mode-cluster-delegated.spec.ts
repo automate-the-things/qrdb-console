@@ -361,13 +361,24 @@ test.describe("Web mode - a late cluster answer while the page is in use", () =>
 
   test("leaves the saved entry alone once another tab gave it another address", async ({ page }) => {
     const release = await openWithPeersHeld(page);
-    await editSavedProfiles(page, { remove: "self", add: savedProfile("self", "https://moved.test:9443") });
+    const moved = savedProfile("self", "https://moved.test:9443");
+    await editSavedProfiles(page, { remove: "self", add: moved });
 
     release();
     // This page still talks to the server that answered, and shows its cluster.
     await expect(page.locator("aside").getByRole("group", { name: "Cluster", exact: true })).toBeVisible({
       timeout: LOAD_TIMEOUT,
     });
-    expect(await recordedMode(page)).toEqual({ mode: undefined, nodes: undefined });
+    // The page records an answer in the same task that shows it, so a write for
+    // the moved entry would be in place by now. The first answer's record stays,
+    // for the address that gave it, and the entry is as the other tab saved it.
+    const stored = await page.evaluate(() => ({
+      record: JSON.parse(localStorage.getItem("qrdb:server-mode:v1:self") ?? "null") as unknown,
+      profiles: JSON.parse(localStorage.getItem("qrdb:profiles:v1") ?? "null") as unknown,
+    }));
+    expect(stored).toEqual({
+      record: { address: new URL(page.url()).origin, serverMode: "standalone", clusterNodeCount: 0 },
+      profiles: [moved],
+    });
   });
 });
