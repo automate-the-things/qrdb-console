@@ -30,6 +30,12 @@ export interface DocumentsSource extends CollectionPlace {
 /** Stands for the connection mark once the page shows something else; no mark is negative. */
 const ELSEWHERE = -1;
 
+/** The connection mark while the page still shows the source's collection, else ELSEWHERE. */
+function markAt(source: CollectionPlace, shown: () => CollectionPlace | null, mark: () => number): number {
+  const now = shown();
+  return now?.database === source.database && now.collection === source.collection ? mark() : ELSEWHERE;
+}
+
 /**
  * Deletes documents where they were listed. Once the connection, the database
  * or the collection is another one, nothing more is sent.
@@ -47,13 +53,38 @@ export function deleteDocuments(
   shown: () => CollectionPlace | null,
   mark: () => number,
 ): Promise<BatchAnswer<string>> {
-  const markHere = (): number => {
-    const now = shown();
-    return now?.database === source.database && now.collection === source.collection ? mark() : ELSEWHERE;
-  };
-  return sendOnConnection(ids, source.loadedOn, markHere, (id) =>
-    collections.deleteDocument(source.database, source.collection, id),
+  return sendOnConnection(
+    ids,
+    source.loadedOn,
+    () => markAt(source, shown, mark),
+    (id) => collections.deleteDocument(source.database, source.collection, id),
   );
+}
+
+/** What became of one confirmed delete the server did not refuse. */
+export interface DeleteAnswer {
+  /** Whether the delete was sent. */
+  readonly sent: boolean;
+  /** Whether the page no longer shows what the document was loaded from. */
+  readonly connectionChanged: boolean;
+}
+
+/**
+ * Deletes one document where it was loaded, or sends nothing once the
+ * connection, the database or the collection is another one. Rejects with the
+ * server's own error.
+ */
+export async function deleteDocument(
+  collections: Pick<CollectionClient, "deleteDocument">,
+  id: string,
+  source: DocumentsSource,
+  shown: () => CollectionPlace | null,
+  mark: () => number,
+): Promise<DeleteAnswer> {
+  const changed = (): boolean => markAt(source, shown, mark) !== source.loadedOn;
+  if (changed()) return { sent: false, connectionChanged: true };
+  await collections.deleteDocument(source.database, source.collection, id);
+  return { sent: true, connectionChanged: changed() };
 }
 
 /** What the page says about a finished bulk delete. */
