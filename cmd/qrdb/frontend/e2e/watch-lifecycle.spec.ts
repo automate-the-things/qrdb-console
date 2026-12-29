@@ -299,6 +299,27 @@ bindingTest.describe("Watch ids at the binding after the tab was left", () => {
     await expect(chip(page, "c")).toHaveCount(1);
   });
 
+  bindingTest("a watch whose cancellation fails stays with its error until it is cancelled", async ({ page }) => {
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        go: { main: { WatchBinding: { CancelWatch: (id: number) => Promise<void> } } };
+      };
+      const binding = w.go.main.WatchBinding;
+      const confirm = binding.CancelWatch;
+      binding.CancelWatch = (id) => {
+        binding.CancelWatch = confirm;
+        return Promise.reject(`cancel of ${id}: connection lost`);
+      };
+    });
+    await chip(page, "b").click();
+    await expect(page.getByTestId("watch-cancel-error")).toHaveText("Not cancelled: cancel of 702: connection lost");
+    await expect(chip(page, "b")).toHaveCount(1);
+
+    await page.getByRole("button", { name: "Cancel all" }).click();
+    await expect(page.getByText(/active watch/)).toHaveCount(0);
+    await expect.poll(async () => (await watchCalls(page)).cancelled).toEqual([[701], [702], [703]]);
+  });
+
   bindingTest("Cancel all sends the id of every watch once", async ({ page }) => {
     await page.getByRole("button", { name: "Cancel all" }).click();
     await expect(page.getByText(/active watch/)).toHaveCount(0);
