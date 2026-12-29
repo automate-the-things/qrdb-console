@@ -153,6 +153,7 @@
             <span class="font-mono text-bone">{truncateKey(w.key)}</span>
             {#if w.isPrefix}<span class="text-lichen">prefix</span>{/if}
             <span class="text-lichen">{w.database}</span>
+            {#if w.error}<span class="text-error" data-testid="watch-cancel-error">Not cancelled: {w.error}</span>{/if}
             <IconButton icon={X} size="sm" label="Cancel watch {w.key}" onclick={() => void cancelWatch(w.id).catch(showFailure)} />
           </li>
         {/each}

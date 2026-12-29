@@ -38,6 +38,8 @@ export interface ActiveWatch {
     readonly key: string;
     /** Whether this watch matches keys by prefix. */
     readonly isPrefix: boolean;
+    /** Why the last cancellation failed; the watch can be cancelled again. */
+    readonly error?: string | undefined;
 }
 
 /** A buffered watch event for UI display. */
@@ -85,6 +87,9 @@ export const watchStore: WatchState = $state({
  */
 const handles = new Map<number, WatchHandle>();
 
+/** The cancellations the user asked for that have no answer yet, by local id. */
+const cancelling = new Map<number, Promise<void>>();
+
 let lastWatchId = 0;
 
 /**
@@ -93,7 +98,7 @@ let lastWatchId = 0;
  * @param handle - The handle the SDK returned for the watch.
  * @param watch  - What the watch reads.
  */
-export function addWatch(handle: WatchHandle, watch: Omit<ActiveWatch, "id">): number {
+export function addWatch(handle: WatchHandle, watch: Omit<ActiveWatch, "id" | "error">): number {
     const id = ++lastWatchId;
     handles.set(id, handle);
     watchStore.watches = [...watchStore.watches, { id, ...watch }];
@@ -108,14 +113,48 @@ function takeWatch(id: number): WatchHandle | undefined {
     return handle;
 }
 
+/** Sets or clears the error a listed watch shows. */
+function setWatchError(id: number, error: string | undefined): void {
+    watchStore.watches = watchStore.watches.map((w) => (w.id === id ? { ...w, error } : w));
+}
+
+/** Whether a refused cancellation says that the watch no longer exists. */
+function saysEnded(reason: string): boolean {
+    return /\bwatch\b.*\b(not found|cancell?ed)\b/i.test(reason);
+}
+
+async function sendCancel(id: number, handle: WatchHandle): Promise<void> {
+    setWatchError(id, undefined);
+    try {
+        await handle.cancel();
+    } catch (err: unknown) {
+        // Wails errors arrive as strings, not Error instances.
+        const reason = err instanceof Error ? err.message : String(err);
+        if (handles.has(id) && !saysEnded(reason)) {
+            setWatchError(id, reason);
+            throw err;
+        }
+    } finally {
+        cancelling.delete(id);
+    }
+    takeWatch(id);
+}
+
 /**
- * Cancels an active watch for the user. Rejects when the server could not be
- * told; the watch is no longer listed either way.
+ * Cancels an active watch for the user. The watch leaves the list when the
+ * server confirms or says that it has ended. Any other refusal rejects: the
+ * watch stays listed with the error and can be cancelled again.
  *
  * @param id - Local id of the watch.
  */
-export async function cancelWatch(id: number): Promise<void> {
-    await takeWatch(id)?.cancel();
+export function cancelWatch(id: number): Promise<void> {
+    const handle = handles.get(id);
+    if (handle === undefined) return Promise.resolve();
+    const pending = cancelling.get(id);
+    if (pending !== undefined) return pending;
+    const sent = sendCancel(id, handle);
+    cancelling.set(id, sent);
+    return sent;
 }
 
 /** Cancels every active watch; rejects with the first failure. */
@@ -125,13 +164,15 @@ export async function cancelAllWatches(): Promise<void> {
 
 /**
  * Drops a watch the server ended. Returns false when it was no longer active:
- * the user cancelled it, or its end was already handled.
+ * the user cancelled it or is cancelling it, or its end was already handled.
  *
  * @param id - Local id of the watch.
  */
 export function endWatch(id: number): boolean {
     const handle = takeWatch(id);
     if (handle === undefined) return false;
+    // The user's own cancellation is under way: its end is no news.
+    if (cancelling.has(id)) return false;
     // Only unsubscribes: the server's side is gone, so a refusal says nothing.
     handle.cancel().catch(() => undefined);
     return true;
