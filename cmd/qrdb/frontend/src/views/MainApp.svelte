@@ -28,7 +28,7 @@
   import type { Client, SealStatus, DatabaseInfo } from "@qrdb/sdk";
   import { isDesktop } from "@qrdb/sdk";
   import { showToast } from "../stores/toast.svelte.ts";
-  import { clearDatabases, databaseStore, setDatabases, setLoading } from "../stores/database.svelte.ts";
+  import { clearDatabases, databaseStore, keepDatabases, setDatabases, setLoading } from "../stores/database.svelte.ts";
   import { dbWizardStore, resetDatabaseWizard } from "../stores/database-wizard.svelte.ts";
   import { sealStore, updateSealStatus } from "../stores/seal.svelte.ts";
   import { withRetry } from "../lib/retry.ts";
@@ -197,14 +197,6 @@
       )?.type === 'external',
   );
   let showAddServerModal: boolean = $state(false);
-
-  /**
-   * Per-server database lists keyed by profile ID.
-   * The active server's databases are in databaseStore; others live here so
-   * expanding a second server shows its databases without clobbering the
-   * active server's list.
-   */
-  let perServerDatabases: Map<string, readonly DatabaseInfo[]> = $state(new Map());
 
   // ---------------------------------------------------------------------------
   // Shell: rail drawer, command palette and the seal sheet
@@ -447,7 +439,7 @@
       const databases = list as DatabaseInfo[];
       setDatabases(databases, profileId);
       if (profileId !== '') {
-        perServerDatabases = new Map(perServerDatabases).set(profileId, databases);
+        keepDatabases(profileId, databases);
       }
     } catch (err: unknown) {
       if (stale()) return;
@@ -529,7 +521,7 @@
   <div class="flex flex-1 overflow-hidden">
 
     <Rail
-      {perServerDatabases}
+      perServerDatabases={databaseStore.kept}
       onconnect={handleConnect}
       ondisconnect={handleDisconnect}
       onactivate={handleActivate}

@@ -35,6 +35,11 @@ export interface DatabaseState {
      * workspace mounts only once the list belongs to the active profile.
      */
     profileId: string;
+    /**
+     * The last list read from each server, by connection profile. The
+     * navigation shows it while the server is not the active one.
+     */
+    kept: ReadonlyMap<string, readonly DatabaseInfo[]>;
     /** Currently selected database, or null if none. */
     selectedDatabase: DatabaseInfo | null;
     /** Whether the database list is being loaded. */
@@ -49,6 +54,7 @@ export interface DatabaseState {
 export const databaseStore: DatabaseState = $state({
     databases: [] as DatabaseInfo[],
     profileId: '',
+    kept: new Map<string, readonly DatabaseInfo[]>(),
     selectedDatabase: null,
     loading: false,
 });
@@ -65,6 +71,16 @@ export const databaseStore: DatabaseState = $state({
 export function setDatabases(databases: DatabaseInfo[], profileId: string): void {
     databaseStore.databases = databases;
     databaseStore.profileId = profileId;
+}
+
+/**
+ * Keeps the list a server answered with for the time it is not the active one.
+ *
+ * @param profileId - The connection profile of the server.
+ * @param databases - The full list of databases from the server.
+ */
+export function keepDatabases(profileId: string, databases: readonly DatabaseInfo[]): void {
+    databaseStore.kept = new Map(databaseStore.kept).set(profileId, databases);
 }
 
 /**
@@ -117,12 +133,18 @@ export function updateDatabase(database: DatabaseInfo): void {
 }
 
 /**
- * Removes a dropped database from the list, and clears the selection when it
- * was the selected one.
+ * Removes a dropped database from what is kept of its server and, while the
+ * list is that server's, from the list and the selection.
  *
- * @param name - The name of the database the server dropped.
+ * @param name      - The name of the database the server dropped.
+ * @param profileId - The connection profile the drop was sent under.
  */
-export function removeDatabase(name: string): void {
+export function removeDatabase(name: string, profileId: string): void {
+    const kept = databaseStore.kept.get(profileId);
+    if (kept !== undefined) {
+        keepDatabases(profileId, kept.filter((d) => d.name !== name));
+    }
+    if (!listBelongsTo(profileId)) return;
     databaseStore.databases = databaseStore.databases.filter((d) => d.name !== name);
     if (databaseStore.selectedDatabase?.name === name) {
         databaseStore.selectedDatabase = null;

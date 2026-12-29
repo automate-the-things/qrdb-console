@@ -100,7 +100,7 @@
     const profileId = connManagerStore.activeProfileId;
     try {
       await client.database.drop(name);
-      if (listBelongsTo(profileId)) removeDatabase(name);
+      removeDatabase(name, profileId);
       showToast("success", `Database "${name}" dropped`);
       confirmDrop = false;
       if (connManagerStore.activeProfileId === profileId) onDropped(name);
