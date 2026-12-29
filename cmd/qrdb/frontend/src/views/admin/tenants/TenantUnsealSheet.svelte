@@ -24,6 +24,7 @@
   import { showToast } from "$stores/toast.svelte.ts";
   import { Button, Field, Sheet, TextInput } from "../../../components/ui/index.ts";
   import { errorText } from "../tenantDefault.ts";
+  import QuorumSubmitAuthNote from "./QuorumSubmitAuthNote.svelte";
 
   let {
     client,
@@ -41,8 +42,14 @@
 
   let status = $state<TenantBarrierStatusResponse | null>(null);
   let statusLoading = $state(false);
+  /** Why the last status read failed, or "". */
+  let statusError = $state("");
   let passphrase = $state("");
   let busy = $state(false);
+
+  const submitCommand = $derived(
+    `qrdb tenant barrier-quorum submit --op unseal --tenant-id ${tenantId} --username <holder> --envelope <envelope-file> --key <key-file>`,
+  );
 
   // Every opening (or a switch to another tenant) re-reads the barrier status.
   $effect(() => {
@@ -51,21 +58,28 @@
       untrack(() => {
         status = null;
         passphrase = "";
+        busy = false;
         void fetchStatus(id);
       });
     }
   });
 
+  /** Whether the sheet is still open for the tenant a request was sent for. */
+  function isShown(id: string): boolean {
+    return open && tenantId === id;
+  }
+
   /** Fetches the barrier status of the tenant being unsealed. */
   async function fetchStatus(id: string): Promise<void> {
     statusLoading = true;
+    statusError = "";
     try {
       const s = await client.tenants.barrierStatus(id);
-      if (id === tenantId) status = s;
+      if (isShown(id)) status = s;
     } catch (err: unknown) {
-      showToast("error", errorText(err, "Failed to fetch tenant barrier status"));
+      if (isShown(id)) statusError = errorText(err, "Failed to fetch tenant barrier status");
     } finally {
-      statusLoading = false;
+      if (isShown(id)) statusLoading = false;
     }
   }
 
@@ -82,18 +96,31 @@
     busy = true;
     try {
       await client.tenants.barrierUnseal({ tenantId: id, key });
-      passphrase = "";
       showToast("success", `Tenant "${id}" barrier unsealed.`);
-      onclose();
+      if (isShown(id)) {
+        passphrase = "";
+        onclose();
+      }
       onchanged();
     } catch (err: unknown) {
-      showToast("error", errorText(err, "Failed to unseal the tenant barrier"));
+      const reason = errorText(err, "Failed to unseal the tenant barrier");
+      if (!isShown(id)) {
+        showToast("error", `Tenant "${id}": ${reason}`);
+        return;
+      }
+      showToast("error", reason);
       await fetchStatus(id);
     } finally {
-      busy = false;
+      if (isShown(id)) busy = false;
     }
   }
 </script>
+
+{#snippet checkAgain()}
+  <Button size="sm" icon={RefreshCw} busy={statusLoading} onclick={() => void fetchStatus(tenantId)}
+    >Check again</Button
+  >
+{/snippet}
 
 <Sheet
   {open}
@@ -102,28 +129,37 @@
   {onclose}
   data-testid="tenant-unseal-sheet"
 >
-  {#if statusLoading && status === null}
-    <p class="text-sm text-lichen" role="status">Reading the barrier status…</p>
-  {:else if status !== null && !status.sealed}
+  {#if statusError !== ""}
+    <div
+      role="alert"
+      class="mb-4 flex flex-col items-start gap-3 rounded-lg border border-wax p-3 text-sm text-bone"
+      data-testid="tenant-unseal-status-error"
+    >
+      <p>The barrier status could not be read: {statusError}</p>
+      {#if status === null}
+        {@render checkAgain()}
+      {/if}
+    </div>
+  {/if}
+  {#if status === null}
+    {#if statusLoading}
+      <p class="text-sm text-lichen" role="status">Reading the barrier status…</p>
+    {/if}
+  {:else if !status.sealed}
     <p class="text-sm text-bone" data-testid="tenant-unseal-unsealed">
       This tenant's barrier is unsealed.
     </p>
-  {:else if status?.strategy === "shamir"}
+  {:else if status.strategy === "shamir"}
     <!-- A Shamir barrier opens through a holder quorum; the holders' keys never enter this page. -->
     <div class="flex flex-col gap-3">
       <p class="text-sm text-bone" data-testid="tenant-unseal-quorum">
         This barrier is held by its share holders:
         {status.shamirThreshold ?? 0} of {status.shamirTotal ?? 0} must submit. Each holder submits from
-        the qrdb CLI (<span class="font-mono">qrdb tenant barrier-quorum submit --op unseal</span>)
-        or the desktop app.
+        the qrdb CLI (<span class="font-mono">{submitCommand}</span>) or the desktop app.
       </p>
+      <QuorumSubmitAuthNote />
       <div>
-        <Button
-          size="sm"
-          icon={RefreshCw}
-          busy={statusLoading}
-          onclick={() => void fetchStatus(tenantId)}>Check again</Button
-        >
+        {@render checkAgain()}
       </div>
     </div>
   {:else}

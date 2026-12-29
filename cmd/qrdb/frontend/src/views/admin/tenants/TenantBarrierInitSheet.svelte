@@ -19,12 +19,13 @@
   be undone, so it is confirmed first.
 -->
 <script lang="ts">
-  import type {
-    Client,
-    OfficerStatus,
-    SealMode,
-    TenantBarrierInitRequest,
-    TenantBarrierInitResponse,
+  import {
+    DesktopOnlyError,
+    type Client,
+    type OfficerStatus,
+    type SealMode,
+    type TenantBarrierInitRequest,
+    type TenantBarrierInitResponse,
   } from "@qrdb/sdk";
   import { untrack } from "svelte";
   import { RefreshCw, ShieldCheck } from "@lucide/svelte";
@@ -79,6 +80,9 @@
     { id: "claim", label: "Status", value: (o) => (o.claimedAt ? "Claimed" : "Pending") },
   ];
 
+  /** The server refuses a Shamir threshold below this. */
+  const MIN_THRESHOLD = 2;
+
   let strategy = $state<SealMode>("passphrase");
   let passphrase = $state("");
   let passphraseConfirm = $state("");
@@ -90,19 +94,35 @@
   let shamirResult = $state<TenantBarrierInitResponse | null>(null);
   let claims = $state<OfficerStatus[]>([]);
   let claimsLoading = $state(false);
+  /** Why the last claim status read failed, or ""; stays until one succeeds. */
+  let claimsError = $state("");
+  /** The CLI command to run instead, once the server asked for a signature. */
+  let cliCommand = $state("");
 
   const valid = $derived(
     strategy === "none"
       ? true
       : strategy === "passphrase"
         ? passphrase.length >= 8 && passphrase === passphraseConfirm
-        : Number(threshold) > 0 && Number(shares) > 0 && Number(threshold) <= Number(shares),
+        : Number(threshold) >= MIN_THRESHOLD && Number(threshold) <= Number(shares),
   );
 
-  // Every opening (or a switch to another tenant) starts from an empty form.
+  // Every opening (or a switch to another tenant) starts from an empty form;
+  // closing the sheet takes its confirm dialog with it.
   $effect(() => {
-    if (open && tenantId !== "") untrack(reset);
+    if (open && tenantId !== "") {
+      untrack(reset);
+      return () => {
+        confirming = false;
+      };
+    }
+    return undefined;
   });
+
+  /** Whether the sheet is still open for the tenant a request was sent for. */
+  function isShown(id: string): boolean {
+    return open && tenantId === id;
+  }
 
   function reset(): void {
     strategy = "passphrase";
@@ -110,20 +130,37 @@
     passphraseConfirm = "";
     threshold = "3";
     shares = "5";
+    busy = false;
     confirming = false;
     shamirResult = null;
     claims = [];
+    claimsLoading = false;
+    claimsError = "";
+    cliCommand = "";
+  }
+
+  /** The init command for a request; a passphrase is only ever a placeholder. */
+  function initCommand(req: TenantBarrierInitRequest): string {
+    const options: Partial<Record<SealMode, string>> = {
+      passphrase: " --passphrase <passphrase>",
+      shamir: ` --threshold ${req.threshold} --shares ${req.shares}`,
+    };
+    return `qrdb tenant barrier-init --id ${req.tenantId} --strategy ${strategy}${options[strategy] ?? ""} --cert-file <cert> --key-file <key>`;
   }
 
   /** Refreshes the holder claim status for the tenant barrier. */
   async function refreshClaims(): Promise<void> {
+    const id = tenantId;
     claimsLoading = true;
     try {
-      claims = await client.officers.listTenantOfficers(tenantId);
-    } catch {
-      // Non-fatal: the table says the status is unavailable.
+      const list = await client.officers.listTenantOfficers(id);
+      if (!isShown(id)) return;
+      claims = list;
+      claimsError = "";
+    } catch (err: unknown) {
+      if (isShown(id)) claimsError = errorText(err, "Failed to read the claim status");
     } finally {
-      claimsLoading = false;
+      if (isShown(id)) claimsLoading = false;
     }
   }
 
@@ -140,10 +177,7 @@
             : "Passphrases do not match.",
         );
       } else {
-        showToast(
-          "error",
-          "Shares required must be greater than zero and not exceed total shares.",
-        );
+        showToast("error", "Shares required must be at least 2 and not exceed total shares.");
       }
       return;
     }
@@ -152,32 +186,50 @@
 
   async function initialize(): Promise<void> {
     const id = tenantId;
+    const isShamir = strategy === "shamir";
+    const req: TenantBarrierInitRequest = {
+      tenantId: id,
+      strategy,
+      threshold: isShamir ? Number(threshold) : 0,
+      shares: isShamir ? Number(shares) : 0,
+      ...(strategy === "passphrase" ? { passphrase } : {}),
+    };
     busy = true;
+    cliCommand = "";
     try {
-      const req: TenantBarrierInitRequest = {
-        tenantId: id,
-        strategy,
-        threshold: strategy === "shamir" ? Number(threshold) : 0,
-        shares: strategy === "shamir" ? Number(shares) : 0,
-        ...(strategy === "passphrase" ? { passphrase } : {}),
-      };
       const resp = await client.tenants.barrierInit(req);
+      showToast(
+        "success",
+        `${isShamir ? "Shamir barrier" : "Barrier"} initialized for tenant "${id}".`,
+      );
+      if (!isShown(id)) {
+        onchanged();
+        return;
+      }
       confirming = false;
-      if (strategy === "shamir") {
+      if (isShamir) {
         // Share bytes are never returned: show who has claimed theirs.
         shamirResult = resp;
-        showToast("success", `Shamir barrier initialized for tenant "${id}".`);
         await refreshClaims();
         return;
       }
-      showToast("success", `Barrier initialized for tenant "${id}".`);
       onclose();
       onchanged();
     } catch (err: unknown) {
+      if (!isShown(id)) {
+        showToast("error", `Tenant "${id}": ${errorText(err, "Failed to initialize barrier")}`);
+        return;
+      }
       confirming = false;
+      if (err instanceof DesktopOnlyError) {
+        cliCommand = initCommand(req);
+        passphrase = "";
+        passphraseConfirm = "";
+        return;
+      }
       showToast("error", errorText(err, "Failed to initialize barrier"));
     } finally {
-      busy = false;
+      if (isShown(id)) busy = false;
     }
   }
 
@@ -218,12 +270,24 @@
           onclick={() => void refreshClaims()}>Refresh</Button
         >
       </div>
-      {#if claims.length === 0}
-        <p class="text-sm text-lichen">
-          {claimsLoading
-            ? "Loading..."
-            : "No officers registered yet, or claim status unavailable."}
+      {#if claimsError !== ""}
+        <p
+          role="alert"
+          class="rounded-lg border border-wax p-3 text-sm text-bone"
+          data-testid="tenant-claims-error"
+        >
+          The claim status could not be read: {claimsError}
+          {#if claims.length > 0}
+            <span class="block">The rows below are from an earlier read.</span>
+          {/if}
         </p>
+      {/if}
+      {#if claims.length === 0}
+        {#if claimsLoading}
+          <p class="text-sm text-lichen">Loading...</p>
+        {:else if claimsError === ""}
+          <p class="text-sm text-lichen">No officers registered yet.</p>
+        {/if}
       {:else}
         <Table
           caption="Holder claim status"
@@ -254,6 +318,7 @@
               name="tenant-barrier-strategy"
               value={s.id}
               bind:group={strategy}
+              onchange={() => (cliCommand = "")}
               class="mt-1 accent-(--verdigris)"
             />
             <span class="flex flex-col">
@@ -296,12 +361,12 @@
         <div class="grid grid-cols-2 gap-4">
           <Field id="barrier-threshold" label="Shares required (M)">
             {#snippet control(a)}
-              <TextInput {...a} type="number" min="1" max="10" bind:value={threshold} />
+              <TextInput {...a} type="number" min={MIN_THRESHOLD} max="10" bind:value={threshold} />
             {/snippet}
           </Field>
           <Field id="barrier-shares" label="Total shares (N)">
             {#snippet control(a)}
-              <TextInput {...a} type="number" min="1" max="10" bind:value={shares} />
+              <TextInput {...a} type="number" min={MIN_THRESHOLD} max="10" bind:value={shares} />
             {/snippet}
           </Field>
         </div>
@@ -309,6 +374,30 @@
         <p class="text-sm text-brass" data-testid="barrier-strategy-none-note">
           No per-tenant barrier: this tenant's data relies on the system barrier only.
         </p>
+      {/if}
+
+      {#if cliCommand !== ""}
+        <div
+          role="alert"
+          class="flex flex-col gap-2 rounded-lg border border-wax p-3 text-sm text-bone"
+          data-testid="tenant-barrier-init-unsigned"
+        >
+          <p>
+            This browser cannot initialize the barrier on a server with authentication on: the
+            request must be signed. Nothing was initialized. Run this command with the tenant
+            admin's certificate and key:
+          </p>
+          <code class="font-mono text-xs break-words" data-testid="tenant-barrier-init-command"
+            >{cliCommand}</code
+          >
+          {#if strategy === "shamir"}
+            <p>
+              Name holders who are not yet registered with
+              <span class="font-mono">--officers</span> or
+              <span class="font-mono">--custodians</span>.
+            </p>
+          {/if}
+        </div>
       {/if}
     </form>
   {/if}

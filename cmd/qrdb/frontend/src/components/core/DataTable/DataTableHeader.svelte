@@ -226,7 +226,7 @@
       {@const isDragging = draggedColumnId === column.id}
 
       <th
-        class="relative select-none px-3 py-2 text-left text-xs text-base-content/50 uppercase tracking-wider font-medium transition-colors
+        class="group relative select-none px-3 py-2 text-left text-xs text-base-content/50 uppercase tracking-wider font-medium transition-colors
                {isSortable ? 'cursor-pointer hover:bg-base-300' : ''}
                {isDraggedOver ? 'bg-primary/20' : ''}
                {isDragging ? 'opacity-50' : ''}"

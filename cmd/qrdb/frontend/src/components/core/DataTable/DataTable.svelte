@@ -80,7 +80,7 @@
     tableClass?: string | undefined;
     onrowclick?: ((event: RowClickEvent<T>) => void) | undefined;
     onrowdblclick?: ((event: RowClickEvent<T>) => void) | undefined;
-    onselectionchange?: ((event: SelectionChangeEvent) => void) | undefined;
+    onselectionchange?: ((event: SelectionChangeEvent<T>) => void) | undefined;
     onsortchange?: ((event: SortChangeEvent) => void) | undefined;
     onfilterchange?: ((event: FilterChangeEvent) => void) | undefined;
     onpaginationchange?: ((event: PaginationChangeEvent) => void) | undefined;
@@ -106,7 +106,10 @@
   let activeFilterColumnId = $state<string | null>(null);
   let filterAnchorRect = $state<DOMRect | undefined>(undefined);
   let focusedRowIndex = $state<number | null>(null);
-  let lastShiftClickIndex = $state<number | null>(null);
+  /** Where a shift range starts, as a position in the whole filtered and sorted view. */
+  let rangeStart: number | null = null;
+  /** Whether Shift was held in the latest click; a checkbox's change event does not say. */
+  let shiftHeld = false;
 
   // ---------------------------------------------------------------------------
   // Derived
@@ -190,16 +193,39 @@
   // the internal data state is still stale during the first render with new
   // prop data, resulting in an empty table body despite data being present.
   $effect.pre(() => {
-    table.setData(data);
+    changeView(() => table.setData(data));
   });
 
   // ---------------------------------------------------------------------------
   // Event Handlers
   // ---------------------------------------------------------------------------
 
+  /** Tells the parent which rows are selected now. */
+  function emitSelectionChange(): void {
+    // A range never starts on a row the user has unticked.
+    if (rangeStart !== null && !table.selectedRows.has(rangeStart)) rangeStart = null;
+    onselectionchange?.({
+      selectedRows: table.selectedRows,
+      selectedData: table.sortedData.filter((_, index) => table.selectedRows.has(index)),
+      cleared: !table.hasSelection,
+    });
+  }
+
+  /**
+   * Runs a sort, filter or data change. These clear the selection, and the
+   * parent is told when there was one, so that its copy does not outlive it.
+   */
+  function changeView(change: () => void): void {
+    const hadSelection = untrack(() => table.hasSelection);
+    change();
+    untrack(() => {
+      if (hadSelection && !table.hasSelection) emitSelectionChange();
+    });
+  }
+
   /** Handles sort change from header. */
   function handleSort(columnId: string, multiSort: boolean): void {
-    table.toggleSort(columnId, multiSort);
+    changeView(() => table.toggleSort(columnId, multiSort));
     onsortchange?.({
       sortState: table.sortState,
       multiSort,
@@ -219,10 +245,7 @@
   /** Handles select all from header. */
   function handleSelectAll(): void {
     table.toggleAll();
-    onselectionchange?.({
-      selectedRows: table.selectedRows,
-      cleared: table.selectedRows.size === 0,
-    });
+    emitSelectionChange();
   }
 
   /** Handles filter toggle from header. */
@@ -248,7 +271,7 @@
     value: import("./types.ts").FilterValue,
     operator?: import("./types.ts").FilterOperator
   ): void {
-    table.setFilter(columnId, value, operator);
+    changeView(() => table.setFilter(columnId, value, operator));
     onfilterchange?.({
       filterState: table.filterState,
       columnId,
@@ -257,7 +280,7 @@
 
   /** Handles filter clear. */
   function handleFilterClear(columnId: string): void {
-    table.clearFilter(columnId);
+    changeView(() => table.clearFilter(columnId));
     onfilterchange?.({
       filterState: table.filterState,
       columnId,
@@ -270,6 +293,13 @@
     filterAnchorRect = undefined;
   }
 
+  /** The position in the whole filtered and sorted view of a row on screen. */
+  function viewPosition(visibleIndex: number): number {
+    return virtualScroll !== undefined
+      ? table.virtualScroll.startIndex + visibleIndex
+      : (table.pagination.page - 1) * table.pagination.pageSize + visibleIndex;
+  }
+
   /** Handles row click. */
   function handleRowClick(index: number, event: MouseEvent): void {
     const row = table.visibleData[index];
@@ -277,27 +307,15 @@
 
     // Handle selection
     if (selectable && selectionMode !== "none") {
-      if (event.shiftKey && selectionMode === "multiple" && lastShiftClickIndex !== null) {
-        // Range selection
-        const absoluteStart = virtualScroll !== undefined
-          ? table.virtualScroll.startIndex + lastShiftClickIndex
-          : (table.pagination.page - 1) * table.pagination.pageSize + lastShiftClickIndex;
-        const absoluteEnd = virtualScroll !== undefined
-          ? table.virtualScroll.startIndex + index
-          : (table.pagination.page - 1) * table.pagination.pageSize + index;
-        table.selectRange(absoluteStart, absoluteEnd);
+      const position = viewPosition(index);
+      if (event.shiftKey && selectionMode === "multiple" && rangeStart !== null) {
+        table.selectRange(rangeStart, position);
       } else {
-        const absoluteIndex = virtualScroll !== undefined
-          ? table.virtualScroll.startIndex + index
-          : (table.pagination.page - 1) * table.pagination.pageSize + index;
-        table.toggleRow(absoluteIndex, event.ctrlKey || event.metaKey);
-        lastShiftClickIndex = index;
+        table.toggleRow(position, event.ctrlKey || event.metaKey);
+        rangeStart = position;
       }
 
-      onselectionchange?.({
-        selectedRows: table.selectedRows,
-        cleared: table.selectedRows.size === 0,
-      });
+      emitSelectionChange();
     }
 
     // Find original index
@@ -326,17 +344,16 @@
 
   /** Handles row selection from checkbox. */
   function handleRowSelect(index: number, multi: boolean): void {
-    const absoluteIndex = virtualScroll !== undefined
-      ? table.virtualScroll.startIndex + index
-      : (table.pagination.page - 1) * table.pagination.pageSize + index;
+    const position = viewPosition(index);
+    // A ticked row is always unticked: the browser has cleared its checkbox already.
+    if (shiftHeld && selectionMode === "multiple" && rangeStart !== null && !table.selectedRows.has(position)) {
+      table.selectRange(rangeStart, position);
+    } else {
+      table.toggleRow(position, multi);
+      rangeStart = position;
+    }
 
-    table.toggleRow(absoluteIndex, multi);
-    lastShiftClickIndex = index;
-
-    onselectionchange?.({
-      selectedRows: table.selectedRows,
-      cleared: table.selectedRows.size === 0,
-    });
+    emitSelectionChange();
   }
 
   /** Handles page change. */
@@ -442,10 +459,7 @@
         if ((event.ctrlKey || event.metaKey) && selectionMode === "multiple") {
           event.preventDefault();
           table.selectAll();
-          onselectionchange?.({
-            selectedRows: table.selectedRows,
-            cleared: false,
-          });
+          emitSelectionChange();
         }
         break;
 
@@ -453,10 +467,7 @@
         if (table.hasSelection) {
           event.preventDefault();
           table.deselectAll();
-          onselectionchange?.({
-            selectedRows: table.selectedRows,
-            cleared: true,
-          });
+          emitSelectionChange();
         }
         break;
     }
@@ -475,10 +486,7 @@
 
   /** Checks if a row is selected. */
   function isRowSelected(visibleIndex: number): boolean {
-    const absoluteIndex = virtualScroll !== undefined
-      ? table.virtualScroll.startIndex + visibleIndex
-      : (table.pagination.page - 1) * table.pagination.pageSize + visibleIndex;
-    return table.selectedRows.has(absoluteIndex);
+    return table.selectedRows.has(viewPosition(visibleIndex));
   }
 
   /** Gets the row key for rendering. */
@@ -500,6 +508,7 @@
   aria-label="Data table"
   tabindex="0"
   onkeydown={handleKeyDown}
+  onclickcapture={(event) => (shiftHeld = event.shiftKey)}
 >
   <!-- Table container -->
   <div

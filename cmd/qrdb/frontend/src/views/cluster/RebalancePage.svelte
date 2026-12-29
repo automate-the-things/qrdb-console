@@ -45,6 +45,9 @@
   let targetBalance = $state("0.1");
   let planError = $state("");
   let planBusy = $state(false);
+  // Identity of the latest plan request: clearPlan bumps it, so a plan asked
+  // for with values the form no longer holds changes nothing when it arrives.
+  let planRequest = 0;
 
   let confirmExecute = $state(false);
   let executeBusy = $state(false);
@@ -105,8 +108,16 @@
     }
   }
 
+  /** Drops the plan, shown or in flight: Execute only ever runs the plan of the form as it stands. */
+  function clearPlan(): void {
+    planRequest++;
+    plan = null;
+    planBusy = false;
+  }
+
   async function generatePlan(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    clearPlan();
     const moves = parseId(maxMoves);
     const balance = Number(String(targetBalance ?? "").trim());
     if (moves === null || String(targetBalance ?? "").trim() === "" || !(balance >= 0 && balance <= 1)) {
@@ -115,14 +126,17 @@
     }
     planError = "";
     planBusy = true;
+    const request = planRequest;
     try {
-      plan = await client.rebalance.createPlan({ maxMoves: moves, targetBalance: balance, dryRun: true });
+      const next = await client.rebalance.createPlan({ maxMoves: moves, targetBalance: balance, dryRun: true });
+      if (request !== planRequest) return;
+      plan = next;
       lastResult = null;
-      showToast("success", `Plan generated: ${plan.moves.length} move(s), about ${plan.estimatedDuration}`);
+      showToast("success", `Plan generated: ${next.moves.length} move(s), about ${next.estimatedDuration}`);
     } catch (err: unknown) {
-      showToast("error", `${errorText(err)}.`);
+      if (request === planRequest) showToast("error", `${errorText(err)}.`);
     } finally {
-      planBusy = false;
+      if (request === planRequest) planBusy = false;
     }
   }
 
@@ -233,10 +247,10 @@
     <h2 id="rebalance-plan-title" class="text-base font-medium">Plan</h2>
     <form class="flex flex-col gap-4 sm:flex-row sm:items-end" onsubmit={(e) => void generatePlan(e)} novalidate>
       <Field label="Max moves" required error={planError}>
-        {#snippet control(c)}<TextInput {...c} type="number" bind:value={maxMoves} data-testid="rebalance-max-moves" />{/snippet}
+        {#snippet control(c)}<TextInput {...c} type="number" bind:value={maxMoves} oninput={clearPlan} data-testid="rebalance-max-moves" />{/snippet}
       </Field>
       <Field label="Target balance" hint="From 0 (perfectly even) to 1." required>
-        {#snippet control(c)}<TextInput {...c} type="number" bind:value={targetBalance} data-testid="rebalance-target" />{/snippet}
+        {#snippet control(c)}<TextInput {...c} type="number" bind:value={targetBalance} oninput={clearPlan} data-testid="rebalance-target" />{/snippet}
       </Field>
       <Button variant="primary" type="submit" icon={Route} busy={planBusy} data-testid="rebalance-generate"
         >Generate plan</Button
