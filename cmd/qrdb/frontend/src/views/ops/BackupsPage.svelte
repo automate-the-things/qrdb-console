@@ -25,7 +25,7 @@
   import type { Column } from "../../components/ui/index.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
   import { errorText } from "../cluster/cluster-form.ts";
-  import { refreshEffect, shownVerification } from "./backup-refresh.ts";
+  import { checkedAnother, refreshEffect, shownVerification } from "./backup-refresh.ts";
   import type { Verification } from "./backup-refresh.ts";
 
   let { client }: { client: Client } = $props();
@@ -44,7 +44,7 @@
   // backup: a verification asked for before the last one is not shown.
   let opening = $state(0);
   let verification = $state<Verification | null>(null);
-  const verifyResult = $derived(shownVerification(verification, opening, detail));
+  const verified = $derived(shownVerification(verification, opening, detail));
   let confirmDelete = $state(false);
   // Identity of the latest detail lookup; a newer one or closing drops it.
   let detailRequest = 0;
@@ -229,6 +229,12 @@
       // The answer belongs to this backup's sheet, as it was when asked; the
       // toast names it.
       verification = { ...asked, result };
+      if (checkedAnother(asked.checksum, result)) {
+        showToast("warning", `Backup ${id} was replaced: the server checked another checksum than the one shown`);
+        // Shows the version that was checked, unless the sheet moved on.
+        if (asked.opening === opening && detail?.checksum === asked.checksum) void loadDetail(id);
+        return;
+      }
       showToast(
         result.valid ? "success" : "error",
         result.valid ? `Backup ${id} verified` : `Backup ${id} failed verification`,
@@ -413,10 +419,15 @@
         </dd>
       </div>
     </dl>
-    {#if verifyResult !== null}
+    {#if verified !== null}
       <p role="status" class="mt-4 text-sm" data-testid="backup-verify-result">
-        {verifyResult.valid ? "Checksum verified." : "Checksum mismatch."}
-        {(verifyResult.errors ?? []).join("; ")}
+        {#if verified.of === "another"}
+          This checksum was not verified: the backup was replaced, and the server checked
+          {verified.checksum === "" ? "a version it did not name" : `the version with checksum ${verified.checksum}`}.
+        {:else}
+          {verified.result.valid ? "Checksum verified." : "Checksum mismatch."}
+          {(verified.result.errors ?? []).join("; ")}
+        {/if}
       </p>
     {/if}
   {/if}
