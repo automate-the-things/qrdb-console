@@ -11,7 +11,7 @@
 // 2. Commercial License
 //    Contact licensing@automatethethings.com for commercial licensing options.
 
-// The ui component set (docs/gui/design.md, Components). Views build from
+// The ui component set (docs/gui/engineering.md, Components). Views build from
 // these; nothing here knows about the daemon.
 
 export { default as Button } from "./Button.svelte";

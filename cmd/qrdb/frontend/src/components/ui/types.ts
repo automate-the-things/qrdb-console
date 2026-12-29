@@ -12,7 +12,7 @@
 //    Contact licensing@automatethethings.com for commercial licensing options.
 
 /**
- * Types shared by the ui component set (docs/gui/design.md, Components).
+ * Types shared by the ui component set (docs/gui/engineering.md, Components).
  */
 
 import type { Component } from "svelte";

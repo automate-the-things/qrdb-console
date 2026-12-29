@@ -11,7 +11,7 @@
 // 2. Commercial License
 //    Contact licensing@automatethethings.com for commercial licensing options.
 
-// The hash routes of the shell (docs/gui/design.md, Router). Every page and
+// The hash routes of the shell (docs/gui/architecture.md, Router). Every page and
 // open sheet has a URL, so a deep link opens it and back/forward move
 // between them. The profile is implicit: a route names a page of the
 // active server.

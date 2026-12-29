@@ -13,8 +13,8 @@
      Contact licensing@automatethethings.com for commercial licensing options.
 
   One server in the rail: its row (connect, switch to it, or fold it), and
-  under it when expanded the rail groups (docs/gui/design.md): Home, Data
-  (its databases), Databases, Access, Keys and seal, Cluster (raft only) and
+  under it when expanded the rail groups (docs/gui/architecture.md,
+  Information architecture): Home, Data (its databases), Databases, Access, Keys and seal, Cluster (raft only) and
   Operations. Collapsed, the rail shows the same pages as icons, each named
   by its title.
 -->

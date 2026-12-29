@@ -14,8 +14,8 @@
 /**
  * shell.spec.ts (mocked tier)
  *
- * The app shell (docs/gui/design.md, Shell): the hash router keeps the page in
- * the URL and follows back and forward, the command palette goes to a page by
+ * The app shell (docs/gui/architecture.md, Shell): the hash router keeps the
+ * page in the URL and follows back and forward, the command palette goes to a page by
  * name, the signet opens the seal sheet, and below 900px the rail is a drawer.
  */
 
