@@ -18,15 +18,14 @@
     User,
     CertBinding,
     Role,
-    ListRolesResponse,
     DatabaseInfo,
   } from "@qrdb/sdk";
   import { onMount } from "svelte";
   import { ChevronLeft } from "@lucide/svelte";
   import { showToast } from "$stores/toast.svelte.ts";
-  import TenantSelect from "../../components/admin/TenantSelect.svelte";
   import { ConfirmDialog } from "../../components/ui/index.ts";
-  import { defaultTenantId, errorText } from "./tenantDefault.ts";
+  import { databaseAccess, type DatabaseAccess } from "./databaseAccess.ts";
+  import { errorText } from "./tenantDefault.ts";
 
   let {
     client,
@@ -38,6 +37,9 @@
     onBack: () => void;
   } = $props();
 
+  /** Upper bound on the pages of roles read at once, so a faulty server cannot spin. */
+  const MAX_ROLE_PAGES = 100;
+
   // ---------------------------------------------------------------------------
   // State
   // ---------------------------------------------------------------------------
@@ -45,12 +47,22 @@
   let username: string = $state("");
   let email: string = $state("");
   let displayName: string = $state("");
-  let tenantId: string = $state("");
   let selectedRoleIds: string[] = $state([]);
   let existingUser: User | null = $state(null);
   let availableRoles: Role[] = $state([]);
   let databases: DatabaseInfo[] = $state([]);
   let loading: boolean = $state(true);
+  /** Why the record could not be loaded; the form is not shown then. */
+  let loadError: string = $state("");
+  /** Why a side list is missing; the form works without it. */
+  let rolesNote: string = $state("");
+  /** The page of roles to read next, when the list is incomplete. */
+  let nextRolePage: number = $state(1);
+  let loadingMoreRoles: boolean = $state(false);
+  let databasesNote: string = $state("");
+  /** Set on a field whose stored value was cleared; an update cannot do that. */
+  let emailError: string = $state("");
+  let nameError: string = $state("");
   let saving: boolean = $state(false);
   let busy: boolean = $state(false);
   let confirmDelete: boolean = $state(false);
@@ -67,64 +79,93 @@
   /** Page title derived from the operation mode. */
   let pageTitle = $derived(isCreate ? "Create User" : "Edit User");
 
-  /** Databases the user has access to based on their selected roles. */
-  let accessibleDatabases = $derived.by(() => {
-    if (databases.length === 0) return [];
-    const userPerms = availableRoles
-      .filter((r) => selectedRoleIds.includes(r.id))
-      .flatMap((r) => r.permissions);
-    const hasWildcard = userPerms.some(
-      (p) => p === "*" || p === "database:*" || p.startsWith("admin:"),
-    );
-    if (hasWildcard) return databases;
-    const dbNames = new Set<string>();
-    for (const perm of userPerms) {
-      const [kind, name] = perm.split(":");
-      if (kind === "database" && name !== undefined) {
-        dbNames.add(name);
-      }
+  /**
+   * The databases the selected roles reach. Unknown when the roles in force
+   * are not all in the list, or when their permissions do not say.
+   */
+  let access: DatabaseAccess = $derived.by(() => {
+    if (rolesNote !== "") return { known: false, reason: rolesNote };
+    if (((existingUser as User | null)?.roleBindings ?? []).length > 0) {
+      return { known: false, reason: "This user also holds roles bound to a tenant." };
     }
-    if (dbNames.size === 0) return databases;
-    return databases.filter((db) => dbNames.has(db.name));
+    const byId = new Map(availableRoles.map((r) => [r.id, r]));
+    const selected = selectedRoleIds.map((id) => byId.get(id));
+    if (!selected.every((r) => r !== undefined)) {
+      return { known: false, reason: "A role of this user is not in the list of roles." };
+    }
+    return databaseAccess(selected, databases);
   });
 
   // ---------------------------------------------------------------------------
   // Data fetching
   // ---------------------------------------------------------------------------
 
-  /** Loads the existing user (if editing) and the available roles list. */
+  /**
+   * Loads the existing user (if editing), then the role and database lists.
+   * Only the user is needed to edit; a refused list leaves a note.
+   */
   async function loadData(): Promise<void> {
-    try {
-      loading = true;
-
-      // Always fetch available roles for the role selector.
-      const rolesResponse: ListRolesResponse = await client.roles.list({});
-      availableRoles = [...rolesResponse.roles];
-
-      // Fetch available databases for the access summary.
-      const dbs = await client.database.list();
-      databases = dbs;
-
-      // If creating, start on a tenant the server has; if editing, fetch
-      // the existing user record.
-      if (userId === null) {
-        tenantId = await defaultTenantId(client);
-      } else {
+    if (userId !== null) {
+      try {
         const user: User = await client.users.get(userId);
         existingUser = user;
         username = user.username;
         email = user.email ?? "";
         displayName = user.name ?? "";
-        // Never allow tenantId to become undefined — TenantSelect's
-        // $bindable has a fallback value which throws if bound to undefined.
-        tenantId = user.tenantId ?? "default";
         selectedRoleIds = [...user.roleIds];
+      } catch (err: unknown) {
+        loadError = `The user could not be loaded: ${errorText(err, "the server refused the request")}`;
+        loading = false;
+        return;
+      }
+    }
+    await Promise.all([loadRoles(), loadDatabases()]);
+    loading = false;
+  }
+
+  /**
+   * Lists the roles of the caller's tenant for the role selector, page by
+   * page from nextRolePage on. A refused page, or a list longer than one read
+   * may take, leaves a note and keeps the roles listed so far; calling again
+   * goes on from the page where this read stopped.
+   */
+  async function loadRoles(): Promise<void> {
+    // By id: a role that moves between pages while they are read is kept once.
+    const byId = new Map(availableRoles.map((r) => [r.id, r]));
+    const end = nextRolePage + MAX_ROLE_PAGES;
+    let note = "";
+    try {
+      for (let more = true; more; ) {
+        const { roles, hasMore } = await client.roles.list({ page: nextRolePage });
+        for (const role of roles) byId.set(role.id, role);
+        more = hasMore;
+        if (more) nextRolePage++;
+        if (more && (roles.length === 0 || nextRolePage === end)) {
+          note = `The list of roles is incomplete: the server has more than the ${byId.size} listed.`;
+          break;
+        }
       }
     } catch (err: unknown) {
-      const msg = errorText(err, "Failed to load user data");
-      showToast("error", msg);
-    } finally {
-      loading = false;
+      const what = byId.size === 0 ? "The roles" : "Some roles";
+      note = `${what} could not be listed: ${errorText(err, "the server refused the request")}`;
+    }
+    rolesNote = note;
+    availableRoles = [...byId.values()];
+  }
+
+  /** Reads the rest of an incomplete role list. */
+  async function loadMoreRoles(): Promise<void> {
+    loadingMoreRoles = true;
+    await loadRoles();
+    loadingMoreRoles = false;
+  }
+
+  /** Lists the databases for the access summary. */
+  async function loadDatabases(): Promise<void> {
+    try {
+      databases = await client.database.list();
+    } catch (err: unknown) {
+      databasesNote = `The databases could not be listed: ${errorText(err, "the server refused the request")}`;
     }
   }
 
@@ -132,12 +173,25 @@
   // Actions
   // ---------------------------------------------------------------------------
 
+  /**
+   * Marks each field whose stored value was cleared, and says whether none
+   * was. An update reads a blank value as "unchanged", so sending it would
+   * report a success and keep the old value.
+   */
+  function checkCleared(user: User | null): boolean {
+    const cannotClear = "The server cannot clear this. Enter a value.";
+    emailError = user?.email && email.trim() === "" ? cannotClear : "";
+    nameError = user?.name && displayName.trim() === "" ? cannotClear : "";
+    return emailError === "" && nameError === "";
+  }
+
   /** Creates or updates the user based on the current form state. */
   async function handleSave(): Promise<void> {
     if (username.trim() === "") {
       showToast("warning", "Username is required");
       return;
     }
+    if (!checkCleared(existingUser)) return;
 
     try {
       saving = true;
@@ -151,7 +205,8 @@
           // explicitly created without one; a blank field means "none".
           ...(trimmedEmail !== "" ? { email: trimmedEmail } : { withoutEmailLoginKey: true }),
           ...(trimmedName !== "" ? { name: trimmedName } : {}),
-          tenantId: tenantId.trim(),
+          // No tenantId: the server creates in the caller's own tenant and
+          // refuses any other.
           roleIds: selectedRoleIds,
         });
         showToast("success", `User "${username}" created`);
@@ -412,6 +467,8 @@
     <div class="flex justify-center py-12">
       <span class="loading loading-spinner loading-lg text-primary"></span>
     </div>
+  {:else if loadError !== ""}
+    <p role="alert" class="text-sm" data-testid="user-load-error">{loadError}</p>
   {:else}
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
       <!-- User form -->
@@ -433,43 +490,66 @@
             </label>
 
             <!-- Email -->
-            <label class="form-control w-full">
-              <div class="label"><span class="label-text">Email</span></div>
-              <input
-                type="email"
-                class="input input-bordered input-sm w-full"
-                placeholder="user@example.com"
-                data-testid="user-email"
-                bind:value={email}
-                disabled={existingUser !== null && existingUser.system}
-              />
-            </label>
+            <div>
+              <label class="form-control w-full">
+                <div class="label"><span class="label-text">Email</span></div>
+                <input
+                  type="email"
+                  class="input input-bordered input-sm w-full"
+                  placeholder="user@example.com"
+                  data-testid="user-email"
+                  bind:value={email}
+                  oninput={() => (emailError = "")}
+                  aria-invalid={emailError !== ""}
+                  aria-describedby={emailError !== "" ? "user-email-error" : undefined}
+                  disabled={existingUser !== null && existingUser.system}
+                />
+              </label>
+              {#if emailError !== ""}
+                <p
+                  id="user-email-error"
+                  role="alert"
+                  class="text-error pt-1 text-xs"
+                  data-testid="user-email-error"
+                >
+                  {emailError}
+                </p>
+              {/if}
+            </div>
 
             <!-- Display name -->
-            <label class="form-control w-full">
-              <div class="label"><span class="label-text">Display Name</span></div>
-              <input
-                type="text"
-                class="input input-bordered input-sm w-full"
-                placeholder="Optional display name"
-                data-testid="user-name"
-                bind:value={displayName}
-                disabled={existingUser !== null && existingUser.system}
-              />
-            </label>
+            <div>
+              <label class="form-control w-full">
+                <div class="label"><span class="label-text">Display Name</span></div>
+                <input
+                  type="text"
+                  class="input input-bordered input-sm w-full"
+                  placeholder="Optional display name"
+                  data-testid="user-name"
+                  bind:value={displayName}
+                  oninput={() => (nameError = "")}
+                  aria-invalid={nameError !== ""}
+                  aria-describedby={nameError !== "" ? "user-name-error" : undefined}
+                  disabled={existingUser !== null && existingUser.system}
+                />
+              </label>
+              {#if nameError !== ""}
+                <p
+                  id="user-name-error"
+                  role="alert"
+                  class="text-error pt-1 text-xs"
+                  data-testid="user-name-error"
+                >
+                  {nameError}
+                </p>
+              {/if}
+            </div>
 
-            <!-- Tenant ID -->
-            <label class="form-control w-full" for="user-detail-tenant">
-              <div class="label"><span class="label-text">Tenant ID</span></div>
-              <TenantSelect
-                id="user-detail-tenant"
-                {client}
-                bind:value={tenantId}
-                allowEmpty={false}
-                allowCreate={true}
-                size="sm"
-              />
-            </label>
+            <!-- Tenant: a record is created in, and stays in, the caller's own -->
+            <div class="form-control w-full" data-testid="user-tenant">
+              <div class="label"><span class="label-text">Tenant</span></div>
+              <p class="text-sm">{existingUser?.tenantId ?? "Your tenant"}</p>
+            </div>
           </div>
 
           <!-- Metadata (existing users only) -->
@@ -506,9 +586,22 @@
       <div class="card bg-base-200 shadow">
         <div class="card-body">
           <h3 class="card-title text-base">Roles</h3>
-          {#if availableRoles.length === 0}
+          {#if rolesNote !== ""}
+            <p class="text-sm" data-testid="user-roles-note">{rolesNote}</p>
+            <div>
+              <button
+                class="btn btn-outline btn-sm"
+                data-testid="user-roles-more"
+                disabled={loadingMoreRoles}
+                onclick={() => void loadMoreRoles()}
+              >
+                Load more roles
+              </button>
+            </div>
+          {:else if availableRoles.length === 0}
             <p class="text-base-content/50 text-sm">No roles available.</p>
-          {:else}
+          {/if}
+          {#if availableRoles.length > 0}
             <div class="flex flex-col gap-1 max-h-80 overflow-y-auto">
               {#each availableRoles as role (role.id)}
                 <label class="label cursor-pointer justify-start gap-3 rounded px-2 hover:bg-base-300">
@@ -538,23 +631,32 @@
     </div>
 
     <!-- Database access summary -->
-    {#if databases.length > 0}
-      <div class="card bg-base-200 shadow">
+    {#if databasesNote !== ""}
+      <p class="text-sm" data-testid="user-databases-note">{databasesNote}</p>
+    {:else if databases.length > 0}
+      <div class="card bg-base-200 shadow" data-testid="user-database-access">
         <div class="card-body">
           <h3 class="card-title text-base">Database Access</h3>
-          <p class="text-base-content/70 text-sm">
-            Databases accessible through assigned roles.
-          </p>
-          <div class="flex flex-wrap gap-2 pt-2">
-            {#each accessibleDatabases as db (db.name)}
-              <span class="badge badge-lg badge-primary gap-1">
-                {db.name}
-              </span>
-            {/each}
-            {#if accessibleDatabases.length === 0}
-              <span class="text-base-content/50 text-sm">No database access.</span>
-            {/if}
-          </div>
+          {#if !access.known}
+            <p class="text-sm" data-testid="user-database-access-unknown">
+              Database access is not known. {access.reason} To check one operation, ask the server on
+              the Authorize page.
+            </p>
+          {:else}
+            <p class="text-base-content/70 text-sm">
+              Databases accessible through assigned roles. Roles of the user's groups are not counted.
+            </p>
+            <div class="flex flex-wrap gap-2 pt-2">
+              {#each access.databases as db (db.name)}
+                <span class="badge badge-lg badge-primary gap-1">
+                  {db.name}
+                </span>
+              {/each}
+              {#if access.databases.length === 0}
+                <span class="text-base-content/50 text-sm">No database access.</span>
+              {/if}
+            </div>
+          {/if}
         </div>
       </div>
     {/if}

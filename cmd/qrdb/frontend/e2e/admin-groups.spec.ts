@@ -224,83 +224,41 @@ test.describe("Admin - Group Management", () => {
       },
     });
 
-    test("switching the tenant reloads roles and clears the selection", async ({ page }) => {
+    test("a new group is created in the caller's tenant without asking for one", async ({
+      page,
+    }) => {
       await waitForShell(page);
-      const seed = (name: string, tenantId: string): Promise<string> =>
-        page.evaluate(
-          ([n, t]: [string, string]) => {
-            const w = window as unknown as Record<string, unknown>;
-            const go = w.go as {
-              main: {
-                RoleBinding: {
-                  Create: (req: {
-                    name: string;
-                    tenantId: string;
-                    permissions?: string[];
-                  }) => Promise<{ id: string }>;
-                };
-              };
-            };
-            return go.main.RoleBinding.Create({
-              name: n,
-              tenantId: t,
-              permissions: ["kv:read"],
-            }).then((r) => r.id);
-          },
-          [name, tenantId] as [string, string],
-        );
-      await seed("reader", "default");
-      const auditorID = await seed("auditor", "acme");
+      const readerID = await seedRole(page, "reader");
       await openGroupsView(page);
 
       await page.getByTestId("groups-create").click();
-      await expect(page.getByTestId("group-create-sheet")).toBeVisible();
-      await page.getByTestId("group-tenant").selectOption("default");
+      const sheet = page.getByTestId("group-create-sheet");
+      await expect(sheet.getByTestId("group-tenant")).toContainText("Your tenant");
+      await expect(sheet.getByRole("combobox")).toHaveCount(0);
       await page.getByTestId("group-name").fill("compliance");
       await roleSwitch(page, "reader").click();
-      await expect(roleSwitch(page, "reader")).toHaveAttribute("aria-checked", "true");
-
-      await page.getByTestId("group-tenant").selectOption("acme");
-
-      await expect(roleSwitch(page, "reader")).toHaveCount(0);
-      await expect(roleSwitch(page, "auditor")).toBeVisible();
-      await expect(roleSwitch(page, "auditor")).toHaveAttribute("aria-checked", "false");
-      await roleSwitch(page, "auditor").click();
       await page.getByTestId("group-save").click();
 
-      const stored = (): Promise<GroupWire | null> =>
-        page.evaluate((n: string) => {
-          const w = window as unknown as Record<string, unknown>;
-          const go = w.go as {
-            main: {
-              GroupBinding: {
-                GetByName: (req: { name: string; tenantID?: string }) => Promise<GroupWire>;
-              };
-            };
-          };
-          return go.main.GroupBinding.GetByName({ name: n, tenantID: "acme" }).catch(() => null);
-        }, "compliance");
-      await expect.poll(async () => (await stored())?.roleIDs ?? null).toEqual([auditorID]);
-      expect((await stored())!.tenantID).toBe("acme");
-      // The list follows the new group to its tenant.
-      await expect(page.getByTestId("groups-tenant")).toHaveValue("acme");
+      await expect(sheet).toHaveCount(0);
+      const group = await getGroupByName(page, "compliance");
+      expect(group!.roleIDs).toEqual([readerID]);
+      expect(group!.tenantID).toBe("default");
       await expect(
         page.getByTestId("groups-table").getByRole("cell", { name: "compliance", exact: true }),
       ).toBeVisible();
     });
 
-    test("adds a member to a group of another tenant from that tenant's users", async ({ page }) => {
+    test("adds a member to a group from its tenant's users only", async ({ page }) => {
       await waitForShell(page);
-      await seedGroup(page, "acme-ops", [], "acme");
-      await seedUser(page, "dave", "default");
-      const erinID = await seedUser(page, "erin", "acme");
+      await seedGroup(page, "own-ops");
+      await seedUser(page, "dave", "acme");
+      const erinID = await seedUser(page, "erin", "default");
       await openGroupsView(page);
-      await page.getByTestId("groups-tenant").selectOption("acme");
-      await openGroup(page, "acme-ops");
+      await openGroup(page, "own-ops");
 
       const members = page.getByTestId("group-members");
       await expect(members.getByTestId("group-members-empty")).toBeVisible();
-      // The picker offers the group's tenant's users, not the caller's.
+      // The picker offers the group's tenant's users, not another tenant's.
       const picker = page.getByTestId("group-member-user");
       await expect(picker.locator("option", { hasText: "erin" })).toHaveCount(1);
       await expect(picker.locator("option", { hasText: "dave" })).toHaveCount(0);

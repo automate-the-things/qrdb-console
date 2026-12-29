@@ -11,26 +11,6 @@
 // 2. Commercial License
 //    Contact licensing@automatethethings.com for commercial licensing options.
 
-import type { Client } from "@qrdb/sdk";
-
-/**
- * Returns the tenant a create form starts on: "default" when the server
- * lists it, else the first tenant the server lists (System on a fresh
- * daemon), else "" so the picker shows its placeholder.
- */
-export async function defaultTenantId(client: Client): Promise<string> {
-  try {
-    const resp = await client.tenants.list();
-    const tenants = resp.tenants ?? [];
-    if (tenants.some((t) => t.id === "default")) {
-      return "default";
-    }
-    return tenants[0]?.id ?? "";
-  } catch {
-    return "";
-  }
-}
-
 /**
  * Returns the text to show for a failed request: the server's own error
  * text when the response body carries one, else the error message, else
