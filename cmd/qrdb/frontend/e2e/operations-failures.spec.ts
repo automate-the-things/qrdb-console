@@ -261,6 +261,52 @@ test.describe("Backups page (web/REST transport)", () => {
     expect(seen.gets).toEqual(["b-a"]);
   });
 
+  /** Opens b-a's sheet and verifies it; the test then changes what the server answers. */
+  async function openVerified(page: Page): Promise<{ now: Record<string, unknown> | null; refresh: () => Promise<void> }> {
+    const server: { now: Record<string, unknown> | null } = { now: backup("b-a") };
+    await page.route("**/v1/backups/list**", (route) => json(route, { backups: server.now === null ? [] : [server.now] }));
+    await page.route("**/v1/backups/b-a", (route) =>
+      server.now === null ? json(route, { error: "backup not found" }, 404) : json(route, server.now),
+    );
+    await page.route("**/v1/backups/b-a/verify", (route) => json(route, { valid: true, errors: [] }));
+    await openBackups(page);
+    await page.getByTestId("backups-table-row").filter({ hasText: "b-a" }).click();
+    await page.getByTestId("backup-verify").click();
+    await expect(page.getByTestId("backup-verify-result")).toContainText("Checksum verified.", { timeout: LOAD_TIMEOUT });
+    // The open sheet covers the button, so the click is dispatched to it.
+    const refresh = (): Promise<void> => page.getByTestId("backups-refresh").dispatchEvent("click");
+    return Object.assign(server, { refresh });
+  }
+
+  test("a refresh that finds another checksum shows it and drops the verification", async ({ page }) => {
+    const server = await openVerified(page);
+    server.now = { ...backup("b-a"), checksum: "sum-rewritten" };
+    await server.refresh();
+    await expect(page.getByTestId("backup-detail")).toContainText("sum-rewritten", { timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("backup-verify-result")).toHaveCount(0);
+
+    // Verify checks the backup as it is now.
+    await page.getByTestId("backup-verify").click();
+    await expect(page.getByTestId("backup-verify-result")).toContainText("Checksum verified.", { timeout: LOAD_TIMEOUT });
+  });
+
+  test("a refresh that no longer lists the open backup shows no details and no verification", async ({ page }) => {
+    const server = await openVerified(page);
+    server.now = null;
+    await server.refresh();
+    await expect(page.getByTestId("backup-detail-error")).toContainText("backup not found", { timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("backup-detail")).toHaveCount(0);
+    await expect(page.getByTestId("backup-verify-result")).toHaveCount(0);
+  });
+
+  test("a refresh that finds another status shows it and keeps the verification", async ({ page }) => {
+    const server = await openVerified(page);
+    server.now = { ...backup("b-a"), status: "archived" };
+    await server.refresh();
+    await expect(page.getByTestId("backup-detail")).toContainText("archived", { timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("backup-verify-result")).toContainText("Checksum verified.");
+  });
+
   test("sorting by size compares the sizes, not their text", async ({ page }) => {
     await routeBackups(page, [backup("b-big", 1024 * 1024), backup("b-small", 900 * 1024)]);
     await openBackups(page);

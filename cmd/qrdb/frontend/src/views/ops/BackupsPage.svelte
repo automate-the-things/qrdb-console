@@ -25,6 +25,7 @@
   import type { Column } from "../../components/ui/index.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
   import { errorText } from "../cluster/cluster-form.ts";
+  import { refreshEffect } from "./backup-refresh.ts";
 
   let { client }: { client: Client } = $props();
 
@@ -39,6 +40,8 @@
   let detailLoading = $state(false);
   let detailError = $state("");
   let verifyResult = $state<VerifyResult | null>(null);
+  // Counts the verifications a refresh dropped: one still in flight is dropped too.
+  let verifyDropped = 0;
   let confirmDelete = $state(false);
   // Identity of the latest detail lookup; a newer one or closing drops it.
   let detailRequest = 0;
@@ -125,6 +128,7 @@
       backups = [...(await client.backups.list()).backups];
       listError = "";
       listed = true;
+      refreshOpenDetail();
     } catch (err: unknown) {
       listError = `The node did not return its backups: ${errorText(err)}. Check the connection, then refresh.`;
       showToast("error", `${errorText(err)}.`);
@@ -146,6 +150,20 @@
     } finally {
       if (request === detailRequest) detailLoading = false;
     }
+  }
+
+  /** Brings the open backup's sheet in line with the list that was just read. */
+  function refreshOpenDetail(): void {
+    const id = detailId;
+    // Nothing shown yet: the sheet's own first read is still on its way.
+    if (id === null || (detail === null && detailLoading)) return;
+    const effect = refreshEffect(detail, backups.find((b) => b.id === id));
+    if (effect === "same") return;
+    if (effect === "replaced") {
+      verifyResult = null;
+      verifyDropped += 1;
+    }
+    void loadDetail(id);
   }
 
   $effect(() => {
@@ -205,10 +223,12 @@
 
   async function verify(id: string): Promise<void> {
     busy = true;
+    const dropped = verifyDropped;
     try {
       const result = await client.backups.verify(id);
-      // The answer belongs to this backup's sheet only; the toast names it.
-      if (detailId === id) verifyResult = result;
+      // The answer belongs to this backup's sheet, as it was when asked; the
+      // toast names it.
+      if (detailId === id && dropped === verifyDropped) verifyResult = result;
       showToast(
         result.valid ? "success" : "error",
         result.valid ? `Backup ${id} verified` : `Backup ${id} failed verification`,
