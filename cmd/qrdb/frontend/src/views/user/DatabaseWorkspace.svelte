@@ -62,6 +62,13 @@
   // scoping; admin/system views elsewhere also keep the unscoped client.
   const dbClient = $derived(client.databaseScoped(database.name));
 
+  // The tool views are remounted for another database, so nothing chosen in
+  // one (a vector namespace) is acted on in the next. The key is a string: a
+  // reload of the database list keeps the views. KVExplorer is not keyed: it
+  // resets itself on a switch, and must stay mounted for a bulk delete to
+  // finish in the database it was started in.
+  const databaseKey = $derived(JSON.stringify([database.tenantId ?? "", database.name]));
+
   // The database the data views read (connection profile, tenant, database)
   // and the fingerprint of its store: KVExplorer remembers revision support
   // in the shared revisionSupportCache under both, so a database recreated
@@ -183,44 +190,48 @@
     {#snippet panel(tool)}
       {#if tool === 'data'}
         <KVExplorer client={dbClient} {revisionScope} {revisionFingerprint} />
-      {:else if tool === 'collections'}
-        <CollectionView {client} {database} />
-      {:else if tool === 'indexes'}
-        <IndexManager client={dbClient} />
-      {:else if tool === 'transactions'}
-        <TransactionView client={dbClient} />
-      {:else if tool === 'batch'}
-        <BatchView client={dbClient} />
-      {:else if tool === 'watch'}
-        <WatchView client={dbClient} />
-      {:else if tool === 'leases'}
-        <LeaseManager client={dbClient} />
-      {:else if tool === 'locks'}
-        <LockManager client={dbClient} />
-      {:else if tool === 'timeseries'}
-        <TimeSeriesView client={dbClient} />
-      {:else if tool === 'vector'}
-        <VectorView client={dbClient} />
-      {:else if tool === 'rag'}
-        {#if ragAdvertised === false}
-          <p class="text-sm text-lichen" data-testid="rag-absent">This server has no RAG service.</p>
-        {:else}
-          <RAGView client={dbClient} />
-        {/if}
-      {:else if tool === 'vlog'}
-        {#if logService === true}
-          <VlogView client={dbClient} />
-        {:else if logService === false}
-          <p class="text-sm text-lichen" data-testid="vlog-absent">This server has no verifiable-log service.</p>
-        {/if}
-      {:else if tool === 'sql'}
-        {#if sqlCaps.sql === false}
-          <p class="text-sm text-lichen" data-testid="sql-absent">This server was built without SQL support.</p>
-        {:else}
-          <SQLBrowserScoped {client} {database} />
-        {/if}
-      {:else if tool === 'db-settings'}
-        <DatabaseSettingsView {client} {database} />
+      {:else}
+        {#key databaseKey}
+          {#if tool === 'collections'}
+            <CollectionView {client} {database} />
+          {:else if tool === 'indexes'}
+            <IndexManager client={dbClient} />
+          {:else if tool === 'transactions'}
+            <TransactionView client={dbClient} />
+          {:else if tool === 'batch'}
+            <BatchView client={dbClient} />
+          {:else if tool === 'watch'}
+            <WatchView client={dbClient} database={database.name} />
+          {:else if tool === 'leases'}
+            <LeaseManager client={dbClient} />
+          {:else if tool === 'locks'}
+            <LockManager client={dbClient} />
+          {:else if tool === 'timeseries'}
+            <TimeSeriesView client={dbClient} />
+          {:else if tool === 'vector'}
+            <VectorView client={dbClient} />
+          {:else if tool === 'rag'}
+            {#if ragAdvertised === false}
+              <p class="text-sm text-lichen" data-testid="rag-absent">This server has no RAG service.</p>
+            {:else}
+              <RAGView client={dbClient} />
+            {/if}
+          {:else if tool === 'vlog'}
+            {#if logService === true}
+              <VlogView client={dbClient} />
+            {:else if logService === false}
+              <p class="text-sm text-lichen" data-testid="vlog-absent">This server has no verifiable-log service.</p>
+            {/if}
+          {:else if tool === 'sql'}
+            {#if sqlCaps.sql === false}
+              <p class="text-sm text-lichen" data-testid="sql-absent">This server was built without SQL support.</p>
+            {:else}
+              <SQLBrowserScoped {client} {database} />
+            {/if}
+          {:else if tool === 'db-settings'}
+            <DatabaseSettingsView {client} {database} />
+          {/if}
+        {/key}
       {/if}
     {/snippet}
   </Tabs>
