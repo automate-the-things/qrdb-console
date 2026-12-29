@@ -87,14 +87,23 @@
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   // Every opening (or a switch to another tenant) starts a fresh wizard;
-  // closing the sheet stops any poll of the previous one.
+  // closing the sheet stops any poll of the previous one and takes its
+  // confirm dialog with it.
   $effect(() => {
     if (open && tenantId !== "") {
       untrack(reset);
-      return stopPolling;
+      return () => {
+        stopPolling();
+        confirming = false;
+      };
     }
     return undefined;
   });
+
+  /** Whether the sheet is still open for the tenant a request was sent for. */
+  function isShown(id: string): boolean {
+    return open && tenantId === id;
+  }
 
   function reset(): void {
     stopPolling();
@@ -104,6 +113,7 @@
     total = "5";
     mechanism = "swap";
     availability = "quiesced";
+    busy = false;
     confirming = false;
     inProgress = false;
     succeeded = false;
@@ -124,7 +134,8 @@
   /**
    * Starts the migration on the tenant's dedicated barrier and polls for
    * completion. The server refuses an already-keyed source (409), a tenant
-   * that shares the system barrier (403), or invalid options (400).
+   * that shares the system barrier (403), or invalid options (400). A reply
+   * that arrives after the sheet left the tenant only raises its toast.
    */
   async function enable(): Promise<void> {
     const id = tenantId;
@@ -142,36 +153,44 @@
           : {}),
       };
       const resp = await client.seal.enableEncryption(req);
-      confirming = false;
+      if (isShown(id)) confirming = false;
       if (resp.status === "migration_started") {
-        inProgress = true;
         showToast("info", `Encryption migration started for tenant "${id}".`);
-        startPolling(id);
+        if (isShown(id)) {
+          inProgress = true;
+          startPolling(id);
+        }
       } else {
         showToast("info", resp.status);
       }
     } catch (err: unknown) {
-      confirming = false;
-      showToast("error", errorText(err, "Failed to enable encryption"));
+      const reason = errorText(err, "Failed to enable encryption");
+      if (isShown(id)) {
+        confirming = false;
+        showToast("error", reason);
+      } else {
+        showToast("error", `Tenant "${id}": ${reason}`);
+      }
     } finally {
-      busy = false;
+      if (isShown(id)) busy = false;
     }
   }
 
   /**
    * Polls the tenant barrier status until its strategy is keyed. The
    * migration briefly recycles the data plane, so a failed read is retried;
-   * after POLL_MAX_ATTEMPTS a timeout is surfaced.
+   * after POLL_MAX_ATTEMPTS a timeout is surfaced. An answer still in flight
+   * when its poll stopped is dropped, also when another poll runs by then.
    */
   function startPolling(id: string): void {
     stopPolling();
     let attempts = 0;
-    pollTimer = setInterval(() => {
+    const timer = setInterval(() => {
       void (async () => {
         attempts += 1;
         try {
           const s = await client.tenants.barrierStatus(id);
-          if (pollTimer === null) return;
+          if (pollTimer !== timer) return;
           if (s.strategy !== "none" && s.strategy !== "") {
             stopPolling();
             inProgress = false;
@@ -183,7 +202,7 @@
         } catch {
           // Transient failure while the data plane recycles: keep polling.
         }
-        if (attempts >= POLL_MAX_ATTEMPTS && pollTimer !== null) {
+        if (attempts >= POLL_MAX_ATTEMPTS && pollTimer === timer) {
           stopPolling();
           inProgress = false;
           showToast(
@@ -193,6 +212,7 @@
         }
       })();
     }, POLL_INTERVAL_MS);
+    pollTimer = timer;
   }
 
   function stopPolling(): void {
