@@ -114,6 +114,37 @@ test.describe("Database state shared with the navigation and the workspace", () 
     await expect(table.getByText("orders", { exact: true })).toHaveCount(0);
   });
 
+  test("a late drop answer leaves another database's page open", async ({ page }) => {
+    await openApp(page);
+    await openDetail(page, "orders");
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        go: { main: { DatabaseBinding: { Drop: (...args: unknown[]) => Promise<unknown> } } };
+        releaseDrop: () => void;
+      };
+      const binding = w.go.main.DatabaseBinding;
+      const original = binding.Drop;
+      const gate = new Promise<void>((resolve) => (w.releaseDrop = resolve));
+      binding.Drop = async (...args) => {
+        const answer = await original(...args);
+        await gate;
+        return answer;
+      };
+    });
+    await drop(page);
+    // The browser's Back: it works while the busy confirm dialog covers the page.
+    await page.goBack();
+    await expect(page.getByTestId("database-detail")).toHaveCount(0);
+    await openDetail(page, "stock");
+    await page.evaluate(() => (window as unknown as { releaseDrop: () => void }).releaseDrop());
+
+    await expect(page.getByText('Database "orders" dropped')).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page).toHaveURL(/sheet=database-stock/);
+    await expect(page.getByTestId("database-info")).toBeVisible();
+    await leaveDetail(page);
+    await expect(page.getByTestId("database-table").getByText("orders", { exact: true })).toHaveCount(0);
+  });
+
   test("a database whose drop is refused stays in the rail", async ({ page }) => {
     await openApp(page);
     await openDetail(page, "orders");

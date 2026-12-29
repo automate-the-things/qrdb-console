@@ -72,10 +72,14 @@
     void fetchDatabases();
   }
 
-  /** Leaves a dropped database's page; its row goes even if the read fails. */
+  /**
+   * Leaves a dropped database's page, unless another page was opened before
+   * the answer; its row goes even if the read fails.
+   */
   function dropped(name: string): void {
     databases = databases.filter((d) => d.name !== name);
-    back();
+    if (detailName === name) closeSheet();
+    void fetchDatabases();
   }
 
   onMount(() => {
