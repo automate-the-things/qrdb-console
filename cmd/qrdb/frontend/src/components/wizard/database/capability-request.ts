@@ -42,14 +42,50 @@ async function fetchAnswer(source: CapabilitySource): Promise<ProtocolAnswer> {
   }
 }
 
-export class CapabilityRequest {
-  #visit = 0;
+/** The protocols the user chose for the new database. */
+export interface ProtocolChoice {
+  readonly mysql: boolean;
+  readonly postgresql: boolean;
+  readonly etcd: boolean;
+}
 
-  /** Asks for a visit of the Protocols step; `onAnswer` runs only while that visit is the latest. */
-  async ask(source: CapabilitySource, onAnswer: (answer: ProtocolAnswer) => void): Promise<void> {
-    const visit = ++this.#visit;
-    const answer = await fetchAnswer(source);
-    if (visit === this.#visit) onAnswer(answer);
+/** Why the database is not created with this choice, or "" when the server serves all of it. */
+export function choiceRefusal(choice: ProtocolChoice, answer: ProtocolAnswer): string {
+  const unserved: string[] = [];
+  if (choice.mysql && answer.sql.mysql === false) unserved.push("MySQL");
+  if (choice.postgresql && answer.sql.postgresql === false) unserved.push("PostgreSQL");
+  if (choice.etcd && !answer.etcd && answer.error === "") unserved.push("etcd");
+  if (unserved.length > 0) {
+    return `The database was not created: this server does not support ${unserved.join(" and ")}.`;
+  }
+  if (choice.etcd && !answer.etcd) {
+    return `The database was not created: etcd is selected and the server's capabilities could not be read: ${answer.error}`;
+  }
+  return "";
+}
+
+export class CapabilityRequest {
+  #latest: { readonly server: string; readonly answer: Promise<ProtocolAnswer> } | null = null;
+
+  /**
+   * Asks `server` for a visit of the Protocols step; `onAnswer` runs only
+   * while that visit is the latest, and before anyone who waits on `answerOf`.
+   */
+  async ask(source: CapabilitySource, server: string, onAnswer: (answer: ProtocolAnswer) => void): Promise<void> {
+    const visit = {
+      server,
+      answer: fetchAnswer(source).then((answer) => {
+        if (visit === this.#latest) onAnswer(answer);
+        return answer;
+      }),
+    };
+    this.#latest = visit;
+    await visit.answer;
+  }
+
+  /** What `server` serves: the answer of the latest visit, or a new one when that visit asked another server. */
+  answerOf(source: CapabilitySource, server: string): Promise<ProtocolAnswer> {
+    return this.#latest?.server === server ? this.#latest.answer : fetchAnswer(source);
   }
 }
 
