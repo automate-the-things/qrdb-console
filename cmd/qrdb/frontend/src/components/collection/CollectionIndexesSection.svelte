@@ -35,7 +35,7 @@
   import type { Column, Option } from "../ui/index.ts";
   import { showToast } from "../../stores/toast.svelte.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
-  import { CREATE_INDEX_SHEET, extractDocId } from "./types.ts";
+  import { CREATE_INDEX_SHEET, documentIdInKey } from "./types.ts";
 
   let {
     client,
@@ -94,6 +94,20 @@
   let scanEnd = $state("");
   let scanning = $state(false);
   let scanResults: IndexScanResponse | null = $state(null);
+
+  // An index covers the whole database, so an answer can name documents of
+  // other collections and plain keys.
+  const queryIds = $derived.by(() => (queryResults === null ? null : documentIds(queryResults.keys)));
+  const scanRows = $derived.by(() =>
+    (scanResults?.entries ?? [])
+      .map((e) => ({ value: e.value, ids: documentIds(e.keys).join(", ") }))
+      .filter((r) => r.ids !== ""),
+  );
+
+  /** The IDs of this collection's documents among the keys of an index answer. */
+  function documentIds(keys: readonly string[]): string[] {
+    return keys.map((k) => documentIdInKey(k, database, collection)).filter((id) => id !== null);
+  }
 
   const indexColumns: Column<IndexRow>[] = [
     { id: "field", label: "Field name", mono: true, value: (r) => r.field },
@@ -275,15 +289,15 @@
       <Button type="submit" variant="primary" busy={querying}>Query</Button>
     </form>
     <h3 class="text-sm font-semibold text-bone">Results</h3>
-    {#if queryResults === null}
+    {#if queryIds === null}
       <p class="text-sm text-lichen">No results</p>
-    {:else if queryResults.keys.length === 0}
+    {:else if queryIds.length === 0}
       <p class="text-sm text-lichen">No matching entries found.</p>
     {:else}
       <Table
         caption="Query results"
         columns={queryColumns}
-        rows={queryResults.keys.map((k, i) => ({ n: i + 1, id: extractDocId(k) }))}
+        rows={queryIds.map((id, i) => ({ n: i + 1, id }))}
         rowkey={(r) => String(r.n)}
         data-testid="collection-index-query-results"
       />
@@ -316,11 +330,11 @@
       </div>
       <Button type="submit" variant="primary" busy={scanning}>Scan</Button>
     </form>
-    {#if scanResults !== null && scanResults.entries.length > 0}
+    {#if scanRows.length > 0}
       <Table
         caption="Scan results"
         columns={scanColumns}
-        rows={scanResults.entries.map((e) => ({ value: e.value, ids: e.keys.map(extractDocId).join(", ") }))}
+        rows={scanRows}
         rowkey={(r) => r.value}
         data-testid="collection-index-scan-results"
       />

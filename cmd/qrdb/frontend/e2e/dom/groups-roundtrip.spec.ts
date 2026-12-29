@@ -139,7 +139,6 @@ test("groups create, member add/remove, edit, delete round-trip (UI ↔ live dae
   await openGroups(page);
   await page.getByTestId("groups-create").click();
   await expect(page.getByTestId("group-create-sheet")).toBeVisible();
-  await page.getByTestId("group-tenant").selectOption(TENANT);
   await page.getByTestId("group-name").fill(GROUP);
   await page.getByTestId("group-description").fill("Pager rota");
   const role = page.getByTestId(`group-role-${ROLE}`);

@@ -73,12 +73,27 @@ function applyTheme(theme: Theme): void {
 }
 
 /**
- * Persists the given theme to localStorage. Safe to call during SSR
- * (no-ops when `localStorage` is unavailable).
+ * Reads the persisted theme, or the default when none is saved or the browser
+ * blocks storage: then even naming `localStorage` throws.
+ */
+function readTheme(): Theme {
+    try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        return stored !== null && isValidTheme(stored) ? stored : DEFAULT_THEME;
+    } catch {
+        return DEFAULT_THEME;
+    }
+}
+
+/**
+ * Persists the given theme to localStorage. When the browser blocks storage
+ * the theme lasts until the page is reloaded.
  */
 function persistTheme(theme: Theme): void {
-    if (typeof localStorage !== 'undefined') {
+    try {
         localStorage.setItem(STORAGE_KEY, theme);
+    } catch (err: unknown) {
+        console.warn('[theme] the theme was not saved', err);
     }
 }
 
@@ -103,15 +118,7 @@ export function toggleTheme(): void {
  * application initialization.
  */
 export function initTheme(): void {
-    let theme: Theme = DEFAULT_THEME;
-
-    if (typeof localStorage !== 'undefined') {
-        const stored = localStorage.getItem(STORAGE_KEY);
-        if (stored !== null && isValidTheme(stored)) {
-            theme = stored;
-        }
-    }
-
+    const theme = readTheme();
     themeStore.theme = theme;
     applyTheme(theme);
 }

@@ -23,7 +23,7 @@
  * tab can manage multiple qrdbd servers without any desktop dependency.
  */
 
-import type { Client } from "@qrdb/sdk";
+import type { Client, ImbalanceReport, PeersResponse } from "@qrdb/sdk";
 import { isDesktop, TransportError } from "@qrdb/sdk";
 import { isEmbeddingServiceAbsent } from "../lib/embeddingService.ts";
 
@@ -170,6 +170,35 @@ const WEB_PROFILES_KEY = 'qrdb:profiles:v1';
 /** localStorage key used to store the active profile ID in web mode. */
 const WEB_ACTIVE_KEY = 'qrdb:active-profile:v1';
 
+/** The detected mode of one saved server, as stored under {@link webModeKey}. */
+interface RecordedMode {
+    /** The address that answered; the record says nothing about another one. */
+    address: string | undefined;
+    serverMode: 'standalone' | 'raft';
+    clusterNodeCount: number;
+}
+
+/**
+ * localStorage key of the detected mode of one saved server. It is kept apart
+ * from the profile list: the list is shared by every tab, and writing it back
+ * to record a mode would undo what another tab saved or deleted.
+ */
+function webModeKey(profileId: string): string {
+    return `qrdb:server-mode:v1:${profileId}`;
+}
+
+/** The profile with the mode last detected at its address, if one is recorded. */
+function withRecordedMode(profile: ConnectionProfile): ConnectionProfile {
+    const raw = localStorage.getItem(webModeKey(profile.id));
+    if (raw === null) return profile;
+    try {
+        const { address, serverMode, clusterNodeCount } = JSON.parse(raw) as RecordedMode;
+        return address === profile.external?.address ? { ...profile, serverMode, clusterNodeCount } : profile;
+    } catch {
+        return profile;
+    }
+}
+
 /**
  * LocalStoragePersistence persists connection profiles to localStorage.
  *
@@ -179,13 +208,7 @@ const WEB_ACTIVE_KEY = 'qrdb:active-profile:v1';
  */
 const localStoragePersistence: ProfilePersistence = {
     async load(_client: Client): Promise<ConnectionProfile[]> {
-        const raw = localStorage.getItem(WEB_PROFILES_KEY);
-        if (raw === null) return [];
-        try {
-            return JSON.parse(raw) as ConnectionProfile[];
-        } catch {
-            return [];
-        }
+        return webSavedProfiles().map(withRecordedMode);
     },
 
     async save(_client: Client, profiles: ConnectionProfile[]): Promise<void> {
@@ -239,6 +262,36 @@ function builtinWebProfile(): ConnectionProfile {
     };
 }
 
+/** The profiles saved in localStorage; none when it holds no readable list. */
+function webSavedProfiles(): ConnectionProfile[] {
+    const raw = localStorage.getItem(WEB_PROFILES_KEY);
+    if (raw === null) return [];
+    try {
+        return JSON.parse(raw) as ConnectionProfile[];
+    } catch {
+        return [];
+    }
+}
+
+/** profiles, with the built-in "This Server" first when it is not in them. */
+function withBuiltinProfile(profiles: ConnectionProfile[]): ConnectionProfile[] {
+    return profiles.some((p) => p.id === 'self') ? profiles : [builtinWebProfile(), ...profiles];
+}
+
+/**
+ * The profile a page works with: the preferred one while it is still saved,
+ * else the saved active one, else the built-in one. Every page of the browser
+ * shares the saved active ID, so a page that already works with a server
+ * names it here instead of following another page's switch.
+ */
+function webPageProfile(profiles: ConnectionProfile[], preferredId: string): ConnectionProfile {
+    for (const id of [preferredId, webGetActiveProfileId()]) {
+        const profile = profiles.find((p) => p.id === id);
+        if (profile !== undefined) return profile;
+    }
+    return profiles.find((p) => p.id === 'self') ?? builtinWebProfile();
+}
+
 /**
  * Returns the active profile ID persisted in localStorage, or '' if none.
  */
@@ -282,14 +335,16 @@ export const connManagerStore: ConnManagerState = $state({
  * loading, the store's loading flag is cleared.
  *
  * @param client - The SDK client singleton.
+ * @param preferredId - Web mode: the profile the page already works with. It
+ *   stays active while it is saved, whatever another page made active.
  */
-export async function loadProfiles(client: Client): Promise<void> {
+export async function loadProfiles(client: Client, preferredId = ''): Promise<void> {
     connManagerStore.loading = true;
     try {
         if (isDesktop()) {
             await loadDesktopProfiles(client);
         } else {
-            await loadWebProfiles(client);
+            await loadWebProfiles(client, preferredId);
         }
     } finally {
         connManagerStore.loading = false;
@@ -334,37 +389,28 @@ async function loadDesktopProfiles(client: Client): Promise<void> {
     }
 }
 
-async function loadWebProfiles(client: Client): Promise<void> {
-    let profiles = await persistence.load(client);
+async function loadWebProfiles(client: Client, preferredId: string): Promise<void> {
+    const saved = await persistence.load(client);
 
     // Auto-register the built-in "This Server" profile for the hosting origin
     // if it is not already present in localStorage.
-    const hasSelf = profiles.some((p) => p.id === 'self');
-    if (!hasSelf) {
-        const self = builtinWebProfile();
-        profiles = [self, ...profiles];
-        await persistence.save(client, profiles);
-    }
+    const profiles = withBuiltinProfile(saved);
+    if (profiles !== saved) await persistence.save(client, profiles);
 
     connManagerStore.profiles = profiles;
     // Embedded server creation is not available in web (browser) mode.
     connManagerStore.embeddedAvailable = false;
 
-    // Determine the active profile from localStorage. Default to 'self' when
-    // no active profile has been persisted yet.
-    let activeId = webGetActiveProfileId();
-    if (activeId === '' || !profiles.some((p) => p.id === activeId)) {
-        activeId = 'self';
-        webSetActiveProfileId(activeId);
-    }
+    // The saved active ID is written only when it names no saved profile:
+    // keeping this page's server does not change another page's choice.
+    const active = webPageProfile(profiles, preferredId);
+    const activeId = active.id;
+    if (!profiles.some((p) => p.id === webGetActiveProfileId())) webSetActiveProfileId(activeId);
     connManagerStore.activeProfileId = activeId;
 
-    // App.initialize connected to webStartupTarget(); retarget in case the
-    // saved active profile was missing and fell back to 'self'.
-    const active = profiles.find((p) => p.id === activeId);
-    if (active !== undefined) {
-        await retargetWebClient(client, active);
-    }
+    // App.initialize connected to webStartupServer(); retarget in case the
+    // saved profiles changed since (another page deleted that server, say).
+    await retargetWebClient(client, active);
 
     // Resolve connection state for each profile by probing the server.
     // The active profile (self) connects via the REST client that was already
@@ -439,19 +485,26 @@ function refusedViewsOf(
  * cluster would always present the standalone UI. We derive the mode from the
  * live topology: a server whose topology loads with at least one replica is
  * "raft", so a single-node Raft server still exposes the Cluster surfaces
- * (minting its first join token is how it grows). Only a server with no
- * readable topology (a minimal embeddable server, forbidden or unreachable)
- * resolves to "standalone". The database wizard keys its multi-node steps on
- * the node count, not on this mode (see isMultiNodeServer).
+ * (minting its first join token is how it grows). A caller refused the
+ * topology may still read the peers or the rebalance report, and either one
+ * shows a Raft server too (see clusterReadAnswered); that answer comes later,
+ * in `clusterAnswered`, so the connect does not wait for it. The database wizard
+ * keys its multi-node steps on the node count, not on this mode (see
+ * isMultiNodeServer).
  *
- * @returns The detected mode and the distinct cluster node count (0 when the
- *   topology could not be read).
+ * A server without the topology route (404, 501) is standalone. Any other
+ * failed read says nothing about the server, so what is known of it holds.
+ *
+ * @returns The detected mode with the distinct cluster node count (0 when it
+ *   is unknown), undefined when the read said nothing.
  */
-async function detectWebServerMode(
-    client: Client,
-): Promise<{ serverMode: 'standalone' | 'raft'; nodeCount: number; topologyRefused: boolean; refusedViews: Promise<string[]> }> {
-    let serverMode: 'standalone' | 'raft' = 'standalone';
-    let nodeCount = 0;
+async function detectWebServerMode(client: Client): Promise<{
+    detected: { serverMode: 'standalone' | 'raft'; nodeCount: number } | undefined;
+    topologyRefused: boolean;
+    refusedViews: Promise<string[]>;
+    clusterAnswered: Promise<boolean>;
+}> {
+    let detected: { serverMode: 'standalone' | 'raft'; nodeCount: number } | undefined;
     let topologyRefused = false;
     // Every probe runs at once; the connect does not wait for them.
     const probes = adminViewProbes(client);
@@ -460,6 +513,7 @@ async function detectWebServerMode(
     // view's own read route: a refusal (403) hides that view; any other
     // error keeps it, so the view shows its own error.
     const refusedViews = settled.then((results) => refusedViewsOf(probes, results));
+    const clusterAnswered = settled.then((results) => clusterReadAnswered(probes, results));
     try {
         const topology = await client.admin.getTopology();
         const replicaIds = new Set<string>();
@@ -468,14 +522,32 @@ async function detectWebServerMode(
                 replicaIds.add(replicaId);
             }
         }
-        nodeCount = replicaIds.size;
-        serverMode = nodeCount >= 1 ? 'raft' : 'standalone';
+        detected = { serverMode: replicaIds.size >= 1 ? 'raft' : 'standalone', nodeCount: replicaIds.size };
     } catch (err) {
-        // No topology endpoint (minimal embeddable server), forbidden, or
-        // unreachable → treat as standalone; cluster surfaces stay hidden.
-        if (isRefused(err)) topologyRefused = true;
+        if (isRefused(err)) {
+            topologyRefused = true;
+        } else if (err instanceof TransportError && (err.statusCode === 404 || err.statusCode === 501)) {
+            detected = { serverMode: 'standalone', nodeCount: 0 };
+        }
     }
-    return { serverMode, nodeCount, topologyRefused, refusedViews };
+    return { detected, topologyRefused, refusedViews, clusterAnswered };
+}
+
+/**
+ * Whether the peers or the rebalance report read answered with at least one
+ * shard or node, which only a Raft server does.
+ */
+function clusterReadAnswered(
+    probes: ReadonlyArray<readonly [string, unknown]>,
+    results: ReadonlyArray<PromiseSettledResult<unknown>>,
+): boolean {
+    return results.some((r, i) => {
+        if (r.status !== 'fulfilled') return false;
+        const view = probes[i]![0];
+        if (view === 'cluster') return ((r.value as Partial<PeersResponse>).shards ?? []).length > 0;
+        if (view === 'rebalance') return ((r.value as Partial<ImbalanceReport>).nodes ?? []).length > 0;
+        return false;
+    });
 }
 
 /**
@@ -621,6 +693,53 @@ export function isForbidden(err: unknown): boolean {
 }
 
 /**
+ * Whether the server serves requests: its public health route answers 200
+ * only then, and 503 while the server is sealed. It is the one sign left to a
+ * caller the server refuses the seal status.
+ */
+async function serverServes(client: Client): Promise<boolean> {
+    try {
+        await client.admin.health();
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** Follows the refused (403) seal status reads of a page that polls it. */
+export interface RefusedStatusReads {
+    /** Call it for a read that was answered in any other way. */
+    answered(): void;
+    /**
+     * Call it for a refused read: true when the server is unsealed, only the
+     * caller may not read so.
+     */
+    refused(): Promise<boolean>;
+}
+
+/**
+ * Decides what a refused seal status read says: nothing about the barrier by
+ * itself. The server counts as unsealed when two reads in a row are refused
+ * while it serves requests, so a refusal that passes changes nothing.
+ */
+export function followRefusedStatusReads(client: Client): RefusedStatusReads {
+    let reads = 0;
+    let lastServed = 0;
+    return {
+        answered: () => {
+            reads += 1;
+        },
+        refused: async () => {
+            const read = (reads += 1);
+            if (!(await serverServes(client))) return false;
+            const inARow = lastServed === read - 1 && lastServed !== 0;
+            lastServed = read;
+            return inARow;
+        },
+    };
+}
+
+/**
  * Reports whether the active server is a multi-node Raft cluster, which is what
  * the database wizard's Raft steps (replica count, etcd) need. A single-node
  * Raft server is "raft" for the admin nav but gets the wizard's single-node
@@ -639,13 +758,21 @@ export function isMultiNodeServer(): boolean {
  * reloads without re-probing being strictly required.
  */
 async function applyWebServerMode(client: Client, profileId: string): Promise<void> {
-    const { serverMode, nodeCount, topologyRefused, refusedViews } = await detectWebServerMode(client);
+    const saved = (): ConnectionProfile | undefined => connManagerStore.profiles.find((p) => p.id === profileId);
+    const asked = saved();
+    const { detected, topologyRefused, refusedViews, clusterAnswered } = await detectWebServerMode(client);
+    // Read again only now: a cluster answer of an earlier connect may have
+    // recorded Raft while this read was under way, and a read that says
+    // nothing keeps it.
+    const known = saved();
+    const { serverMode, nodeCount } = detected ?? {
+        serverMode: known?.serverMode ?? 'standalone',
+        nodeCount: known?.clusterNodeCount ?? 0,
+    };
     const generation = (viewProbeGeneration.get(profileId) ?? 0) + 1;
     viewProbeGeneration.set(profileId, generation);
     const topologyViews = topologyRefused ? ['topology'] : [];
-    connManagerStore.profiles = connManagerStore.profiles.map((p) =>
-        p.id === profileId ? { ...p, serverMode, clusterNodeCount: nodeCount } : p,
-    );
+    recordServerMode(profileId, serverMode, nodeCount);
     // Views refused by an earlier probe stay hidden until this probe settles.
     // With no earlier probe, the caller holds no admin view until this one
     // settles (see hasAdminViews): a plain user is never shown the admin
@@ -656,23 +783,54 @@ async function applyWebServerMode(client: Client, profileId: string): Promise<vo
         ...connManagerStore.refusedAdminViews,
         [profileId]: [...topologyViews, ...earlierViews, ...pending],
     };
-    if (connManagerStore.activeProfileId === profileId) {
-        connManagerStore.activeServerMode = serverMode;
-        connManagerStore.activeClusterNodeCount = nodeCount;
-    }
     // The view probes settle later; only the newest probe of a profile applies.
-    void refusedViews.then((views) => {
+    void Promise.all([refusedViews, clusterAnswered]).then(async ([views, answered]) => {
         if (viewProbeGeneration.get(profileId) !== generation) return;
+        // Neither read counts the nodes as the topology does, so the count
+        // stays as recorded: 0, unknown, unless an earlier topology gave it.
+        const isRaft = topologyRefused && answered;
+        if (isRaft) recordServerMode(profileId, 'raft', nodeCount);
         connManagerStore.refusedAdminViews = {
             ...connManagerStore.refusedAdminViews,
             [profileId]: [...topologyViews, ...views],
         };
+        if (isRaft) await persistServerMode(client, asked, 'raft', nodeCount);
     });
-    await persistence.save(client, connManagerStore.profiles).catch(() => {
-        // Persistence is best-effort; the in-memory mode is what the UI reads.
-    });
+    await persistServerMode(client, asked, serverMode, nodeCount);
 }
 
+/** Records a profile's mode and node count, and the active fields when it is the active one. */
+function recordServerMode(profileId: string, serverMode: 'standalone' | 'raft', nodeCount: number): void {
+    connManagerStore.profiles = connManagerStore.profiles.map((p) =>
+        p.id === profileId ? { ...p, serverMode, clusterNodeCount: nodeCount } : p,
+    );
+    if (connManagerStore.activeProfileId === profileId) {
+        connManagerStore.activeServerMode = serverMode;
+        connManagerStore.activeClusterNodeCount = nodeCount;
+    }
+}
+
+/**
+ * Records the mode of the server that was asked, in an entry of its own (see
+ * webModeKey), and only while the saved list still names that server at the
+ * address that was asked. Best-effort: the in-memory mode is what the UI reads.
+ */
+async function persistServerMode(
+    client: Client,
+    asked: ConnectionProfile | undefined,
+    serverMode: 'standalone' | 'raft',
+    nodeCount: number,
+): Promise<void> {
+    try {
+        const saved = await persistence.load(client);
+        const entry = saved.find((p) => p.id === asked?.id);
+        if (entry === undefined || entry.external?.address !== asked?.external?.address) return;
+        const record: RecordedMode = { address: entry.external?.address, serverMode, clusterNodeCount: nodeCount };
+        localStorage.setItem(webModeKey(entry.id), JSON.stringify(record));
+    } catch {
+        // Storage is blocked or full: the mode is detected again on the next load.
+    }
+}
 
 /**
  * Desktop: probe each admin view's read route on the active connection and
@@ -714,7 +872,10 @@ async function resolveWebConnectionState(
     try {
         const status = await client.seal.status();
         if (status.sealed) {
-            return { profileId: profile.id, status: 'sealed', isEmbedded: false };
+            // A server that was never initialized answers sealed too, but has
+            // nothing to unseal yet.
+            const sealedStatus = status.initialized ? 'sealed' : 'needs-init';
+            return { profileId: profile.id, status: sealedStatus, isEmbedded: false };
         }
         if (!status.initialized) {
             // The SDK returns initialized=false both when the barrier
@@ -751,9 +912,9 @@ async function resolveWebConnectionState(
  * @returns The resulting connection state.
  */
 /**
- * Base address the web-mode REST client was last connected to by
- * connectProfile. null means App.svelte's initial connect to the page
- * origin.
+ * Base address the web-mode REST client is connected to, recorded by the only
+ * function that connects it (connectWebClient), for the start-up and for a
+ * switch alike. null means no known server: the next switch connects.
  */
 let webConnectedBase: string | null = null;
 
@@ -761,27 +922,40 @@ let webConnectedBase: string | null = null;
  * The REST base URL a web profile targets: its saved server address, or the
  * page origin for the built-in profile (and when no profile is known). This
  * is the single place the web UI picks its REST target; connectProfile,
- * setActiveProfile and startup (webStartupTarget, loadWebProfiles) all use it.
+ * setActiveProfile and startup (webStartupServer, loadWebProfiles) all use it.
  */
 export function webProfileTarget(profile: ConnectionProfile | undefined): string {
     return profile?.external?.address || window.location.origin;
 }
 
+/** The server a web page works with: its profile and its REST base URL. */
+export interface WebServer {
+    profileId: string;
+    target: string;
+}
+
 /**
- * The REST target App.initialize connects to before loading profiles: the
- * persisted active profile's address, so a reload with an external profile
- * saved as active talks to that server rather than the page origin.
+ * Names the server a profile stands for, so that what is known of a server is
+ * shared by every web profile saved for its address: the target, with the
+ * spelling differences removed that reach the same server (letter case of the
+ * host, the default port, a trailing slash). A desktop profile, which may be
+ * an embedded server without an address, is named by its own id.
  */
-export function webStartupTarget(): string {
-    const activeId = webGetActiveProfileId();
-    const raw = localStorage.getItem(WEB_PROFILES_KEY);
-    if (activeId === '' || raw === null) return window.location.origin;
-    try {
-        const profiles = JSON.parse(raw) as ConnectionProfile[];
-        return webProfileTarget(profiles.find((p) => p.id === activeId));
-    } catch {
-        return window.location.origin;
-    }
+export function profileServerKey(profileId: string): string {
+    if (isDesktop()) return profileId;
+    const target = webProfileTarget(connManagerStore.profiles.find((p) => p.id === profileId));
+    return (URL.canParse(target) ? new URL(target).href : target).replace(/\/$/, '');
+}
+
+/**
+ * The server App.initialize connects to before loading profiles: the page's
+ * own server (preferredId) while it is saved, else the persisted active
+ * profile's, so a reload with an external profile saved as active talks to
+ * that server rather than the page origin.
+ */
+export function webStartupServer(preferredId = ''): WebServer {
+    const profile = webPageProfile(withBuiltinProfile(webSavedProfiles()), preferredId);
+    return { profileId: profile.id, target: webProfileTarget(profile) };
 }
 
 /**
@@ -805,6 +979,7 @@ async function retargetWebClient(
     const states = new Map(connManagerStore.states);
     for (const [id, state] of states) {
         if (id !== profile.id && state.status !== 'disconnected' && state.status !== 'error') {
+            if (id === connManagerStore.activeProfileId) leftProfile = { id, status: state.status };
             states.set(id, { profileId: id, status: 'disconnected', isEmbedded: false });
             changed = true;
         }
@@ -812,20 +987,36 @@ async function retargetWebClient(
     if (changed) connManagerStore.states = states;
 
     const target = webProfileTarget(profile);
-    const current = webConnectedBase ?? window.location.origin;
-    if (!client.connection.isConnected() || current !== target) {
-        // The client no longer names a recorded server until connect succeeds.
-        webConnectedBase = null;
+    if (!client.connection.isConnected() || webConnectedBase !== target) {
         try {
-            if (client.connection.isConnected()) {
-                await client.connection.disconnect();
-            }
-            await client.connection.connect(target);
-            webConnectedBase = target;
+            await connectWebClient(client, target);
         } catch {
             // Unreachable: resolveWebConnectionState reports the error state.
         }
     }
+}
+
+/** Connects the shared REST client to target and records it as the server. */
+async function connectWebClient(client: Client, target: string): Promise<void> {
+    // The client no longer names a recorded server until connect succeeds.
+    webConnectedBase = null;
+    if (client.connection.isConnected()) {
+        await client.connection.disconnect();
+    }
+    await client.connection.connect(target);
+    webConnectedBase = target;
+}
+
+/**
+ * Connects the client to the server of a start-up (see webStartupServer),
+ * before the profiles are loaded. When the saved profiles change meanwhile,
+ * loadWebProfiles finds the client on another server than the one it makes
+ * active, and moves it.
+ *
+ * @throws The connect's own error, when the server is not reachable.
+ */
+export function connectWebStartupServer(client: Client, target: string): Promise<void> {
+    return serializeWebSwitch(() => connectWebClient(client, target));
 }
 
 /**
@@ -845,6 +1036,64 @@ function serializeWebSwitch<T>(op: () => Promise<T>): Promise<T> {
     const run = webSwitchChain.then(op, op);
     webSwitchChain = run.catch(() => undefined);
     return run;
+}
+
+/**
+ * The active profile a switch took the client away from, with the status it
+ * had: a switch that cannot activate its own profile returns to it. null when
+ * the client was not taken from the active profile, or the user disconnected
+ * that profile since.
+ */
+let leftProfile: { id: string; status: ConnectionState['status'] } | null = null;
+
+/** Whether a web profile in this status can be the active one. */
+function isUsableStatus(status: ConnectionState['status']): boolean {
+    return status === 'connected' || status === 'sealed';
+}
+
+/**
+ * Points the client at the profile, reads its server and records the state.
+ * A server that cannot be activated (uninitialized, unreachable, or its
+ * profile deleted meanwhile) gives the client back to the active profile.
+ * Runs inside a serialized switch.
+ *
+ * @returns The profile's state; null when it is no longer saved.
+ */
+async function openWebProfile(client: Client, profile: ConnectionProfile): Promise<ConnectionState | null> {
+    if (leftProfile?.id === profile.id) leftProfile = null;
+    await retargetWebClient(client, profile);
+    const state = await resolveWebConnectionState(client, profile);
+    if (!isSavedProfile(profile.id) || !isUsableStatus(state.status)) {
+        await returnToActiveProfile(client, profile.id);
+    }
+    // Deleted while the servers were read: its state went with it.
+    if (!isSavedProfile(profile.id)) return null;
+    // After the return, which marks every profile but the active disconnected.
+    connManagerStore.states = new Map(connManagerStore.states).set(profile.id, state);
+    return state;
+}
+
+/**
+ * Points the client back at the active profile after a switch to openedId
+ * failed, and reads its state again. A profile the user disconnected stays
+ * disconnected. Runs inside the serialized switch that failed.
+ */
+async function returnToActiveProfile(client: Client, openedId: string): Promise<void> {
+    const active = connManagerStore.profiles.find((p) => p.id === connManagerStore.activeProfileId);
+    if (active === undefined || active.id === openedId) return;
+    if (leftProfile?.id !== active.id) {
+        const shown = connManagerStore.states.get(active.id)?.status ?? 'disconnected';
+        if (shown === 'disconnected') return;
+        leftProfile = { id: active.id, status: shown };
+    }
+    await retargetWebClient(client, active);
+    const state = await resolveWebConnectionState(client, active);
+    // Disconnected or deleted by the user while its server was read.
+    if (leftProfile?.id !== active.id || connManagerStore.activeProfileId !== active.id) return;
+    const before = leftProfile.status;
+    leftProfile = null;
+    connManagerStore.states = new Map(connManagerStore.states).set(active.id, state);
+    if (state.status === 'connected' && before !== 'connected') await applyWebServerMode(client, active.id);
 }
 
 export async function connectProfile(
@@ -894,9 +1143,10 @@ export async function connectProfile(
     // Web mode: resolve state by probing the REST endpoint.
     const profile = connManagerStore.profiles.find((p) => p.id === profileId);
     if (profile === undefined) {
-        const errState: ConnectionState = { profileId, status: 'error', isEmbedded: false, error: 'Profile not found' };
-        connManagerStore.states = new Map(connManagerStore.states).set(profileId, errState);
-        return errState;
+        const states = new Map(connManagerStore.states);
+        states.delete(profileId);
+        connManagerStore.states = states;
+        return profileGoneState(profileId);
     }
     // Point the REST client at the profile's saved server address; without
     // this the probe below and every later read would go to whichever
@@ -904,9 +1154,8 @@ export async function connectProfile(
     // as one serialized switch so an overlapping connect cannot retarget the
     // client between them.
     return serializeWebSwitch(async () => {
-        await retargetWebClient(client, profile);
-        const state = await resolveWebConnectionState(client, profile);
-        connManagerStore.states = new Map(connManagerStore.states).set(profileId, state);
+        const state = await openWebProfile(client, profile);
+        if (state === null) return profileGoneState(profileId);
 
         // Probe live topology on a successful connect so cluster surfaces appear
         // immediately for multi-node servers (mirrors loadWebProfiles).
@@ -932,6 +1181,7 @@ export async function disconnectProfile(
     if (isDesktop()) {
         await client.connectionManager.disconnect(profileId);
     }
+    if (leftProfile?.id === profileId) leftProfile = null;
     const disconnected: ConnectionState = {
         profileId,
         status: 'disconnected',
@@ -992,6 +1242,7 @@ export async function deleteProfile(
     } else {
         const updated = connManagerStore.profiles.filter((p) => p.id !== profileId);
         await persistence.save(client, updated);
+        localStorage.removeItem(webModeKey(profileId));
     }
 
     connManagerStore.profiles = connManagerStore.profiles.filter(
@@ -1014,6 +1265,9 @@ export async function deleteProfile(
  * Sets the active profile that the rest of the application operates against.
  *
  * Populates activeServerMode and activeClusterNodeCount from the profile.
+ * In web mode the server is read first: one that answers neither connected
+ * nor sealed is not made active, and the profile active before stays so,
+ * with the client pointed back at its server.
  *
  * @param client    - The SDK client singleton.
  * @param profileId - ID of the profile to make active.
@@ -1033,15 +1287,73 @@ export async function setActiveProfile(
     // serialized switch queue as connectProfile, so the client target, the
     // probed state and the active label always name one profile.
     await serializeWebSwitch(async () => {
-        webSetActiveProfileId(profileId);
         const target = connManagerStore.profiles.find((p) => p.id === profileId);
-        if (target !== undefined) {
-            await retargetWebClient(client, target);
-            const state = await resolveWebConnectionState(client, target);
-            connManagerStore.states = new Map(connManagerStore.states).set(profileId, state);
-        }
+        // Deleted since its connect, which may have moved the client to it.
+        if (target === undefined) return returnToActiveProfile(client, profileId);
+        const before = connManagerStore.states.get(profileId)?.status;
+        const state = await openWebProfile(client, target);
+        // A server that is uninitialized or lost has nothing to work with: a
+        // reload would open its setup wizard or an error, so it is not saved.
+        if (state === null || !isUsableStatus(state.status)) return;
+        leftProfile = null;
+        webSetActiveProfileId(profileId);
         markProfileActive(profileId);
+        // Unsealed since the connect, which reads the topology of a connected
+        // server only.
+        if (state.status === 'connected' && before !== 'connected') await applyWebServerMode(client, profileId);
     });
+}
+
+/**
+ * Web mode: reads the active server again after a view saw it unsealed, and
+ * marks it connected with its topology when it is. Runs as one serialized
+ * switch: nothing changes when another profile was opened meanwhile, when the
+ * user disconnected this one, or when it does not show as sealed.
+ *
+ * @param client    - The SDK client singleton.
+ * @param profileId - ID of the profile the view was opened for.
+ */
+export async function refreshUnsealedProfile(client: Client, profileId: string): Promise<void> {
+    if (isDesktop()) return;
+    const showsSealed = (): boolean =>
+        connManagerStore.activeProfileId === profileId && connManagerStore.states.get(profileId)?.status === 'sealed';
+    await serializeWebSwitch(async () => {
+        const profile = connManagerStore.profiles.find((p) => p.id === profileId);
+        if (profile === undefined || !showsSealed()) return;
+        await retargetWebClient(client, profile);
+        const state = await resolveWebConnectionState(client, profile);
+        if (state.status !== 'connected' || !showsSealed()) return;
+        connManagerStore.states = new Map(connManagerStore.states).set(profileId, state);
+        await applyWebServerMode(client, profileId);
+    });
+}
+
+/**
+ * Connects a profile and makes it the active one when its server answers
+ * connected or, in web mode, sealed: the switch left the previous server
+ * disconnected, so the sealed one is activated to keep its Seal Manager
+ * reachable.
+ *
+ * @returns The state to act on. The activation reads the server again, so it
+ *   is what the activation found, not the first answer. In web mode connected
+ *   and sealed mean that the profile is the active one; a profile deleted
+ *   meanwhile is an error.
+ */
+export async function connectAndActivate(
+    client: Client,
+    profileId: string,
+): Promise<ConnectionState> {
+    const first = await connectProfile(client, profileId);
+    if (first.status !== 'connected' && (isDesktop() || first.status !== 'sealed')) return first;
+    await setActiveProfile(client, profileId);
+    const state = connManagerStore.states.get(profileId);
+    if (isDesktop()) return state ?? first;
+    // Web mode: a profile deleted meanwhile has no state and was not activated.
+    if (state === undefined || !isSavedProfile(profileId)) return profileGoneState(profileId);
+    if (isUsableStatus(state.status) && connManagerStore.activeProfileId !== profileId) {
+        return { profileId, status: 'error', isEmbedded: false, error: 'The server was not activated' };
+    }
+    return state;
 }
 
 /**
@@ -1067,6 +1379,16 @@ function markProfileActive(profileId: string): void {
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
+
+/** Whether the profile is still in the store: a connect can outlive it. */
+function isSavedProfile(profileId: string): boolean {
+    return connManagerStore.profiles.some((p) => p.id === profileId);
+}
+
+/** What a connect returns for a profile that is not saved. Never stored. */
+function profileGoneState(profileId: string): ConnectionState {
+    return { profileId, status: 'error', isEmbedded: false, error: 'Profile not found' };
+}
 
 /**
  * Returns true when the identified profile is of type 'embedded'.

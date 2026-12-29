@@ -106,6 +106,8 @@
         client.officers.listDatabaseOfficers(database),
         client.database.barrierStatus(database),
       ]);
+      // The reloaded list holds the holders the forms registered.
+      registered = 0;
     } catch (err: unknown) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -124,7 +126,6 @@
     unenrolError = "";
     try {
       await client.officers.unenrolDatabaseOfficer({ database, username });
-      registered = 0;
       formsEpoch += 1;
       await load();
     } catch (err: unknown) {
@@ -139,7 +140,6 @@
     initError = "";
     try {
       split = await client.officers.initializeDatabaseShamir({ database });
-      registered = 0;
       await load();
     } catch (err: unknown) {
       initError = err instanceof Error ? err.message : String(err);

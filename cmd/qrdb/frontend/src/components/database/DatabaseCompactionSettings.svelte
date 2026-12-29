@@ -22,19 +22,27 @@
 -->
 <script lang="ts" module>
   import type { Client } from "@qrdb/sdk";
+  import { connManagerStore, profileServerKey } from "../../stores/connection-manager.svelte.ts";
 
-  // The saves still under way, by client and database. They are kept here
-  // because a save outlives its form: a tab that is left and opened again is
-  // a new form, and must not offer the value the save is about to replace.
+  // The saves still under way, by client, server and database. They are kept
+  // here because a save outlives its form: a tab that is left and opened again
+  // is a new form, and must not offer the value the save is about to replace.
+  // The server is part of the key because in web mode one client serves every
+  // profile, and two servers may hold a database of one name. It is the server
+  // and not the profile, because two profiles may be saved for one address.
   const pendingSaves = new WeakMap<Client, Map<string, Promise<void>>>();
 
-  function trackSave(client: Client, name: string, save: Promise<unknown>): void {
+  function saveKey(name: string): string {
+    return JSON.stringify([profileServerKey(connManagerStore.activeProfileId), name]);
+  }
+
+  function trackSave(client: Client, key: string, save: Promise<unknown>): void {
     const saves = pendingSaves.get(client) ?? new Map<string, Promise<void>>();
     pendingSaves.set(client, saves);
     const settled = (): void => {
-      saves.delete(name);
+      saves.delete(key);
     };
-    saves.set(name, save.then(settled, settled));
+    saves.set(key, save.then(settled, settled));
   }
 </script>
 
@@ -95,7 +103,7 @@
     saving = false;
     outcome = null;
     fill(undefined);
-    const pending = pendingSaves.get(from)?.get(name);
+    const pending = pendingSaves.get(from)?.get(saveKey(name));
     waiting = pending !== undefined;
     if (pending !== undefined) {
       await pending;
@@ -160,7 +168,7 @@
       const request = policy === undefined
         ? client.database.updateCompaction(name)
         : client.database.updateCompaction(name, policy);
-      trackSave(client, name, request);
+      trackSave(client, saveKey(name), request);
       const db = await request;
       if (read !== latestRead) {
         // The form was left or shows another database: onUpdated would put

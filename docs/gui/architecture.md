@@ -57,7 +57,7 @@ described in [../desktop-gui/](../desktop-gui/architecture.md).
 |---|---|---|
 | `loading` | the console is starting | spinner |
 | `init` | browser; the server is sealed and not initialized | `ServerInitWizard` |
-| `unseal` | browser; the server is sealed and initialized | passphrase prompt, or how many Shamir share holders are needed |
+| `unseal` | browser; the server is sealed and initialized | passphrase prompt, or how many Shamir share holders are needed; with no strategy reported, the prompt and the holder instructions both |
 | `held` | browser; the node is unsealed but held by a cluster seal | the Seal Manager alone |
 | `unauthenticated` | browser; the server that served the page answers the seal status with 401 | invitation redemption and retry |
 | `app` | profiles are loaded | the shell, `MainApp` |
@@ -74,8 +74,8 @@ described in [../desktop-gui/](../desktop-gui/architecture.md).
 - When a saved external server is down, the shell still loads, so the user can
   pick another one. When the page's own server fails, the state is `error`.
 - Shamir share holders submit their shares with the `qrdb` CLI; no screen does
-  it. The unseal screen does not poll; **Check again** reads the seal status
-  again.
+  it. The unseal screen reads the seal status every 5 seconds and continues by
+  itself once the server is unsealed; **Check again** reads it at once.
 
 ## Setup wizards
 
@@ -152,7 +152,10 @@ The rail groups the pages by job:
 - A caller who administers nothing gets Data and You, plus Tenant keys if the
   caller's role grants it.
 - In a browser, a server whose topology shows one node or more counts as Raft.
-  A server whose topology cannot be read counts as standalone.
+  A server without the topology route (404 or 501) counts as standalone. When
+  the topology is refused, a peers or rebalance report read that answers with a
+  shard or node shows Raft too. Otherwise a failed read keeps the last known
+  mode, or standalone when none is known.
 
 An open database has one tab per tool: Data, Collections, Indexes,
 Transactions, Batch, Watch, Leases, Locks, Time series, Vectors, RAG

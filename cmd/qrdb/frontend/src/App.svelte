@@ -26,7 +26,13 @@
   import ToastContainer from "./components/ToastContainer.svelte";
   import { showToast } from "./stores/toast.svelte.ts";
   import { initTheme } from "./stores/theme.svelte.ts";
-  import { loadProfiles, webStartupTarget } from "./stores/connection-manager.svelte.ts";
+  import {
+    connectWebStartupServer,
+    followRefusedStatusReads,
+    loadProfiles,
+    webStartupServer,
+  } from "./stores/connection-manager.svelte.ts";
+  import type { WebServer } from "./stores/connection-manager.svelte.ts";
 
   // ---------------------------------------------------------------------------
   // App state machine
@@ -39,7 +45,7 @@
    *   unseal        - Connected server is sealed. A passphrase barrier is
    *                   unsealed here; a Shamir barrier opens through a quorum
    *                   of its share holders, who submit from the CLI or the
-   *                   desktop app, and this screen waits for them.
+   *                   desktop app, and this screen polls until they have.
    *   held          - Node barrier unsealed, but a cluster seal holds the node
    *                   (status refused with 503 SEALED). The Seal Manager is
    *                   shown alone and offers the cluster unseal.
@@ -56,6 +62,11 @@
   let appState: AppState = $state("loading");
   let client: Client | null = $state(null);
   let errorMessage: string = $state("");
+  /**
+   * Web mode: the server this page was opened for. Every later start of the
+   * app stays with it, whichever server another page makes active meanwhile.
+   */
+  let server: WebServer | null = null;
   /** Whether the redeem-an-invitation modal is open (unauthenticated state). */
   let showRedeem: boolean = $state(false);
 
@@ -76,9 +87,36 @@
       (sealStatus.strategy === "shamir" || sealStatus.sharesRequired > 0),
   );
 
+  /**
+   * Whether the sealed server names no strategy, as qrdbd does while sealed.
+   * The screen then offers the passphrase and the share-holder instructions
+   * both, since it cannot know which applies.
+   */
+  let unsealStrategyUnknown = $derived(
+    sealStatus !== null && !unsealIsShamir && sealStatus.strategy === "",
+  );
+
+  /** How often the unseal screen reads the seal status (as the Seal Manager). */
+  const UNSEAL_POLL_MS = 5000;
+
   // ---------------------------------------------------------------------------
   // Initialization
   // ---------------------------------------------------------------------------
+
+  /**
+   * Picks the server a start works with: the page's own while it is saved. A
+   * page that has to take a different one drops the passphrase typed for the
+   * old server, and its error, first.
+   */
+  function pickServer(): WebServer {
+    const next = webStartupServer(server?.profileId);
+    if (next.profileId !== server?.profileId || next.target !== server.target) {
+      unsealShare = "";
+      unsealError = "";
+    }
+    server = next;
+    return next;
+  }
 
   async function initialize(): Promise<void> {
     try {
@@ -95,12 +133,13 @@
       // loading profiles so that the connection state probe in loadProfiles
       // can reach the server.
       if (!isDesktop()) {
-        // The saved active profile's server (page origin for the built-in
-        // profile): the label and the REST target never disagree on reload.
-        const origin = webStartupTarget();
+        // The page's server, at first the saved active profile's (page origin
+        // for the built-in profile): the label and the REST target never
+        // disagree on reload.
+        const origin = pickServer().target;
         try {
           console.debug("[App] initialize: connecting REST client to", origin);
-          await sdk.connection.connect(origin);
+          await connectWebStartupServer(sdk, origin);
           console.debug("[App] initialize: REST client connected");
 
           // A sealed server only serves the barrier endpoints. Inspect the seal
@@ -121,7 +160,7 @@
             // The page's own server refusing an unauthenticated status read
             // is not a startup failure either: an invitee has no credential
             // yet, and invitation redemption is public. Offer it.
-            if (origin === window.location.origin && isAuthRefusal(err)) {
+            if (isSignInRefusal(err, origin)) {
               console.debug("[App] initialize: status refused unauthenticated");
               appState = "unauthenticated";
               return;
@@ -157,7 +196,7 @@
       // Both desktop and web modes load profiles then render the app shell.
       // MainApp handles empty profile state, connection errors, and seal flows.
       console.debug("[App] initialize: loading connection profiles");
-      await loadProfiles(sdk);
+      await loadProfiles(sdk, server?.profileId);
 
       console.debug("[App] initialize: transition to app");
       appState = "app";
@@ -178,6 +217,14 @@
    */
   function isAuthRefusal(err: unknown): boolean {
     return err instanceof TransportError && err.statusCode === 401;
+  }
+
+  /**
+   * Whether a refusal by target leads to the sign-in page: only the page's own
+   * server does. A saved external server's 401 is one more failed read.
+   */
+  function isSignInRefusal(err: unknown, target: string): boolean {
+    return target === window.location.origin && isAuthRefusal(err);
   }
 
   /** Whether a request was refused to an authenticated caller (HTTP 403). */
@@ -258,6 +305,52 @@
     }
   }
 
+  /**
+   * Reads whether the server has left the state the unseal screen is for: it
+   * is unsealed, or it refuses the status read in a way initialize() routes (a
+   * cluster hold or a sign-in). Any other failure is left to the next poll. A
+   * 403 is its own answer: it says the read was refused, not that the server
+   * was unsealed.
+   */
+  async function readSealedState(sdk: Client): Promise<"ended" | "sealed" | "refused"> {
+    try {
+      return (await sdk.seal.status()).sealed ? "sealed" : "ended";
+    } catch (err: unknown) {
+      if (isStatusForbidden(err)) return "refused";
+      return isClusterHeldError(err) || isSignInRefusal(err, server?.target ?? "") ? "ended" : "sealed";
+    }
+  }
+
+  /**
+   * Polls while the unseal screen is shown, one read at a time and never
+   * during a passphrase submit. The answer is not stored: the screen, and a
+   * passphrase being typed, stay untouched until there is a reason to leave.
+   */
+  $effect(() => {
+    if (appState !== "unseal" || client === null) return;
+    const sdk = client;
+    const refusals = followRefusedStatusReads(sdk);
+    let shown = true;
+    let reading = false;
+    const poll = async (): Promise<void> => {
+      if (reading || unsealSubmitting) return;
+      reading = true;
+      const state = await readSealedState(sdk);
+      reading = false;
+      // A user without the seal-status permission is refused after the unseal
+      // too: whether the server serves requests tells the two apart.
+      if (state !== "refused") refusals.answered();
+      const ended = state === "refused" ? await refusals.refused() : state === "ended";
+      // Check again or a submit may have taken over while the read ran.
+      if (ended && shown && !unsealSubmitting) await initialize();
+    };
+    const timer = setInterval(() => void poll(), UNSEAL_POLL_MS);
+    return () => {
+      shown = false;
+      clearInterval(timer);
+    };
+  });
+
   // ---------------------------------------------------------------------------
   // Lifecycle
   // ---------------------------------------------------------------------------
@@ -295,26 +388,7 @@
           </p>
         </div>
 
-        {#if unsealIsShamir}
-          <!-- A Shamir barrier opens through a holder quorum. Holders claim
-               and submit with their own keys, which never enter this page. -->
-          <div class="mt-4 space-y-3 text-sm">
-            {#if sealStatus !== null && sealStatus.sharesRequired > 0}
-              <p class="text-base-content/80">
-                Unsealing needs <span class="font-mono">{sealStatus.sharesRequired}</span>
-                of <span class="font-mono">{sealStatus.sharesTotal}</span> share holders.
-              </p>
-            {/if}
-            <p class="text-base-content/60">
-              Each holder submits from the qrdb CLI
-              (<code class="font-mono">qrdb barrier quorum submit --op unseal</code>)
-              or the desktop app. This page continues once the quorum is met.
-            </p>
-            <button class="btn btn-outline btn-block" onclick={initialize}>
-              Check again
-            </button>
-          </div>
-        {:else}
+        {#if !unsealIsShamir}
           <!-- Passphrase input -->
           <form
             class="mt-4 space-y-3"
@@ -355,6 +429,36 @@
               Unseal
             </button>
           </form>
+        {/if}
+
+        {#if unsealIsShamir || unsealStrategyUnknown}
+          <!-- A Shamir barrier opens through a holder quorum. Holders claim
+               and submit with their own keys, which never enter this page. -->
+          <div class="mt-4 space-y-3 text-sm">
+            {#if sealStatus !== null && sealStatus.sharesRequired > 0}
+              <p class="text-base-content/80">
+                Unsealing needs <span class="font-mono">{sealStatus.sharesRequired}</span>
+                of <span class="font-mono">{sealStatus.sharesTotal}</span> share holders.
+              </p>
+            {/if}
+            {#if unsealStrategyUnknown}
+              <p class="text-base-content/80">
+                If share holders hold this barrier, no passphrase is needed here.
+              </p>
+            {/if}
+            <p class="text-base-content/60">
+              Each holder submits from the qrdb CLI
+              (<code class="font-mono">qrdb barrier quorum submit --op unseal</code>)
+              or the desktop app. This page continues once the quorum is met.
+            </p>
+            <button
+              class="btn btn-outline btn-block"
+              onclick={initialize}
+              disabled={unsealSubmitting}
+            >
+              Check again
+            </button>
+          </div>
         {/if}
       </div>
     </div>

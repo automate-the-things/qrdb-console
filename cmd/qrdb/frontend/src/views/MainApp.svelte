@@ -53,7 +53,8 @@
   import {
     connManagerStore,
     loadProfiles,
-    connectProfile,
+    connectAndActivate,
+    refreshUnsealedProfile,
     disconnectProfile,
     setActiveProfile,
     isMultiNodeServer,
@@ -156,13 +157,16 @@
   /** The profile a database list request is in flight for ('' when none). */
   let listLoadFor = '';
 
+  /** The active profile while its list is unread because it was sealed. */
+  let sealedListFor = '';
+
   /**
    * Web mode, on every change of the active profile (whichever view made
    * it): a list loaded for another profile is cleared, a nav context naming
    * another profile is replaced with the active profile's dashboard, and
    * the active profile's own list is loaded (a sealed server cannot list,
-   * so it owns an empty one). Until then workspaceLive keeps the workspace
-   * unmounted.
+   * so it owns an empty one, and its list and metadata are read once it is
+   * unsealed). Until then workspaceLive keeps the workspace unmounted.
    */
   $effect(() => {
     if (isDesktop()) return;
@@ -177,6 +181,16 @@
     }
     const status = connManagerStore.states.get(activeId)?.status;
     if (status === undefined || status === 'connecting' || status === 'disconnected') return;
+    if (sealedListFor !== activeId) sealedListFor = '';
+    if (status === 'connected' && sealedListFor === activeId) {
+      sealedListFor = '';
+      untrack(() => {
+        void loadDatabases();
+        void loadMetadata();
+      });
+      return;
+    }
+    if (status === 'sealed') sealedListFor = activeId;
     if (databaseStore.profileId === activeId || listLoadFor === activeId) return;
     if (status === 'sealed') {
       setDatabases([], activeId);
@@ -249,6 +263,7 @@
     void (async () => {
       if (status === 'connected') {
         await handleActivate(profileId);
+        if (connManagerStore.activeProfileId !== profileId) return;
         navigateToAdmin(profileId, 'dashboard');
         expandServer(profileId);
       } else {
@@ -323,32 +338,36 @@
 
   async function handleConnect(profileId: string): Promise<void> {
     try {
-      const state = await connectProfile(client, profileId);
+      const state = await connectAndActivate(client, profileId);
       if (state.status === 'connected') {
-        await setActiveProfile(client, profileId);
         await loadDatabases();
         await loadMetadata();
         expandServer(profileId);
         navigateToAdmin(profileId, 'dashboard');
-      } else if (state.status === 'sealed') {
-        // Web mode: the switch left the previous profile disconnected, so
-        // activate the sealed server to keep its Seal Manager reachable. It
-        // cannot list databases: its list is empty and owned by it.
-        if (!isDesktop()) await setActiveProfile(client, profileId);
-        if (!isDesktop() && connManagerStore.activeProfileId === profileId) {
-          setDatabases([], profileId);
-          expandServer(profileId);
-          navigateToAdmin(profileId, 'seal-manager');
-          await loadMetadata();
-        }
-        showToast('warning', 'Server is sealed. Use Seal Manager to unseal.');
-      } else if (state.status === 'needs-init') {
-        showToast('warning', 'Server needs initialization. Use the CLI: qrdb barrier init');
-      } else if (state.status === 'error') {
-        showToast('error', state.error ?? 'Connection failed');
+      } else {
+        await handleNotConnected(profileId, state);
       }
     } catch (err: unknown) {
       showToast('error', err instanceof Error ? err.message : 'Connection failed');
+    }
+  }
+
+  /** Reports a connect that ended sealed, uninitialized or failed. */
+  async function handleNotConnected(profileId: string, state: ConnectionState): Promise<void> {
+    if (state.status === 'sealed') {
+      // Web mode: connectAndActivate made the sealed server the active one.
+      // It cannot list databases: its list is empty and owned by it.
+      if (!isDesktop() && connManagerStore.activeProfileId === profileId) {
+        setDatabases([], profileId);
+        expandServer(profileId);
+        navigateToAdmin(profileId, 'seal-manager');
+        await loadMetadata();
+      }
+      showToast('warning', 'Server is sealed. Use Seal Manager to unseal.');
+    } else if (state.status === 'needs-init') {
+      showToast('warning', 'Server needs initialization. Use the CLI: qrdb init');
+    } else if (state.status === 'error') {
+      showToast('error', state.error ?? 'Connection failed');
     }
   }
 
@@ -367,6 +386,13 @@
 
   async function handleActivate(profileId: string): Promise<void> {
     await setActiveProfile(client, profileId);
+    if (connManagerStore.activeProfileId !== profileId) {
+      // A profile deleted meanwhile has no state.
+      const state = connManagerStore.states.get(profileId);
+      const gone: ConnectionState = { profileId, status: 'error', isEmbedded: false, error: 'Profile not found' };
+      await handleNotConnected(profileId, state ?? gone);
+      return;
+    }
     await loadDatabases();
     await loadMetadata();
   }
@@ -377,12 +403,21 @@
 
   async function handleAddServerComplete(state: ConnectionState): Promise<void> {
     showAddServerModal = false;
-    await loadProfiles(client);
+    const { profileId } = state;
+    // Web mode: the activation just read the server it made active. Reading it
+    // again could only fail with the form already gone. A server that was not
+    // activated gave the client back to the one that stayed active. Only when
+    // that one was deleted meanwhile does the reload choose another.
+    if (isDesktop() || connManagerStore.activeProfileId === '') {
+      await loadProfiles(client, connManagerStore.activeProfileId);
+    }
     if (state.status === 'connected') {
       await loadDatabases();
       await loadMetadata();
-      expandServer(state.profileId);
-      navigateToAdmin(state.profileId, 'dashboard');
+      expandServer(profileId);
+      navigateToAdmin(profileId, 'dashboard');
+    } else {
+      await handleNotConnected(profileId, state);
     }
   }
 
@@ -391,22 +426,23 @@
   // ---------------------------------------------------------------------------
 
   /**
-   * Initialises the wizard store whenever the nav context transitions to
+   * Resets the wizard store whenever the nav context transitions to
    * create-database. DatabaseList calls navigateToCreateDatabase directly
-   * (pure nav), and this effect handles the wizard setup side-effect.
+   * (pure nav), and this effect handles the wizard setup side-effect. It
+   * depends on the nav context alone: a server mode learned while the wizard
+   * is open must not clear what the user has entered.
    */
+  $effect(() => {
+    if (navStore.context.type !== 'create-database') return;
+    untrack(resetDatabaseWizard);
+  });
+
+  /** Keeps the open wizard's modes current. Runs after the reset above. */
   $effect(() => {
     const ctx = navStore.context;
     if (ctx.type !== 'create-database') return;
-    const profileId = ctx.profileId;
-    resetDatabaseWizard();
-    const profile = connManagerStore.profiles.find((p) => p.id === profileId);
-    if (profile?.type === 'external' || !isDesktop()) {
-      dbWizardStore.mode = 'remote';
-      dbWizardStore.raftConfig = null;
-    } else {
-      dbWizardStore.mode = 'embedded';
-    }
+    const profile = connManagerStore.profiles.find((p) => p.id === ctx.profileId);
+    dbWizardStore.mode = profile?.type === 'external' || !isDesktop() ? 'remote' : 'embedded';
     dbWizardStore.serverMode = isMultiNodeServer() ? 'raft' : 'standalone';
   });
 
@@ -462,8 +498,12 @@
   }
 
   async function loadMetadata(): Promise<void> {
+    // As in loadDatabases: an answer that lands after a switch is dropped.
+    const profileId = connManagerStore.activeProfileId;
+    const stale = (): boolean => !isDesktop() && connManagerStore.activeProfileId !== profileId;
     try {
       const seal = await withRetry(() => client.seal.status());
+      if (stale()) return;
       sealStatus = seal;
       // Publish to the shared seal store so the footer badge stays consistent
       // with the Seal Manager, which polls and mutates the same store after
@@ -475,6 +515,7 @@
         .map(([k, v]) => `${k}: ${v}`)
         .join(' | ');
     } catch {
+      if (stale()) return;
       transportInfo = 'disconnected';
     }
   }
@@ -606,7 +647,10 @@
           {:else if navStore.context.view === 'topology'}
             <Topology {client} />
           {:else if navStore.context.view === 'seal-manager'}
-            <SealManager {client} />
+            <SealManager
+              {client}
+              onUnsealed={() => void refreshUnsealedProfile(client, connManagerStore.activeProfileId)}
+            />
           {:else if navStore.context.view === 'tenants'}
             <TenantManager {client} />
           {:else if navStore.context.view === 'users'}
