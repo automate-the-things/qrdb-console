@@ -218,6 +218,66 @@ test.describe("Watch lifecycle", () => {
     expect(await requests(page, "a")).toEqual({ sent: 1, aborted: 1 });
   });
 
+  test("a watch of one server is neither shown nor cancelled on another", async ({ page }) => {
+    const second = "https://second-server.test:9443";
+    await page.route(`${second}/**`, (route) => {
+      const path = new URL(route.request().url()).pathname;
+      let body: unknown = { sealed: false, initialized: true };
+      if (path.includes("database")) body = { databases: [{ name: "stock", backend: "pebble", status: "open" }] };
+      if (path.includes("health")) body = { status: "ok" };
+      if (path === "/kv/scan") body = { kvs: [], more: false };
+      if (path === "/kv/revision") body = { revision: 1 };
+      return route.fulfill({
+        json: body,
+        headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+      });
+    });
+    await page.evaluate((address) => {
+      const profile = (id: string, name: string, target: string, builtin: boolean) => ({
+        id,
+        name,
+        type: "external",
+        external: { transport: "rest", address: target },
+        builtin,
+        createdAt: "2026-01-01T00:00:00Z",
+      });
+      const profiles = [profile("self", "This Server", location.origin, true), profile("second", "Second", address, false)];
+      localStorage.setItem("qrdb:profiles:v1", JSON.stringify(profiles));
+      localStorage.setItem("qrdb:active-profile:v1", "self");
+    }, second);
+    const aside = page.locator("aside");
+    const crumbs = page.locator(".breadcrumbs");
+    const openWatch = async (database: string): Promise<void> => {
+      await aside.getByText(database, { exact: true }).first().click();
+      await expect(crumbs.getByText(database)).toBeVisible({ timeout: LOAD_TIMEOUT });
+      await openTab(page, "Watch");
+      await expect(page.getByRole("heading", { name: "Watch", exact: true })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    };
+    await page.goto("/");
+    await expect(crumbs.getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await openWatch("orders");
+    await startWatch(page, "a");
+    await sendFrame(page, "a", putFrame(1, "a", "from-first"));
+    await expect(page.getByTestId("watch-events")).toContainText("from-first");
+
+    await aside.getByText("Second", { exact: true }).first().click();
+    await expect(crumbs.getByText("Second")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await openWatch("stock");
+    await startWatch(page, "b");
+    await expect(chip(page, "b")).toHaveCount(1);
+    await expect(chip(page, "a")).toHaveCount(0);
+    await expect(page.getByTestId("watch-events")).not.toContainText("from-first");
+    await page.getByRole("button", { name: "Cancel all" }).click();
+    await expect(chip(page, "b")).toHaveCount(0);
+    expect(await requests(page, "a")).toEqual({ sent: 1, aborted: 0 });
+
+    await aside.getByText("This Server", { exact: true }).first().click();
+    await expect(crumbs.getByText("This Server")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await openWatch("orders");
+    await expect(chip(page, "a")).toHaveCount(1);
+    await expect(page.getByTestId("watch-events")).toContainText("from-first");
+  });
+
   test("a chip names the database it watches", async ({ page }) => {
     await startWatch(page, "a");
     const chips = page.getByRole("region", { name: "Active watches" });

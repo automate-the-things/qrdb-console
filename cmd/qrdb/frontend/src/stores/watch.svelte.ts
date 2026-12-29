@@ -32,6 +32,8 @@ export interface ActiveWatch {
      * not usable here: in the browser it is 0 until the first frame arrives.
      */
     readonly id: number;
+    /** Connection profile the watch was started under: another server can have the same database name. */
+    readonly profileId: string;
     /** Database the watch reads. */
     readonly database: string;
     /** Key or key prefix being watched. */
@@ -46,6 +48,8 @@ export interface ActiveWatch {
 export interface BufferedWatchEvent {
     /** Watch subscription that received this event. */
     readonly watchId: number;
+    /** Connection profile of that watch. */
+    readonly profileId: string;
     /** Unix timestamp in milliseconds when the event was received. */
     readonly timestamp: number;
     /** Event type string (e.g. "PUT", "DELETE"). */
@@ -58,11 +62,11 @@ export interface BufferedWatchEvent {
 
 /** Shape of the reactive watch state. */
 export interface WatchState {
-    /** Currently active watch subscriptions. */
+    /** Currently active watch subscriptions of every connection profile. */
     watches: ActiveWatch[];
     /** Buffered events received across all active watches. */
     events: BufferedWatchEvent[];
-    /** Maximum number of events to retain in the buffer. */
+    /** Maximum number of events to retain for each connection profile. */
     maxEvents: number;
 }
 
@@ -105,6 +109,16 @@ export function addWatch(handle: WatchHandle, watch: Omit<ActiveWatch, "id" | "e
     return id;
 }
 
+/** The active watches started under a connection profile. */
+export function watchesOf(profileId: string): ActiveWatch[] {
+    return watchStore.watches.filter((w) => w.profileId === profileId);
+}
+
+/** The buffered events of a connection profile's watches. */
+export function eventsOf(profileId: string): BufferedWatchEvent[] {
+    return watchStore.events.filter((e) => e.profileId === profileId);
+}
+
 /** Stops tracking a watch; returns its handle, or undefined if it is gone. */
 function takeWatch(id: number): WatchHandle | undefined {
     const handle = handles.get(id);
@@ -145,9 +159,11 @@ async function sendCancel(id: number, handle: WatchHandle): Promise<void> {
  * server confirms or says that it has ended. Any other refusal rejects: the
  * watch stays listed with the error and can be cancelled again.
  *
- * @param id - Local id of the watch.
+ * @param id        - Local id of the watch.
+ * @param profileId - The active connection profile: a watch of another one is left alone.
  */
-export function cancelWatch(id: number): Promise<void> {
+export function cancelWatch(id: number, profileId: string): Promise<void> {
+    if (!watchesOf(profileId).some((w) => w.id === id)) return Promise.resolve();
     const handle = handles.get(id);
     if (handle === undefined) return Promise.resolve();
     const pending = cancelling.get(id);
@@ -157,9 +173,9 @@ export function cancelWatch(id: number): Promise<void> {
     return sent;
 }
 
-/** Cancels every active watch; rejects with the first failure. */
-export async function cancelAllWatches(): Promise<void> {
-    await Promise.all([...handles.keys()].map(cancelWatch));
+/** Cancels every active watch of a connection profile; rejects with the first failure. */
+export async function cancelAllWatches(profileId: string): Promise<void> {
+    await Promise.all(watchesOf(profileId).map((w) => cancelWatch(w.id, profileId)));
 }
 
 /**
@@ -179,19 +195,22 @@ export function endWatch(id: number): boolean {
 }
 
 /**
- * Appends incoming events to the event buffer, trimming from the front
- * when the buffer exceeds `maxEvents`.
+ * Appends incoming events to the event buffer. When its connection profile
+ * has more than `maxEvents`, the oldest events of that profile are dropped.
  *
- * @param watchId - Watch subscription that received the events.
- * @param events  - Raw events to buffer.
+ * @param watchId   - Watch subscription that received the events.
+ * @param events    - Raw events to buffer.
+ * @param profileId - Connection profile the watch was started under.
  */
 export function pushEvents(
     watchId: number,
     events: ReadonlyArray<{ readonly type: string; readonly key: string; readonly value?: string }>,
+    profileId: string,
 ): void {
     const now = Date.now();
     const buffered: BufferedWatchEvent[] = events.map((e) => ({
         watchId,
+        profileId,
         timestamp: now,
         type: e.type,
         key: e.key,
@@ -200,15 +219,13 @@ export function pushEvents(
 
     const combined = [...watchStore.events, ...buffered];
 
-    // Trim oldest events when the buffer exceeds the configured maximum.
-    if (combined.length > watchStore.maxEvents) {
-        watchStore.events = combined.slice(combined.length - watchStore.maxEvents);
-    } else {
-        watchStore.events = combined;
-    }
+    const own = combined.filter((e) => e.profileId === profileId).length;
+    let excess = own - watchStore.maxEvents;
+    watchStore.events =
+        excess > 0 ? combined.filter((e) => e.profileId !== profileId || excess-- <= 0) : combined;
 }
 
-/** Clears all buffered events while leaving active watches intact. */
-export function clearEvents(): void {
-    watchStore.events = [];
+/** Clears a connection profile's buffered events while leaving its active watches intact. */
+export function clearEvents(profileId: string): void {
+    watchStore.events = watchStore.events.filter((e) => e.profileId !== profileId);
 }
