@@ -22,7 +22,8 @@
   import { StatusDot, Toggle } from "../../components/ui/index.ts";
   import type { Tone } from "../../components/ui/index.ts";
   import { showToast } from "../../stores/toast.svelte.ts";
-  import { updateDatabase } from "../../stores/database.svelte.ts";
+  import { connManagerStore } from "../../stores/connection-manager.svelte.ts";
+  import { listBelongsTo, updateDatabase } from "../../stores/database.svelte.ts";
   import { fetchSqlCapabilities, protocolAbsence, SQL_UNREPORTED } from "../../lib/sqlCapabilities.ts";
   import type { SqlProtocol } from "../../lib/sqlCapabilities.ts";
   import DatabaseSettingsForms from "../../components/database/DatabaseSettingsForms.svelte";
@@ -32,6 +33,9 @@
   const USER_SECTIONS: readonly SettingsSection[] = ["sql", "compaction"];
 
   let { client, database: initialDatabase }: { client: Client; database: DatabaseInfo } = $props();
+
+  // The server this view shows: a switch to another one mounts a new view.
+  const pageProfileId = connManagerStore.activeProfileId;
 
   // Follows the prop (another database selected) and takes the fresh
   // snapshot after a save.
@@ -58,8 +62,9 @@
 
   function saved(db: DatabaseInfo): void {
     database = db;
-    // The workspace tab bar derives the SQL browser tab from the store.
-    updateDatabase(db);
+    // The workspace tab bar derives the SQL browser tab from the store. A late
+    // answer must not reach the list of a server chosen since.
+    if (listBelongsTo(pageProfileId)) updateDatabase(db);
   }
 
   async function toggleSQL(protocol: SqlProtocol, enabled: boolean): Promise<void> {

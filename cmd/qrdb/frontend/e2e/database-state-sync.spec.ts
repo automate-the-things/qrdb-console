@@ -208,8 +208,8 @@ function answer(route: Route, body: unknown): Promise<void> {
 /**
  * Two servers, each with a replicated database "orders" that has no SQL
  * protocol; `extra` adds to its record. The first server's answers to a scale
- * request, to an etcd change and to the read after a seal say MySQL is on, so
- * a server they do not belong to would show the SQL tab. A change of the
+ * request, to an SQL or etcd change and to the read after a seal say MySQL is
+ * on, so a server they do not belong to would show the SQL tab. A change of the
  * first server's "orders", and the read after a seal, is held until `release`.
  */
 async function serveTwoServers(
@@ -248,6 +248,7 @@ async function serveTwoServers(
       if (url.pathname.endsWith("/databases/orders/protocol"))
         body = withMySQL;
       if (url.pathname.endsWith("/databases/orders/etcd")) body = withMySQL;
+      if (url.pathname.endsWith("/databases/orders/sql")) body = withMySQL;
       const scaling = url.pathname.endsWith("/databases/orders/scale");
       if (scaling) body = { ...withMySQL, replicas: 3 };
       if (url.pathname.endsWith("/databases/orders/barrier/status"))
@@ -275,6 +276,20 @@ async function serveTwoServers(
     localStorage.setItem("qrdb:active-profile:v1", "self");
   }, JSON.stringify([profile("self", "This Server", first, true), profile("second", "Second", SECOND, false)]));
   return { held: () => held, release };
+}
+
+/** Saves another SQL concurrency mode in the open settings. */
+async function saveSQLSettings(page: Page): Promise<void> {
+  const form = page.getByTestId("db-settings-sql");
+  await form.getByRole("combobox").selectOption("pessimistic");
+  await form.getByRole("button", { name: "Save SQL settings" }).click();
+}
+
+/** Opens the settings of a database in its workspace. */
+async function openWorkspaceSettings(page: Page, name: string): Promise<void> {
+  await openWorkspace(page, name);
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await expect(page.getByTestId("db-protocols")).toBeVisible({ timeout: LOAD_TIMEOUT });
 }
 
 /** Leaves the open database page and makes the second server the active one. */
@@ -371,6 +386,51 @@ webTest.describe("A late answer after a switch to another server", () => {
     change.release();
 
     await expect(page.getByText("etcd listener saved.")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByRole("tab", { name: "Data", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "SQL browser" })).toHaveCount(0);
+  });
+
+  webTest("an SQL setting saved on the database page leaves the other server's database of the same name alone", async ({ page, baseURL }) => {
+    const change = await serveTwoServers(page, new URL(baseURL ?? "http://127.0.0.1:5173").origin);
+    await openApp(page);
+    await openDetail(page, "orders");
+    await saveSQLSettings(page);
+    await expect.poll(change.held).toBe(1);
+    await switchToSecond(page);
+    await openWorkspace(page, "orders");
+    change.release();
+
+    await expect(page.getByText("SQL settings saved")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByRole("tab", { name: "Data", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "SQL browser" })).toHaveCount(0);
+  });
+
+  webTest("an SQL setting saved in the workspace leaves the other server's database of the same name alone", async ({ page, baseURL }) => {
+    const change = await serveTwoServers(page, new URL(baseURL ?? "http://127.0.0.1:5173").origin);
+    await openApp(page);
+    await openWorkspaceSettings(page, "orders");
+    await saveSQLSettings(page);
+    await expect.poll(change.held).toBe(1);
+    await switchToSecond(page);
+    await openWorkspace(page, "orders");
+    change.release();
+
+    await expect(page.getByText("SQL settings saved")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByRole("tab", { name: "Data", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "SQL browser" })).toHaveCount(0);
+  });
+
+  webTest("a protocol change in the workspace leaves the other server's database of the same name alone", async ({ page, baseURL }) => {
+    const change = await serveTwoServers(page, new URL(baseURL ?? "http://127.0.0.1:5173").origin);
+    await openApp(page);
+    await openWorkspaceSettings(page, "orders");
+    await page.getByTestId("db-protocol-mysql").click();
+    await expect.poll(change.held).toBe(1);
+    await switchToSecond(page);
+    await openWorkspace(page, "orders");
+    change.release();
+
+    await expect(page.getByText("MySQL enabled")).toBeVisible({ timeout: LOAD_TIMEOUT });
     await expect(page.getByRole("tab", { name: "Data", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "SQL browser" })).toHaveCount(0);
   });
