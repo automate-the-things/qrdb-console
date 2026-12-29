@@ -17,29 +17,32 @@ export interface BatchAnswer<T> {
   readonly failed: T[];
   /** The items never sent, because the connection changed before their turn. */
   readonly notSent: T[];
-  /** Whether the connection is no longer the one the batch was confirmed on. */
+  /** Whether the connection is no longer the one the items were loaded from. */
   readonly connectionChanged: boolean;
 }
 
 /**
- * Sends one write per item, one after the other, on the connection the batch
- * was confirmed on. One client serves every server, so the connection is
+ * Sends one write per item, one after the other, on the connection the items
+ * were loaded from. One client serves every server, so the connection is
  * checked before each write: once it changed, nothing more is sent.
  *
- * @param items - The confirmed items.
- * @param mark  - Names the current connection; a new value means another one.
- * @param send  - Sends the write of one item.
+ * @param items    - The confirmed items.
+ * @param loadedOn - The mark taken when the request for the items was sent. The
+ *                   mark of the confirmation is too late: a switch raises it
+ *                   while the page still shows the other server's items.
+ * @param mark     - Names the current connection; a new value means another one.
+ * @param send     - Sends the write of one item.
  */
 export async function sendOnConnection<T>(
   items: readonly T[],
+  loadedOn: number,
   mark: () => number,
   send: (item: T) => Promise<unknown>,
 ): Promise<BatchAnswer<T>> {
-  const confirmedOn = mark();
   const done: T[] = [];
   const failed: T[] = [];
   for (const item of items) {
-    if (mark() !== confirmedOn) break;
+    if (mark() !== loadedOn) break;
     try {
       await send(item);
       done.push(item);
@@ -47,5 +50,5 @@ export async function sendOnConnection<T>(
       failed.push(item);
     }
   }
-  return { done, failed, notSent: items.slice(done.length + failed.length), connectionChanged: mark() !== confirmedOn };
+  return { done, failed, notSent: items.slice(done.length + failed.length), connectionChanged: mark() !== loadedOn };
 }

@@ -140,10 +140,14 @@
    * same-named database. A sealed server cannot list databases; connecting
    * to one activates it with an empty list owned by it and opens its Seal
    * Manager, so the Seal Manager mounts for a sealed active profile.
-   * The desktop app routes each profile through the Go connection manager
-   * and is not affected.
+   * While the client is being pointed at another server no workspace is
+   * mounted, on the desktop either: its binding switches before SetActive
+   * answers, and a delete confirmed in that time would reach the new server.
+   * Otherwise the desktop app, which routes each profile through the Go
+   * connection manager, is not affected.
    */
   const workspaceLive = $derived.by((): boolean => {
+    if (connManagerStore.switching) return false;
     if (isDesktop()) return true;
     const activeId = connManagerStore.activeProfileId;
     const status = connManagerStore.states.get(activeId)?.status;
