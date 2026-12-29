@@ -30,6 +30,38 @@ export function refreshEffect(
   return row.status === shown.status && row.size === shown.size ? "same" : "changed";
 }
 
+/** The page's list as a sheet's read sees it. */
+export interface ListedBackup {
+  /** How many list reads have succeeded. */
+  readonly reads: number;
+  /** The sheet's backup in the latest list. */
+  readonly row: BackupInfo | undefined;
+}
+
+/**
+ * Reads the backup of a sheet. While the read is open the list can be read
+ * too; when that list shows another version, or no such backup, the answer
+ * can be the older of the two, so the backup is read again.
+ *
+ * @param get     - Asks the server for the backup.
+ * @param listed  - The page's list now.
+ * @param current - Whether the sheet still waits for this read.
+ * @returns The backup, or null when the sheet no longer waits for it.
+ */
+export async function readBackup(
+  get: () => Promise<BackupInfo>,
+  listed: () => ListedBackup,
+  current: () => boolean,
+): Promise<BackupInfo | null> {
+  for (;;) {
+    const readsBefore = listed().reads;
+    const info = await get();
+    if (!current()) return null;
+    const { reads, row } = listed();
+    if (reads === readsBefore || refreshEffect(info, row) === "same") return info;
+  }
+}
+
 /** The answer to a verification, with what the user saw when they asked for it. */
 export interface Verification {
   /** Which opening of the sheet asked. */
