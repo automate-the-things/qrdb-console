@@ -35,7 +35,9 @@
     TextInput,
   } from "../../../components/ui/index.ts";
   import type { Option } from "../../../components/ui/index.ts";
+  import { intOf } from "../../../components/database/settings-validation.ts";
   import { errorText } from "../tenantDefault.ts";
+  import { SHAMIR_MAX_SHARES, SHAMIR_MIN_THRESHOLD, shamirProblem } from "./tenant-sheets.ts";
 
   let {
     client,
@@ -128,6 +130,11 @@
       showToast("warning", "A passphrase is required.");
       return;
     }
+    const problem = strategy === "shamir" ? shamirProblem(threshold, total) : "";
+    if (problem !== "") {
+      showToast("warning", problem);
+      return;
+    }
     confirming = true;
   }
 
@@ -149,7 +156,7 @@
         availability,
         ...(passphrase.trim() === "" ? {} : { passphrase }),
         ...(strategy === "shamir"
-          ? { shamirThreshold: Number(threshold), shamirTotal: Number(total) }
+          ? { shamirThreshold: intOf(threshold), shamirTotal: intOf(total) }
           : {}),
       };
       const resp = await client.seal.enableEncryption(req);
@@ -301,12 +308,24 @@
         <div class="grid grid-cols-2 gap-4">
           <Field id="tenant-enable-threshold" label="Threshold (M)">
             {#snippet control(a)}
-              <TextInput {...a} type="number" min="1" max={total} bind:value={threshold} />
+              <TextInput
+                {...a}
+                type="number"
+                min={SHAMIR_MIN_THRESHOLD}
+                max={total}
+                bind:value={threshold}
+              />
             {/snippet}
           </Field>
           <Field id="tenant-enable-total" label="Total shares (N)">
             {#snippet control(a)}
-              <TextInput {...a} type="number" min={threshold} max="10" bind:value={total} />
+              <TextInput
+                {...a}
+                type="number"
+                min={threshold}
+                max={SHAMIR_MAX_SHARES}
+                bind:value={total}
+              />
             {/snippet}
           </Field>
         </div>
