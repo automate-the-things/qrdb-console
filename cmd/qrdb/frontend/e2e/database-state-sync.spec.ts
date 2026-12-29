@@ -83,6 +83,51 @@ async function refuseProtocolChange(page: Page, toggle: Locator): Promise<void> 
   await expect(toggle).toHaveAttribute("aria-checked", "false");
 }
 
+test.describe("A scale answer that is older than another change", () => {
+  test.use({
+    mockState: {
+      ...secondLaunchEmbeddedState,
+      databases: [
+        {
+          name: "orders",
+          backend: "raft",
+          status: "open",
+          replicas: 1,
+          protocol: { mysql: false, postgresql: false },
+        },
+      ],
+    },
+  });
+
+  test("keeps the MySQL switch and the SQL tab", async ({ page }) => {
+    await openApp(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        go: { main: { DatabaseBinding: { Scale: (name: string, n: number) => Promise<unknown> } } };
+        releaseScale: () => void;
+      };
+      const gate = new Promise<void>((resolve) => (w.releaseScale = resolve));
+      w.go.main.DatabaseBinding.Scale = async (name, replicas) => {
+        await gate;
+        const protocol = { mysql: false, postgresql: false };
+        return { name, backend: "raft", status: "open", replicas, protocol };
+      };
+    });
+    const main = await openDetail(page, "orders");
+    await page.getByLabel("Target replicas").fill("3");
+    await page.getByRole("button", { name: "Scale replicas" }).click();
+    await main.getByTestId("database-sql-mysql").click();
+    await expect(page.getByText("MySQL enabled")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await page.evaluate(() => (window as unknown as { releaseScale: () => void }).releaseScale());
+    await expect(page.getByText('Database "orders" scaled to 3 replicas')).toBeVisible({ timeout: LOAD_TIMEOUT });
+
+    await expect(main.getByTestId("database-protocols")).toContainText("MySQL on");
+    await expect(main.getByTestId("database-replication")).toContainText("Current replication factor: 3");
+    await openWorkspace(page, "orders");
+    await expect(page.getByRole("tab", { name: "SQL browser" })).toBeVisible();
+  });
+});
+
 test.describe("Database state shared with the navigation and the workspace", () => {
   test.use({ mockState: twoDatabases });
 
