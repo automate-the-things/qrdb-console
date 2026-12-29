@@ -157,8 +157,8 @@ The rail groups the pages by job:
 An open database has one tab per tool: Data, Collections, Indexes,
 Transactions, Batch, Watch, Leases, Locks, Time series, Vectors, RAG
 (unless the server reports that it has none), Verifiable logs (when the server
-has the log service), SQL browser (when the database has an SQL protocol enabled)
-and Settings.
+has the log service), SQL browser (when the database has an SQL protocol enabled,
+unless the server reports that it was built without SQL) and Settings.
 
 ## Trust boundaries
 
