@@ -81,6 +81,7 @@
 
   async function mint(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    minted = null;
     const nodeId = nodeIdInput.trim();
     const ttlText = String(ttlInput ?? "").trim();
     const ttl = ttlText === "" ? undefined : parseId(ttlText);
@@ -91,7 +92,13 @@
     mintError = "";
     busy = true;
     try {
-      minted = await client.admin.mintJoinToken(nodeId, ttl);
+      const token = await client.admin.mintJoinToken(nodeId, ttl);
+      // A token admits one node id: it is never shown beside another.
+      if (nodeIdInput.trim() !== nodeId) {
+        showToast("warning", `The node id changed while the token for ${nodeId} was minted. Mint a new token.`);
+        return;
+      }
+      minted = token;
       showToast("success", `Join token minted for ${nodeId}`);
     } catch (err: unknown) {
       showToast("error", `${errorText(err)}.`);
@@ -225,6 +232,7 @@
               {...c}
               mono
               bind:value={nodeIdInput}
+              oninput={() => (minted = null)}
               data-testid="join-node-id"
             />{/snippet}
         </Field>

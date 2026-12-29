@@ -11,6 +11,8 @@
 // 2. Commercial License
 //    Contact licensing@automatethethings.com for commercial licensing options.
 
+import { intOf, isIntAtLeast } from "../../../components/database/settings-validation.ts";
+
 /** The sheet names Access > Tenants deep-links with `?sheet=`. */
 export const CREATE_TENANT_SHEET = "create-tenant";
 
@@ -27,6 +29,22 @@ export function parseBarrierSheet(sheet: string): { kind: BarrierSheet; tenantId
     }
   }
   return null;
+}
+
+/** The bounds the server's seal enforces: one share would be the key itself,
+ * and a share's x-coordinate is a non-zero byte. */
+export const SHAMIR_MIN_THRESHOLD = 2;
+export const SHAMIR_MAX_SHARES = 255;
+
+/** What is wrong with a typed Shamir M-of-N, or "" when the server can build it. */
+export function shamirProblem(threshold: string | number, total: string | number): string {
+  if (!isIntAtLeast(threshold, SHAMIR_MIN_THRESHOLD)) {
+    return `The threshold must be a whole number of at least ${SHAMIR_MIN_THRESHOLD}.`;
+  }
+  if (!isIntAtLeast(total, intOf(threshold)) || intOf(total) > SHAMIR_MAX_SHARES) {
+    return `Total shares must be a whole number from the threshold to ${SHAMIR_MAX_SHARES}.`;
+  }
+  return "";
 }
 
 /** Triggers a browser download of a PEM certificate. Never a key. */

@@ -18,18 +18,21 @@
 -->
 <script lang="ts">
   import type { BackupInfo, Client, VerifyResult } from "@qrdb/sdk";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { Archive, RefreshCw } from "@lucide/svelte";
   import { showToast } from "$stores/toast.svelte.ts";
   import { Button, ConfirmDialog, Field, Select, Sheet, Table, TextInput, Toggle } from "../../components/ui/index.ts";
   import type { Column } from "../../components/ui/index.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
   import { errorText } from "../cluster/cluster-form.ts";
+  import { refreshEffect } from "./backup-refresh.ts";
 
   let { client }: { client: Client } = $props();
 
   let backups = $state<BackupInfo[]>([]);
   let listError = $state("");
+  /** Set once a list read succeeded: only then can the list be called empty. */
+  let listed = $state(false);
   let listBusy = $state(false);
   let busy = $state(false);
 
@@ -37,6 +40,8 @@
   let detailLoading = $state(false);
   let detailError = $state("");
   let verifyResult = $state<VerifyResult | null>(null);
+  // Counts the verifications a refresh dropped: one still in flight is dropped too.
+  let verifyDropped = 0;
   let confirmDelete = $state(false);
   // Identity of the latest detail lookup; a newer one or closing drops it.
   let detailRequest = 0;
@@ -67,14 +72,14 @@
     { id: "id", label: "Backup", mono: true, sortable: true },
     { id: "timestamp", label: "Created", sortable: true },
     { id: "shardCount", label: "Shards", numeric: true, sortable: true },
-    { id: "size", label: "Size", numeric: true, sortable: true, value: (r) => formatBytes(r.size) },
+    { id: "size", label: "Size", numeric: true, sortable: true, text: (r) => formatBytes(r.size) },
     { id: "status", label: "Status", sortable: true },
   ];
 
   const compressions = [
     { value: "none", label: "None" },
-    { value: "gzip", label: "gzip" },
     { value: "zstd", label: "zstd" },
+    { value: "snappy", label: "snappy" },
   ];
   const encryptions = [
     { value: "aes256", label: "AES-256-GCM" },
@@ -122,6 +127,8 @@
     try {
       backups = [...(await client.backups.list()).backups];
       listError = "";
+      listed = true;
+      refreshOpenDetail();
     } catch (err: unknown) {
       listError = `The node did not return its backups: ${errorText(err)}. Check the connection, then refresh.`;
       showToast("error", `${errorText(err)}.`);
@@ -145,6 +152,20 @@
     }
   }
 
+  /** Brings the open backup's sheet in line with the list that was just read. */
+  function refreshOpenDetail(): void {
+    const id = detailId;
+    // Nothing shown yet: the sheet's own first read is still on its way.
+    if (id === null || (detail === null && detailLoading)) return;
+    const effect = refreshEffect(detail, backups.find((b) => b.id === id));
+    if (effect === "same") return;
+    if (effect === "replaced") {
+      verifyResult = null;
+      verifyDropped += 1;
+    }
+    void loadDetail(id);
+  }
+
   $effect(() => {
     const id = detailId;
     if (id === null) {
@@ -153,7 +174,9 @@
       return;
     }
     verifyResult = null;
-    void loadDetail(id);
+    // loadDetail reads the list: untracked, or every refresh of the list would
+    // clear the verify result and read this backup again.
+    untrack(() => void loadDetail(id));
   });
 
   function openCreate(): void {
@@ -177,7 +200,7 @@
     try {
       const info = await client.backups.create({
         destination: dest,
-        ...(compression !== "none" ? { compression: compression as "gzip" | "zstd" } : {}),
+        ...(compression !== "none" ? { compression } : {}),
         // Always explicit: the server defaults to aes256 when omitted.
         encryption: encryption as "aes256" | "none",
         ...(keyRef.trim() !== "" ? { keyRef: keyRef.trim() } : {}),
@@ -200,11 +223,15 @@
 
   async function verify(id: string): Promise<void> {
     busy = true;
+    const dropped = verifyDropped;
     try {
-      verifyResult = await client.backups.verify(id);
+      const result = await client.backups.verify(id);
+      // The answer belongs to this backup's sheet, as it was when asked; the
+      // toast names it.
+      if (detailId === id && dropped === verifyDropped) verifyResult = result;
       showToast(
-        verifyResult.valid ? "success" : "error",
-        verifyResult.valid ? `Backup ${id} verified` : `Backup ${id} failed verification`,
+        result.valid ? "success" : "error",
+        result.valid ? `Backup ${id} verified` : `Backup ${id} failed verification`,
       );
     } catch (err: unknown) {
       showToast("error", `${errorText(err)}.`);
@@ -299,24 +326,25 @@
 
   {#if listError !== "" && backups.length === 0}
     <p role="alert" class="text-sm" data-testid="backups-error">{listError}</p>
+  {:else}
+    <Table
+      {columns}
+      rows={backups}
+      rowkey={(r) => r.id}
+      caption="Backups"
+      filterable
+      onrowclick={(r) => openSheet(`backup-${r.id}`)}
+      data-testid="backups-table"
+    >
+      {#snippet empty()}{listed ? "No backups yet. Create a backup to protect the cluster's data." : "Loading the backups…"}{/snippet}
+    </Table>
   {/if}
-  <Table
-    {columns}
-    rows={backups}
-    rowkey={(r) => r.id}
-    caption="Backups"
-    filterable
-    onrowclick={(r) => openSheet(`backup-${r.id}`)}
-    data-testid="backups-table"
-  >
-    {#snippet empty()}No backups yet. Create a backup to protect the cluster's data.{/snippet}
-  </Table>
 </div>
 
 <Sheet
   open={createOpen}
   title="Create backup"
-  description="Writes every shard to the destination, compressed and encrypted."
+  description="Writes every shard to the destination."
   onclose={closeSheet}
   data-testid="backup-create-sheet"
 >

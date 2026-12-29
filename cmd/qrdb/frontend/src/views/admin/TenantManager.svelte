@@ -165,11 +165,8 @@
     openSheet(CREATE_TENANT_SHEET);
   }
 
-  /** Deletes selected tenants by their row indices. */
-  async function handleDeleteSelected(indices: Set<number>): Promise<void> {
-    const selected = [...indices]
-      .map((i) => tenants[i])
-      .filter((t): t is TenantInfo => t !== undefined);
+  /** Deletes the tenants the user ticked. */
+  async function handleDeleteSelected(selected: TenantInfo[]): Promise<void> {
     const failed: string[] = [];
     let deletedCount = 0;
     for (const tenant of selected) {
@@ -229,6 +226,7 @@
       {columns}
       {loading}
       pageSize={10}
+      rowKey="id"
       showCreate={true}
       showDelete={true}
       createLabel="Create Tenant"

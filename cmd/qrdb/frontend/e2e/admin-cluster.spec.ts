@@ -167,13 +167,21 @@ test.describe("Admin - Cluster", () => {
     await expect(page.getByText("Member 2 removed from shard 1")).toBeVisible({ timeout: 5_000 });
   });
 
-  test("the leader's sheet offers no leadership transfer", async ({ page }) => {
+  test("the leader's sheet offers neither promote nor leadership transfer", async ({ page }) => {
     await seedPeers(page);
     await navigateToCluster(page);
     await page.getByTestId("cluster-members").getByText("10.0.0.1:63001").click();
     const sheet = page.getByTestId("cluster-member-sheet");
-    await expect(sheet.getByTestId("cluster-member-promote")).toBeVisible();
+    await expect(sheet.getByTestId("cluster-member-remove")).toBeVisible();
+    await expect(sheet.getByTestId("cluster-member-promote")).toHaveCount(0);
     await expect(sheet.getByTestId("cluster-member-transfer")).toHaveCount(0);
+  });
+
+  test("a follower's sheet offers promote", async ({ page }) => {
+    await seedPeers(page);
+    await navigateToCluster(page);
+    await page.getByTestId("cluster-members").getByText("10.0.0.2:63001").click();
+    await expect(page.getByTestId("cluster-member-sheet").getByTestId("cluster-member-promote")).toBeVisible();
   });
 
   test("a follower's sheet transfers leadership to it", async ({ page }) => {

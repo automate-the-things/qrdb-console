@@ -57,6 +57,8 @@ export interface Column<R> {
   readonly label: string;
   /** The value sorted and filtered on; defaults to row[id]. */
   readonly value?: (row: R) => string | number | boolean | null | undefined;
+  /** The text shown and filtered on where it is not the value, e.g. a formatted size. */
+  readonly text?: (row: R) => string;
   readonly sortable?: boolean;
   /** Right-aligned, tabular figures. */
   readonly numeric?: boolean;
