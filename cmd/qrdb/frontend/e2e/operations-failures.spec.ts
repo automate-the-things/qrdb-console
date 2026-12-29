@@ -89,12 +89,9 @@ function verified(checksum: string): Record<string, unknown> {
 }
 
 /** Answers the list with these backups and each backup's own read; counts the own reads. */
-async function routeBackups(page: Page, backups: Record<string, unknown>[]): Promise<{ gets: string[]; lists: number }> {
-  const seen = { gets: [] as string[], lists: 0 };
-  await page.route("**/v1/backups/list**", (route) => {
-    seen.lists += 1;
-    return json(route, { backups });
-  });
+async function routeBackups(page: Page, backups: Record<string, unknown>[]): Promise<{ gets: string[] }> {
+  const seen = { gets: [] as string[] };
+  await page.route("**/v1/backups/list**", (route) => json(route, { backups }));
   for (const b of backups) {
     await page.route(`**/v1/backups/${String(b.id)}`, (route) => {
       seen.gets.push(String(b.id));
@@ -274,7 +271,8 @@ test.describe("Backups page (web/REST transport)", () => {
   });
 
   test("a refresh of the list keeps the open backup's verify result and does not read it again", async ({ page }) => {
-    const seen = await routeBackups(page, [backup("b-a")]);
+    const backups = [backup("b-a")];
+    const seen = await routeBackups(page, backups);
     await page.route("**/v1/backups/b-a/verify", (route) => json(route, verified("sum-b-a")));
     await openBackups(page);
     await page.getByTestId("backups-table-row").filter({ hasText: "b-a" }).click();
@@ -282,10 +280,11 @@ test.describe("Backups page (web/REST transport)", () => {
     const result = page.getByTestId("backup-verify-result");
     await expect(result).toContainText("Checksum verified.", { timeout: LOAD_TIMEOUT });
 
-    const before = seen.lists;
+    // A new row says that this page's refresh landed: Home reads the list too, so a count does not.
+    backups.push(backup("b-new"));
     // The open sheet covers the button, so the click is dispatched to it.
     await page.getByTestId("backups-refresh").dispatchEvent("click");
-    await expect.poll(() => seen.lists, { timeout: LOAD_TIMEOUT }).toBe(before + 1);
+    await expect(page.getByTestId("backups-table-row").filter({ hasText: "b-new" })).toHaveCount(1, { timeout: LOAD_TIMEOUT });
     await expect(page.getByTestId("backups-refresh")).not.toHaveAttribute("aria-busy");
     await expect(result).toContainText("Checksum verified.");
     expect(seen.gets).toEqual(["b-a"]);
@@ -324,11 +323,9 @@ test.describe("Backups page (web/REST transport)", () => {
     const replaced = { ...backup("b-a"), checksum: "sum-replaced" };
     const first = gate();
     let gets = 0;
-    let lists = 0;
-    await page.route("**/v1/backups/list**", (route) => {
-      lists += 1;
-      return json(route, { backups: lists === 1 ? [] : [replaced] });
-    });
+    // Set by the test, not by a count of requests: the connect-time probe and Home read the list too.
+    let listed: Record<string, unknown>[] = [];
+    await page.route("**/v1/backups/list**", (route) => json(route, { backups: listed }));
     await page.route("**/v1/backups/b-a", async (route) => {
       gets += 1;
       if (gets > 1) return json(route, replaced);
@@ -340,6 +337,7 @@ test.describe("Backups page (web/REST transport)", () => {
     const asked = page.waitForRequest("**/v1/backups/b-a");
     await setSheet(page, "backup-b-a");
     await asked;
+    listed = [replaced];
     // The open sheet covers the button, so the click is dispatched to it.
     await page.getByTestId("backups-refresh").dispatchEvent("click");
     await expect(page.getByTestId("backups-table-row").filter({ hasText: "b-a" })).toHaveCount(1, { timeout: LOAD_TIMEOUT });
