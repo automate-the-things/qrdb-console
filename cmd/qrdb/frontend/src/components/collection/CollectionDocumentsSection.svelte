@@ -25,8 +25,8 @@
   import { showToast } from "../../stores/toast.svelte.ts";
   import { withRetry } from "../../lib/retry.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
-  import { bulkDeleteMessage, deleteDocuments } from "./bulk-delete.ts";
-  import type { DocumentsSource } from "./bulk-delete.ts";
+  import { bulkDeleteMessage, deleteDocument, deleteDocuments } from "./bulk-delete.ts";
+  import type { CollectionPlace, DocumentsSource } from "./bulk-delete.ts";
   import DocumentFormSheet from "./DocumentFormSheet.svelte";
   import { DOC_SHEET, EDIT_DOC_PREFIX, INSERT_DOC_SHEET } from "./types.ts";
   import type { CollectionClient, CollectionInfo, DocumentResponse } from "./types.ts";
@@ -63,7 +63,7 @@
   let selected = $state(new Set<string>());
   let current: DocumentResponse | null = $state(null);
   let saving = $state(false);
-  let deleteTarget: DocumentResponse | null = $state(null);
+  let deleteTarget: { id: string; from: DocumentsSource } | null = $state.raw(null);
   let bulkDeleteOpen = $state(false);
 
   const docSheetPrefix = $derived(`${DOC_SHEET}${collection.name}/`);
@@ -106,8 +106,11 @@
 
   /** Where the listed documents came from: a bulk delete goes nowhere else. */
   let source: DocumentsSource | null = null;
+  /** Where the open document came from: its delete goes nowhere else. */
+  let currentSource: DocumentsSource | null = null;
   let closed = false;
   onDestroy(() => (closed = true));
+  const shownPlace = (): CollectionPlace | null => (closed ? null : { database, collection: collection.name });
 
   // loadSeq drops the answer or the error of a list a newer one superseded.
   let loadSeq = 0;
@@ -156,11 +159,13 @@
   async function openDocument(id: string, view = true): Promise<void> {
     const seq = ++fetchSeq;
     const ctx = { db: database, coll: collection.name };
+    const asked: DocumentsSource = { database, collection: collection.name, loadedOn: connectionMark() };
     const live = (): boolean => seq === fetchSeq && database === ctx.db && collection.name === ctx.coll;
     try {
       const doc = await collections.getDocument(ctx.db, ctx.coll, id);
       if (!live()) return;
       current = doc;
+      currentSource = asked;
       if (view && routerStore.sheet !== `${docSheetPrefix}${id}`) openSheet(`${docSheetPrefix}${id}`);
     } catch (err: unknown) {
       if (!live()) return;
@@ -198,20 +203,32 @@
 
   async function confirmDelete(): Promise<void> {
     if (deleteTarget === null) return;
-    const id = deleteTarget.id;
+    const { id, from } = deleteTarget;
     deleteTarget = null;
     loading = true;
     try {
-      await collections.deleteDocument(database, collection.name, id);
-      showToast("success", `Document ${id} deleted.`);
+      const answer = await deleteDocument(collections, id, from, shownPlace, connectionMark);
+      if (answer.sent) showToast("success", `Document ${id} deleted.`);
+      else {
+        showToast(
+          "warning",
+          `Document ${id} was not deleted because the server, database or collection changed since it was opened.`,
+        );
+      }
+      // What is shown now is not this delete's to change.
+      if (answer.connectionChanged) return;
       if (current?.id === id && routerStore.sheet.startsWith(DOC_SHEET)) closeSheet();
       await load();
       onchanged();
     } catch (err: unknown) {
       showToast("error", errText(err));
     } finally {
-      loading = false;
+      loading = settledSeq !== loadSeq;
     }
+  }
+
+  function askDelete(): void {
+    if (current !== null && currentSource !== null) deleteTarget = { id: current.id, from: currentSource };
   }
 
   async function confirmBulkDelete(): Promise<void> {
@@ -222,7 +239,7 @@
       collections,
       [...selected],
       source,
-      () => (closed ? null : { database, collection: collection.name }),
+      shownPlace,
       connectionMark,
     );
     const { level, text } = bulkDeleteMessage(answer);
@@ -373,7 +390,7 @@
   {/if}
   {#snippet footer()}
     <Button icon={Pencil} onclick={() => current !== null && openSheet(`${editSheetPrefix}${current.id}`)}>Edit</Button>
-    <Button variant="danger" icon={Trash2} onclick={() => (deleteTarget = current)}>Delete</Button>
+    <Button variant="danger" icon={Trash2} onclick={askDelete}>Delete</Button>
   {/snippet}
 </Sheet>
 
