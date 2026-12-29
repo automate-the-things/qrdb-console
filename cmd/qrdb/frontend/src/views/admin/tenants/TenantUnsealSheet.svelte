@@ -43,7 +43,7 @@
 
   let status = $state<TenantBarrierStatusResponse | null>(null);
   let statusLoading = $state(false);
-  /** Why the last status read failed, or "". */
+  /** Why the last status read failed, or "": a retry keeps it until a read succeeds. */
   let statusError = $state("");
   let passphrase = $state("");
   let busy = $state(false);
@@ -56,6 +56,7 @@
     if (open && id !== "") {
       untrack(() => {
         status = null;
+        statusError = "";
         passphrase = "";
         busy = false;
         void fetchStatus(id);
@@ -71,10 +72,12 @@
   /** Fetches the barrier status of the tenant being unsealed. */
   async function fetchStatus(id: string): Promise<void> {
     statusLoading = true;
-    statusError = "";
     try {
       const s = await client.tenants.barrierStatus(id);
-      if (isShown(id)) status = s;
+      if (isShown(id)) {
+        status = s;
+        statusError = "";
+      }
     } catch (err: unknown) {
       if (isShown(id)) statusError = errorText(err, "Failed to fetch tenant barrier status");
     } finally {
