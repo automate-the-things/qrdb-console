@@ -24,6 +24,7 @@
  */
 
 import { test, expect, secondLaunchEmbeddedState } from "./fixtures/wails-mock.ts";
+import { patchBindings, presentRaftServer } from "./fixtures/database-create-capture.ts";
 import type { Page } from "@playwright/test";
 
 const STEP_TIMEOUT = 10_000;
@@ -33,48 +34,16 @@ const STEP_TIMEOUT = 10_000;
  * server and DatabaseBinding.Create records the submitted request on window.
  */
 async function installRaftAndCapture(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const w = window as unknown as Record<string, unknown>;
-    const origGo = w.go as Record<string, unknown>;
-    if (!origGo) return;
-    const main = origGo.main as Record<string, Record<string, unknown>>;
-    if (!main) return;
-
-    const cmb = main.ConnectionManagerBinding as Record<string, unknown>;
-    if (cmb) {
-      cmb.GetActiveProfileID = async () => "raft-profile";
-      cmb.ListProfiles = async () => [
-        {
-          id: "raft-profile",
-          name: "Raft Server",
-          type: "embedded",
-          serverMode: "raft",
-          embedded: {
-            raftEnabled: true,
-            dataDir: "/data",
-            sealConfig: { mode: "none" },
-          },
-          createdAt: new Date().toISOString(),
-        },
-      ];
-      cmb.GetState = async () => ({
-        profileId: "raft-profile",
-        status: "connected",
-        isEmbedded: true,
-      });
-    }
-
-    const dbb = main.DatabaseBinding as Record<string, unknown>;
-    if (dbb) {
-      dbb.Create = async (req: Record<string, unknown>) => {
-        w.__dbCreateReq = req;
-        return {
-          name: req.name,
-          backend: (req.backend as string) || "pebble",
-          status: "open",
-        };
+  await presentRaftServer(page);
+  await patchBindings(page, (main) => {
+    main.DatabaseBinding.Create = async (req: Record<string, unknown>) => {
+      (window as unknown as Record<string, unknown>).__dbCreateReq = req;
+      return {
+        name: req.name,
+        backend: (req.backend as string) || "pebble",
+        status: "open",
       };
-    }
+    };
   });
 }
 

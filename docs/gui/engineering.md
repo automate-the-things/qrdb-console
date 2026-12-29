@@ -48,9 +48,7 @@ them, and the mocked tests refuse any of them that has no mock.
 
 | Store (`src/stores/*.svelte.ts`) | State |
 |---|---|
-| `connection` | current transport connection; no component uses it |
 | `connection-manager` | connection profiles, their state, and which admin pages the server allows |
-| `capabilities` | features the server reports; no component uses it, the pages and the database wizard call `admin.capabilities` themselves |
 | `identity` | caller's username, tenant, roles and permissions; nothing fills it, so its readers see no identity |
 | `navigation` | current page, database and tool |
 | `database` | database list and selection |
@@ -230,7 +228,7 @@ IN_IMAGE_NETWORK=bridge scripts/in-toolchain-image.sh "$(make -s toolchain-image
 | `make lint`, `make typecheck` | ESLint, `svelte-check` |
 | `make test` | unit tests |
 | `make build` | production bundle in `cmd/qrdb/frontend/dist/` |
-| `make e2e` | mocked browser tests; needs the network to download the browsers |
+| `make e2e` | the mocked, then the real API tests; needs the network to download the browsers, and the [go-qrdb server](#tests) |
 | `make dist VERSION=<x.y.z>` | release tarball and its SHA-256 file in `build/` |
 | `make dist-tar VERSION=<x.y.z>` | the two release files as one tar stream on standard output |
 | `make lock` | updated `package-lock.json`; needs the network |
@@ -250,19 +248,23 @@ origin.
 | Tier | Config | Tests | Backend | Run in `cmd/qrdb/frontend/` |
 |---|---|---|---|---|
 | Unit | `playwright.unit.config.ts` | `src/**/*.test.ts` | none | `npm test` |
-| Mocked | `playwright.config.ts` | `e2e/` | mocks | `npm run e2e` |
+| Mocked | `playwright.config.ts` | `e2e/` | mocks | `npm run build && npx playwright test` |
 | Real API | `playwright.real.config.ts` | `e2e/real-backend/` | `qrdbd`, mostly called without the UI; `database-etcd-real` and `embeddings-real` open the built app | `npm run build && npm run test:e2e:real` |
-| DOM | `playwright.dom.config.ts` | `e2e/dom/` | `qrdbd`, driven through the UI | `npx playwright test --config=playwright.dom.config.ts` |
+| DOM | `playwright.dom.config.ts` | `e2e/dom/` | `qrdbd`, driven through the UI | `npm run test:e2e:dom` |
 | Desktop | `playwright.desktop.config.ts` | `e2e/desktop/` | the Go shell under `wails dev` | `npx playwright test --config=playwright.desktop.config.ts` |
 
-The Make targets run the unit and mocked tiers only. The real API and DOM
-tiers need `qrdbd`, and the real API tier also needs `qrdb`. Name the binaries in
-`QRDBD_BIN` and `QRDB_BIN`, or unpack the pinned go-qrdb server release and set
-`CORE_SERVER_DIR` to the directory you unpacked it in and `CORE_SERVER_ASSET` to
-the archive's file name. With neither, the tests fail. The desktop tier needs
-the Go shell, which is in
-[go-qrdb](https://github.com/automate-the-things/go-qrdb), so it cannot run
-from this repository alone.
+`make test` runs the unit tier. `make e2e` runs `npm run e2e`: the build, the
+mocked tier, then the real API tier. No Make target runs the DOM or the desktop
+tier. The real API and DOM tiers need `qrdbd`, and the real API tier also needs
+`qrdb`. Name the binaries in `QRDBD_BIN` and `QRDB_BIN`, or unpack the pinned
+go-qrdb server release and set `CORE_SERVER_DIR` to the directory you unpacked it
+in and `CORE_SERVER_ASSET` to the archive's file name. With neither, the tests
+fail. `make e2e` sets those two itself, to `.core/server` and the pinned archive,
+but only CI unpacks the archive there: elsewhere, unpack it first or set
+`QRDBD_BIN` and `QRDB_BIN`. The desktop tier needs the Go shell, which is
+`cmd/qrdb` in [go-qrdb](https://github.com/automate-the-things/go-qrdb), with this
+front end placed at `cmd/qrdb/frontend`, so it cannot run from this repository
+alone.
 
 ### Mocked tier
 
