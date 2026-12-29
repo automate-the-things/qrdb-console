@@ -12,8 +12,8 @@
   2. Commercial License
      Contact licensing@automatethethings.com for commercial licensing options.
 
-  The rail (docs/gui/design.md, Shell): 232px, collapsible to 56px icons.
-  It lists the servers; the expanded one carries the rail groups (see
+  The rail (docs/gui/architecture.md, Shell): 232px, collapsible to 56px
+  icons. It lists the servers; the expanded one carries the rail groups (see
   RailServer). Below 900px it becomes a drawer over the page, opened from the
   context bar and closed by a navigation, the scrim or Escape.
 -->

@@ -14,7 +14,8 @@
  */
 
 /*
- * qrdb design tokens: the one source of truth (docs/gui/design.md, Tokens).
+ * qrdb design tokens: the one source of truth (docs/gui/engineering.md,
+ * Tokens).
  *
  * The theme is chosen by `data-theme` on <html> alone ("dark", the default,
  * or "light"; stores/theme.svelte.ts). There is no prefers-color-scheme

@@ -12,8 +12,8 @@
   2. Commercial License
      Contact licensing@automatethethings.com for commercial licensing options.
 
-  The context bar (docs/gui/design.md, Shell): the rail toggle, the
-  ScopeSwitcher breadcrumb, the run mode, the command palette, the theme and
+  The context bar (docs/gui/architecture.md, Shell): the rail toggle,
+  the ScopeSwitcher breadcrumb, the run mode, the command palette, the theme and
   the signet. The signet shows the seal state of the active server; clicking
   it opens the seal sheet.
 -->

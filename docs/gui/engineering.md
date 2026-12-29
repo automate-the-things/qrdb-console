@@ -1,6 +1,6 @@
 # Web UI engineering
 
-> **Status: NORMATIVE** · Scope: qrdb-console · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: qrdb-console · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 How the front end in `cmd/qrdb/frontend/` is built, styled and tested. The
@@ -23,8 +23,8 @@ shape of the application is in [architecture.md](architecture.md).
 names the [go-qrdb](https://github.com/automate-the-things/go-qrdb) release
 whose npm tarball is `@qrdb/sdk`. `scripts/tool-pins.sh` pins Node, npm and
 Playwright. `scripts/core-pins.sh` pins the go-qrdb server release for the
-tests that need a server. CI downloads that release for its end-to-end job, but
-the job runs only the mocked tests.
+tests that need a server. CI downloads that release for its end-to-end job,
+which runs the mocked and the real API tests.
 
 ## Source layout
 
@@ -161,11 +161,11 @@ written in oklch, with the hex value in a comment.
 ### Space, shape and motion
 
 - Space steps: 4, 8, 12, 16, 24, 32 and 48 px.
-- Radius: 4px for controls, 8px for panels and sheets, round for the signet
-  and dots, none for tables.
+- Radius: 4px for controls, 8px for panels, sheets and the frame of a table,
+  round for the signet and dots.
 - Depth comes from the step between basalt and felt, and from 1px borders. The
-  one shadow (`--shadow-float`) is for floating layers: sheets, menus and the
-  command palette.
+  one shadow (`--shadow-float`) is for floating layers: sheets, dialogs, menus,
+  toasts and the command palette.
 - Motion: 150ms for a state change, 220ms for a sheet, none under
   `prefers-reduced-motion`.
 
@@ -304,5 +304,6 @@ stops it and `waitForHealthy` waits for it.
 | `tenantAdmin` | turns authentication on and makes the UI a tenant's admin; needs a seal other than `none` |
 | `tenantUser` | as `tenantAdmin`, but the UI is a plain user of the tenant |
 
-`dom-cluster.ts` starts a three-node Raft cluster with `startCluster(options)` and ends
-it with `stopCluster`. Its options are `seal` (`none` or `passphrase`) and `sm`.
+`dom-cluster.ts` starts a Raft cluster with `startCluster(nodeCount, options)`,
+three nodes by default, and ends it with `stopCluster`. Its options are `seal`
+(`none` or `passphrase`) and `sm`.
