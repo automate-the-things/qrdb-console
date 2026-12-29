@@ -16,8 +16,8 @@
 
 import { test } from "@playwright/test";
 import assert from "node:assert/strict";
-import type { BackupInfo } from "@qrdb/sdk";
-import { refreshEffect } from "./backup-refresh.ts";
+import type { BackupInfo, VerifyResult } from "@qrdb/sdk";
+import { refreshEffect, shownVerification } from "./backup-refresh.ts";
 
 const shown: BackupInfo = {
   id: "b-a",
@@ -50,4 +50,33 @@ test("a backup that is gone or has another checksum is replaced", () => {
 
 test("a backup that could not be read is read again", () => {
   assert.equal(refreshEffect(null, shown), "replaced");
+});
+
+const valid: VerifyResult = {
+  valid: true,
+  checksumMatch: true,
+  expectedChecksum: "sum-1",
+  actualChecksum: "sum-1",
+  errors: [],
+};
+
+test("a verification shows in the opening that asked, for the version it verified", () => {
+  const verification = { opening: 1, checksum: "sum-1", result: valid };
+  assert.equal(shownVerification(verification, 1, shown), valid);
+  assert.equal(shownVerification(verification, 1, { ...shown, status: "archived" }), valid);
+  assert.equal(shownVerification(null, 1, shown), null);
+  assert.equal(shownVerification(verification, 1, null), null);
+});
+
+test("a verification does not show when the same backup's sheet was opened again", () => {
+  assert.equal(shownVerification({ opening: 1, checksum: "sum-1", result: valid }, 2, shown), null);
+});
+
+test("a verification does not show on another version of the backup", () => {
+  const verification = { opening: 1, checksum: "sum-1", result: valid };
+  assert.equal(shownVerification(verification, 1, { ...shown, checksum: "sum-2" }), null);
+});
+
+test("a verification asked for before the backup was read does not show on it", () => {
+  assert.equal(shownVerification({ opening: 1, checksum: undefined, result: valid }, 1, shown), null);
 });
