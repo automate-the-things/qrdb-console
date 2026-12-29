@@ -26,6 +26,8 @@ import {
   injectError,
   clearError,
 } from "./fixtures/wails-mock.ts";
+import { wrapBindings } from "./fixtures/wrap-bindings.ts";
+import type { MockGo } from "./fixtures/wrap-bindings.ts";
 
 const LOAD_TIMEOUT = 10_000;
 
@@ -46,7 +48,7 @@ const vectorState = {
 async function injectStatefulVectorBinding(
   page: import("@playwright/test").Page,
 ): Promise<void> {
-  await page.addInitScript(() => {
+  const install = (go: MockGo): void => {
     const w = window as unknown as Record<string, unknown>;
 
     interface VectorEntry {
@@ -94,12 +96,6 @@ async function injectStatefulVectorBinding(
       if (!vec) throw new Error(`vector "${id}" not found`);
       return vec;
     }
-
-    const go = w.go as {
-      main: {
-        VectorBinding: Record<string, (...args: unknown[]) => Promise<unknown>>;
-      };
-    };
 
     go.main.VectorBinding = {
       CreateNamespace: async (_database: unknown, req: unknown) => {
@@ -267,7 +263,8 @@ async function injectStatefulVectorBinding(
         return { results, took: 1 };
       },
     };
-  });
+  };
+  await wrapBindings(page, [install]);
 }
 
 async function navigateToVector(
