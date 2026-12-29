@@ -96,8 +96,12 @@ const cancelling = new Map<number, Promise<void>>();
 
 let lastWatchId = 0;
 
+/** The deleted connection profiles. An id is random, so it never comes back. */
+const forgotten = new Set<string>();
+
 /**
- * Registers a started watch and returns its local id.
+ * Registers a started watch and returns its local id. A watch whose profile
+ * was deleted while it started is cancelled at once: no view would list it.
  *
  * @param handle - The handle the SDK returned for the watch.
  * @param watch  - What the watch reads.
@@ -106,6 +110,7 @@ export function addWatch(handle: WatchHandle, watch: Omit<ActiveWatch, "id" | "e
     const id = ++lastWatchId;
     handles.set(id, handle);
     watchStore.watches = [...watchStore.watches, { id, ...watch }];
+    if (forgotten.has(watch.profileId)) void cancelWatch(id, watch.profileId).catch(() => undefined);
     return id;
 }
 
@@ -179,6 +184,17 @@ export async function cancelAllWatches(profileId: string): Promise<void> {
 }
 
 /**
+ * Cancels the watches of a deleted connection profile and drops its events.
+ * An event or a watch that still arrives for it is not kept.
+ */
+export function forgetWatches(profileId: string): void {
+    forgotten.add(profileId);
+    clearEvents(profileId);
+    // No view lists them any more, so a refusal has no reader.
+    void cancelAllWatches(profileId).catch(() => undefined);
+}
+
+/**
  * Drops a watch the server ended. Returns false when it was no longer active:
  * the user cancelled it or is cancelling it, or its end was already handled.
  *
@@ -197,6 +213,7 @@ export function endWatch(id: number): boolean {
 /**
  * Appends incoming events to the event buffer. When its connection profile
  * has more than `maxEvents`, the oldest events of that profile are dropped.
+ * Events of a deleted profile are not kept.
  *
  * @param watchId   - Watch subscription that received the events.
  * @param events    - Raw events to buffer.
@@ -207,6 +224,7 @@ export function pushEvents(
     events: ReadonlyArray<{ readonly type: string; readonly key: string; readonly value?: string }>,
     profileId: string,
 ): void {
+    if (forgotten.has(profileId)) return;
     const now = Date.now();
     const buffered: BufferedWatchEvent[] = events.map((e) => ({
         watchId,

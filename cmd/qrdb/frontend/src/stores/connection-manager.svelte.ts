@@ -26,7 +26,7 @@
 import type { Client } from "@qrdb/sdk";
 import { isDesktop, TransportError } from "@qrdb/sdk";
 import { isEmbeddingServiceAbsent } from "../lib/embeddingService.ts";
-import { cancelAllWatches } from "./watch.svelte.ts";
+import { forgetWatches } from "./watch.svelte.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1041,8 +1041,8 @@ export async function deleteProfile(
     } else {
         const updated = connManagerStore.profiles.filter((p) => p.id !== profileId);
         await persistence.save(client, updated);
-        // No view lists them any more. In the browser this only closes their streams.
-        void cancelAllWatches(profileId).catch(() => undefined);
+        // In the browser a cancellation only closes the watch's stream.
+        forgetWatches(profileId);
     }
 
     connManagerStore.profiles = connManagerStore.profiles.filter(
