@@ -65,7 +65,7 @@ const ODD_ID = "a'b; $(c) \"d\"";
 const ODD_ARG = `'a'\\''b; $(c) "d"'`;
 
 test("the quorum commands print the tenant as one quoted argument", () => {
-  for (const op of ["unseal", "rekey"] as const) {
+  for (const op of ["seal", "unseal", "rekey"] as const) {
     assert.equal(
       quorumSubmitCommand(op, "acme"),
       `qrdb tenant barrier-quorum submit --op ${op} --tenant-id 'acme' --username <holder> --envelope <envelope-file> --key <key-file>`,
