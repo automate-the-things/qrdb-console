@@ -83,6 +83,11 @@ function backup(id: string, size = 2048): Record<string, unknown> {
   };
 }
 
+/** The server's answer to a verification that passed for this checksum. */
+function verified(checksum: string): Record<string, unknown> {
+  return { valid: true, checksum_match: true, expected_checksum: checksum, actual_checksum: checksum, errors: [] };
+}
+
 /** Answers the list with these backups and each backup's own read; counts the own reads. */
 async function routeBackups(page: Page, backups: Record<string, unknown>[]): Promise<{ gets: string[]; lists: number }> {
   const seen = { gets: [] as string[], lists: 0 };
@@ -227,7 +232,7 @@ test.describe("Backups page (web/REST transport)", () => {
     const answer = gate();
     await page.route("**/v1/backups/b-a/verify", async (route) => {
       await answer.opened;
-      return json(route, { valid: true, errors: [] });
+      return json(route, verified("sum-b-a"));
     });
     await openBackups(page);
     await page.getByTestId("backups-table-row").filter({ hasText: "b-a" }).click();
@@ -250,7 +255,7 @@ test.describe("Backups page (web/REST transport)", () => {
     const answer = gate();
     await page.route("**/v1/backups/b-a/verify", async (route) => {
       await answer.opened;
-      return json(route, { valid: true, errors: [] });
+      return json(route, verified("sum-b-a"));
     });
     await openBackups(page);
     await page.getByTestId("backups-table-row").filter({ hasText: "b-a" }).click();
@@ -270,7 +275,7 @@ test.describe("Backups page (web/REST transport)", () => {
 
   test("a refresh of the list keeps the open backup's verify result and does not read it again", async ({ page }) => {
     const seen = await routeBackups(page, [backup("b-a")]);
-    await page.route("**/v1/backups/b-a/verify", (route) => json(route, { valid: true, errors: [] }));
+    await page.route("**/v1/backups/b-a/verify", (route) => json(route, verified("sum-b-a")));
     await openBackups(page);
     await page.getByTestId("backups-table-row").filter({ hasText: "b-a" }).click();
     await page.getByTestId("backup-verify").click();
@@ -293,7 +298,7 @@ test.describe("Backups page (web/REST transport)", () => {
     await page.route("**/v1/backups/b-a", (route) =>
       server.now === null ? json(route, { error: "backup not found" }, 404) : json(route, server.now),
     );
-    await page.route("**/v1/backups/b-a/verify", (route) => json(route, { valid: true, errors: [] }));
+    await page.route("**/v1/backups/b-a/verify", (route) => json(route, verified(String(server.now?.["checksum"]))));
     await openBackups(page);
     await page.getByTestId("backups-table-row").filter({ hasText: "b-a" }).click();
     await page.getByTestId("backup-verify").click();
@@ -313,6 +318,37 @@ test.describe("Backups page (web/REST transport)", () => {
     // Verify checks the backup as it is now.
     await page.getByTestId("backup-verify").click();
     await expect(page.getByTestId("backup-verify-result")).toContainText("Checksum verified.", { timeout: LOAD_TIMEOUT });
+  });
+
+  test("a verification of a backup replaced under its id is not told as one of the shown checksum", async ({ page }) => {
+    const server: { now: Record<string, unknown> } = { now: backup("b-a") };
+    const reread = gate();
+    let gets = 0;
+    await page.route("**/v1/backups/list**", (route) => json(route, { backups: [backup("b-a")] }));
+    await page.route("**/v1/backups/b-a", async (route) => {
+      gets += 1;
+      if (gets > 1) await reread.opened;
+      return json(route, server.now);
+    });
+    await page.route("**/v1/backups/b-a/verify", (route) => json(route, verified("sum-replaced")));
+    await openBackups(page);
+    await page.getByTestId("backups-table-row").filter({ hasText: "b-a" }).click();
+    const detail = page.getByTestId("backup-detail");
+    await expect(detail).toContainText("sum-b-a", { timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("backup-detail-loading")).toHaveCount(0);
+
+    server.now = { ...backup("b-a"), checksum: "sum-replaced" };
+    await page.getByTestId("backup-verify").click();
+    const result = page.getByTestId("backup-verify-result");
+    await expect(result).toContainText("This checksum was not verified", { timeout: LOAD_TIMEOUT });
+    await expect(result).toContainText("sum-replaced");
+    await expect(result).not.toContainText("Checksum verified.");
+
+    // The backup is read again: the checksum the server checked is the shown one.
+    reread.open();
+    await expect(detail).toContainText("sum-replaced", { timeout: LOAD_TIMEOUT });
+    await expect(result).toContainText("Checksum verified.");
+    expect(gets).toBe(2);
   });
 
   test("a refresh that no longer lists the open backup shows no details and no verification", async ({ page }) => {

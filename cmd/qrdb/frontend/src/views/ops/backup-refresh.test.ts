@@ -17,7 +17,7 @@
 import { test } from "@playwright/test";
 import assert from "node:assert/strict";
 import type { BackupInfo, VerifyResult } from "@qrdb/sdk";
-import { refreshEffect, shownVerification } from "./backup-refresh.ts";
+import { checkedAnother, refreshEffect, shownVerification } from "./backup-refresh.ts";
 
 const shown: BackupInfo = {
   id: "b-a",
@@ -60,23 +60,44 @@ const valid: VerifyResult = {
   errors: [],
 };
 
+/** A verification asked for in the first opening of a sheet that shows sum-1. */
+const asked = { opening: 1, checksum: "sum-1", result: valid };
+
 test("a verification shows in the opening that asked, for the version it verified", () => {
-  const verification = { opening: 1, checksum: "sum-1", result: valid };
-  assert.equal(shownVerification(verification, 1, shown), valid);
-  assert.equal(shownVerification(verification, 1, { ...shown, status: "archived" }), valid);
+  const checked = { of: "shown", result: valid };
+  assert.deepEqual(shownVerification(asked, 1, shown), checked);
+  assert.deepEqual(shownVerification(asked, 1, { ...shown, status: "archived" }), checked);
   assert.equal(shownVerification(null, 1, shown), null);
-  assert.equal(shownVerification(verification, 1, null), null);
+  assert.equal(shownVerification(asked, 1, null), null);
 });
 
 test("a verification does not show when the same backup's sheet was opened again", () => {
-  assert.equal(shownVerification({ opening: 1, checksum: "sum-1", result: valid }, 2, shown), null);
+  assert.equal(shownVerification(asked, 2, shown), null);
 });
 
 test("a verification does not show on another version of the backup", () => {
-  const verification = { opening: 1, checksum: "sum-1", result: valid };
-  assert.equal(shownVerification(verification, 1, { ...shown, checksum: "sum-2" }), null);
+  assert.equal(shownVerification(asked, 1, { ...shown, checksum: "sum-2" }), null);
 });
 
 test("a verification asked for before the backup was read does not show on it", () => {
-  assert.equal(shownVerification({ opening: 1, checksum: undefined, result: valid }, 1, shown), null);
+  assert.equal(shownVerification({ ...asked, checksum: undefined }, 1, shown), null);
+});
+
+test("a verification of a replaced backup is told as one of another version until that version is shown", () => {
+  const result: VerifyResult = { ...valid, expectedChecksum: "sum-2", actualChecksum: "sum-2" };
+  assert.equal(checkedAnother("sum-1", result), true);
+  assert.deepEqual(shownVerification({ ...asked, result }, 1, shown), { of: "another", checksum: "sum-2" });
+  // The sheet has read the backup again: the checked checksum is the shown one.
+  assert.deepEqual(shownVerification({ ...asked, result }, 1, { ...shown, checksum: "sum-2" }), { of: "shown", result });
+});
+
+test("a verification that passed without naming a checksum is none of the shown one", () => {
+  const result: VerifyResult = { ...valid, expectedChecksum: "" };
+  assert.deepEqual(shownVerification({ ...asked, result }, 1, shown), { of: "another", checksum: "" });
+});
+
+test("a verification that failed before a checksum was known shows its failure", () => {
+  const result: VerifyResult = { ...valid, valid: false, checksumMatch: false, expectedChecksum: "", errors: ["unreadable"] };
+  assert.equal(checkedAnother("sum-1", result), false);
+  assert.deepEqual(shownVerification({ ...asked, result }, 1, shown), { of: "shown", result });
 });

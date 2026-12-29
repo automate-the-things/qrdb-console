@@ -39,16 +39,36 @@ export interface Verification {
   readonly result: VerifyResult;
 }
 
+/** What a sheet says about a verification: of the checksum it shows, or of another one. */
+export type ShownVerification =
+  | { readonly of: "shown"; readonly result: VerifyResult }
+  | { readonly of: "another"; readonly checksum: string };
+
 /**
- * The verification a sheet may show: only one asked for in the same opening of
- * the sheet and for the version of the backup it shows now.
+ * Whether the server checked another checksum than the one the sheet showed:
+ * the backup was replaced under the same id. A failure can come before the
+ * server knew a checksum; it then names none and counts for the shown one.
+ */
+export function checkedAnother(shownChecksum: string | undefined, result: VerifyResult): boolean {
+  if (shownChecksum === undefined) return false;
+  if (!result.valid && !result.expectedChecksum) return false;
+  return result.expectedChecksum !== shownChecksum;
+}
+
+/**
+ * What a sheet may say about a verification: only one asked for in the same
+ * opening of the sheet, and as a result only for the checksum the server
+ * checked.
  */
 export function shownVerification(
   verification: Verification | null,
   opening: number,
   shown: BackupInfo | null,
-): VerifyResult | null {
+): ShownVerification | null {
   if (verification === null || shown === null) return null;
-  if (verification.opening !== opening || verification.checksum !== shown.checksum) return null;
-  return verification.result;
+  const { checksum, result } = verification;
+  if (verification.opening !== opening || checksum === undefined) return null;
+  const another = checkedAnother(checksum, result);
+  if (shown.checksum === (another ? result.expectedChecksum : checksum)) return { of: "shown", result };
+  return another && shown.checksum === checksum ? { of: "another", checksum: result.expectedChecksum ?? "" } : null;
 }
