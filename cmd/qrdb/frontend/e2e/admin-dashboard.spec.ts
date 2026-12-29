@@ -18,6 +18,8 @@ import {
   injectError,
   clearError,
 } from "./fixtures/wails-mock.ts";
+import { wrapBindings } from "./fixtures/wrap-bindings.ts";
+import type { MockGo } from "./fixtures/wrap-bindings.ts";
 import type { Page } from "@playwright/test";
 
 /** Timeout for async operations. */
@@ -31,20 +33,15 @@ const LOAD_TIMEOUT = 10_000;
  * Replaces the mock AdminBinding methods with ones returning realistic data.
  * It runs in the browser, so it must stay self-contained.
  */
-function installAdminBindings(): void {
-  const w = window as unknown as Record<string, unknown>;
-  const go = w.go as {
-    main: {
-      AdminBinding: Record<string, (...args: unknown[]) => Promise<unknown>>;
-    };
-  };
+function installAdminBindings(go: MockGo): void {
+  const admin = go.main.AdminBinding!;
 
-  go.main.AdminBinding.Health = async () => ({
+  admin.Health = async () => ({
     status: "ok",
     isLeader: true,
   });
 
-  go.main.AdminBinding.Status = async () => ({
+  admin.Status = async () => ({
     nodeId: 42,
     raftAddress: "10.0.0.1:63001",
     isLeader: true,
@@ -53,7 +50,7 @@ function installAdminBindings(): void {
     isDraining: false,
   });
 
-  go.main.AdminBinding.Capabilities = async () => ({
+  admin.Capabilities = async () => ({
     kv: true,
     mvcc: true,
     transaction: true,
@@ -65,7 +62,7 @@ function installAdminBindings(): void {
     vector: false,
   });
 
-  go.main.AdminBinding.Peers = async () => ({
+  admin.Peers = async () => ({
     shards: [
       {
         shardId: 1,
@@ -88,10 +85,11 @@ function installAdminBindings(): void {
 /**
  * Installs the realistic AdminBinding methods before the app's scripts run on
  * every later navigation, so the dashboard's first fetch already returns them.
- * Must be called before page.goto(); this init script runs after the mock's.
+ * `more` changes the bindings further, after these. Must be called before
+ * page.goto().
  */
-async function overrideAdminBindingsOnLoad(page: Page): Promise<void> {
-  await page.addInitScript(installAdminBindings);
+async function overrideAdminBindingsOnLoad(page: Page, ...more: ((go: MockGo) => void)[]): Promise<void> {
+  await wrapBindings(page, [installAdminBindings, ...more]);
 }
 
 /**
@@ -172,19 +170,15 @@ test.describe("Admin - Dashboard", () => {
   });
 
   test("needs your action lists pending users and failed backups", async ({ page }) => {
-    await overrideAdminBindingsOnLoad(page);
-    await page.addInitScript(() => {
-      const w = window as unknown as {
-        go: { main: Record<string, Record<string, (...args: unknown[]) => Promise<unknown>>> };
-      };
-      w.go.main.UserBinding!.List = async () => ({
+    await overrideAdminBindingsOnLoad(page, (go) => {
+      go.main.UserBinding!.List = async () => ({
         users: [
           { id: "u1", username: "ada", lifecycle: "pending" },
           { id: "u2", username: "bob", lifecycle: "active" },
         ],
         total: 2,
       });
-      w.go.main.BackupBinding!.List = async () => ({
+      go.main.BackupBinding!.List = async () => ({
         backups: [{ id: "bk-7", status: "failed", errorMessage: "disk full" }],
       });
     });
@@ -204,12 +198,8 @@ test.describe("Admin - Dashboard", () => {
   });
 
   test("a pending user on the second page of users still needs your action", async ({ page }) => {
-    await overrideAdminBindingsOnLoad(page);
-    await page.addInitScript(() => {
-      const w = window as unknown as {
-        go: { main: Record<string, Record<string, (...args: unknown[]) => Promise<unknown>>> };
-      };
-      w.go.main.UserBinding!.List = async (req: unknown) => {
+    await overrideAdminBindingsOnLoad(page, (go) => {
+      go.main.UserBinding!.List = async (req: unknown) => {
         const p = (req as { page?: number } | null)?.page ?? 1;
         if (p === 1) {
           return {
@@ -239,12 +229,8 @@ test.describe("Admin - Dashboard", () => {
   });
 
   test("the failed backup action opens that backup's detail", async ({ page }) => {
-    await overrideAdminBindingsOnLoad(page);
-    await page.addInitScript(() => {
-      const w = window as unknown as {
-        go: { main: Record<string, Record<string, (...args: unknown[]) => Promise<unknown>>> };
-      };
-      w.go.main.BackupBinding!.List = async () => ({
+    await overrideAdminBindingsOnLoad(page, (go) => {
+      go.main.BackupBinding!.List = async () => ({
         backups: [{ id: "bk-7", status: "failed", errorMessage: "disk full" }],
       });
     });
@@ -259,15 +245,12 @@ test.describe("Admin - Dashboard", () => {
   });
 
   test("an unreachable node shows the error and a retry", async ({ page }) => {
-    await overrideAdminBindingsOnLoad(page);
-    await page.addInitScript(() => {
-      const w = window as unknown as {
-        go: { main: { AdminBinding: Record<string, (...args: unknown[]) => Promise<unknown>> } };
-        __homeFail?: boolean;
-      };
+    await overrideAdminBindingsOnLoad(page, (go) => {
+      const w = window as unknown as { __homeFail?: boolean };
       w.__homeFail = true;
-      const health = w.go.main.AdminBinding.Health!;
-      w.go.main.AdminBinding.Health = async (...args: unknown[]) => {
+      const admin = go.main.AdminBinding!;
+      const health = admin.Health!;
+      admin.Health = async (...args: unknown[]) => {
         if (w.__homeFail) throw new Error("connection refused");
         return health(...args);
       };

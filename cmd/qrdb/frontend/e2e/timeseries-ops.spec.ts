@@ -28,6 +28,8 @@ import {
   injectError,
   clearError,
 } from "./fixtures/wails-mock.ts";
+import { wrapBindings } from "./fixtures/wrap-bindings.ts";
+import type { MockGo } from "./fixtures/wrap-bindings.ts";
 
 const LOAD_TIMEOUT = 10_000;
 
@@ -46,7 +48,7 @@ const tsState = {
 async function injectStatefulTimeSeriesBinding(
   page: import("@playwright/test").Page,
 ): Promise<void> {
-  await page.addInitScript(() => {
+  const install = (go: MockGo): void => {
     interface Tag {
       key: string;
       value: string;
@@ -144,126 +146,122 @@ async function injectStatefulTimeSeriesBinding(
         .map(([ts, vals]) => ({ timestampNs: ts, value: apply(fn, vals, percentile), count: vals.length }));
     }
 
-    const waitForGo = setInterval(() => {
-      const go = w.go as Record<string, Record<string, Record<string, unknown>>> | undefined;
-      if (!go?.main?.TimeSeriesBinding) return;
-      clearInterval(waitForGo);
-
-      go.main.TimeSeriesBinding = {
-        Write: async (_database: string, point: Req) => {
-          maybeReject("Write");
-          tsPoints.push(toPoint(point));
-        },
-        WriteBatch: async (_database: string, points: Req[]) => {
-          maybeReject("WriteBatch");
-          // The raw request text, as the transport serializes it.
-          (w as unknown as { __TS_BATCH_WIRE__: string }).__TS_BATCH_WIRE__ = JSON.stringify(points);
-          for (const p of points) tsPoints.push(toPoint(p));
-        },
-        WritePoint: async (_database: string, point: Req) => {
-          maybeReject("WritePoint");
-          tsPoints.push(toPoint(point));
-        },
-        Query: async (_database: string, req: Req) => {
-          maybeReject("Query");
-          return { points: inRange(req) };
-        },
-        Aggregate: async (_database: string, req: Req) => {
-          await maybeHold("Aggregate");
-          maybeReject("Aggregate");
-          return {
-            results: bucket(
-              inRange(req),
-              req["start_ns"] as number,
-              (req["interval_ns"] as number | undefined) ?? 0,
-              req["function"] as number,
-            ),
-          };
-        },
-        RichQuery: async (_database: string, req: Req) => {
-          await maybeHold("RichQuery");
-          maybeReject("RichQuery");
-          const filterTags = (req["tags"] as Tag[] | undefined) ?? [];
-          let points = inRange(req).filter((p) =>
-            filterTags.every((f) => p.tags.some((t) => t.key === f.key && t.value === f.value)),
-          );
-          const limit = req["limit"] as number | undefined;
-          if (limit !== undefined && limit > 0) points = points.slice(0, limit);
-          const fn = (req["aggregation"] as number | undefined) ?? 0;
-          const percentile = req["percentile"] as number | undefined;
-          const intervalNs = (req["interval_ns"] as number | undefined) ?? 0;
-          const shape = (ps: Point[]): Point[] =>
-            fn !== 0 && intervalNs > 0
-              ? bucket(ps, req["start_ns"] as number, intervalNs, fn, percentile).map((b) => ({
-                  metric: req["metric"] as string,
-                  value: b.value,
-                  timestampNs: b.timestampNs,
-                  tags: [],
-                }))
-              : ps;
-          const agg = (ps: Point[]): { aggregatedValue?: number } =>
-            fn !== 0 ? { aggregatedValue: apply(fn, ps.map((p) => p.value), percentile) } : {};
-          const groupBy = (req["group_by"] as string[] | undefined) ?? [];
-          const resp: Record<string, unknown> = {
-            metric: req["metric"],
-            points: shape(points),
-            ...agg(points),
-          };
-          if (groupBy.length > 0) {
-            const groups = new Map<string, { tags: Tag[]; points: Point[] }>();
-            for (const p of points) {
-              const tags = groupBy.map((k) => ({ key: k, value: p.tags.find((t) => t.key === k)?.value ?? "" }));
-              const id = JSON.stringify(tags);
-              const g = groups.get(id) ?? { tags, points: [] };
-              g.points.push(p);
-              groups.set(id, g);
-            }
-            resp.groupedResults = [...groups.values()].map((g) => ({
-              tags: g.tags,
-              points: shape(g.points),
-              ...agg(g.points),
-            }));
+    const main = go.main as Record<string, unknown>;
+    main.TimeSeriesBinding = {
+      Write: async (_database: string, point: Req) => {
+        maybeReject("Write");
+        tsPoints.push(toPoint(point));
+      },
+      WriteBatch: async (_database: string, points: Req[]) => {
+        maybeReject("WriteBatch");
+        // The raw request text, as the transport serializes it.
+        (w as unknown as { __TS_BATCH_WIRE__: string }).__TS_BATCH_WIRE__ = JSON.stringify(points);
+        for (const p of points) tsPoints.push(toPoint(p));
+      },
+      WritePoint: async (_database: string, point: Req) => {
+        maybeReject("WritePoint");
+        tsPoints.push(toPoint(point));
+      },
+      Query: async (_database: string, req: Req) => {
+        maybeReject("Query");
+        return { points: inRange(req) };
+      },
+      Aggregate: async (_database: string, req: Req) => {
+        await maybeHold("Aggregate");
+        maybeReject("Aggregate");
+        return {
+          results: bucket(
+            inRange(req),
+            req["start_ns"] as number,
+            (req["interval_ns"] as number | undefined) ?? 0,
+            req["function"] as number,
+          ),
+        };
+      },
+      RichQuery: async (_database: string, req: Req) => {
+        await maybeHold("RichQuery");
+        maybeReject("RichQuery");
+        const filterTags = (req["tags"] as Tag[] | undefined) ?? [];
+        let points = inRange(req).filter((p) =>
+          filterTags.every((f) => p.tags.some((t) => t.key === f.key && t.value === f.value)),
+        );
+        const limit = req["limit"] as number | undefined;
+        if (limit !== undefined && limit > 0) points = points.slice(0, limit);
+        const fn = (req["aggregation"] as number | undefined) ?? 0;
+        const percentile = req["percentile"] as number | undefined;
+        const intervalNs = (req["interval_ns"] as number | undefined) ?? 0;
+        const shape = (ps: Point[]): Point[] =>
+          fn !== 0 && intervalNs > 0
+            ? bucket(ps, req["start_ns"] as number, intervalNs, fn, percentile).map((b) => ({
+                metric: req["metric"] as string,
+                value: b.value,
+                timestampNs: b.timestampNs,
+                tags: [],
+              }))
+            : ps;
+        const agg = (ps: Point[]): { aggregatedValue?: number } =>
+          fn !== 0 ? { aggregatedValue: apply(fn, ps.map((p) => p.value), percentile) } : {};
+        const groupBy = (req["group_by"] as string[] | undefined) ?? [];
+        const resp: Record<string, unknown> = {
+          metric: req["metric"],
+          points: shape(points),
+          ...agg(points),
+        };
+        if (groupBy.length > 0) {
+          const groups = new Map<string, { tags: Tag[]; points: Point[] }>();
+          for (const p of points) {
+            const tags = groupBy.map((k) => ({ key: k, value: p.tags.find((t) => t.key === k)?.value ?? "" }));
+            const id = JSON.stringify(tags);
+            const g = groups.get(id) ?? { tags, points: [] };
+            g.points.push(p);
+            groups.set(id, g);
           }
-          return resp;
-        },
-        DeleteSeries: async (_database: string, req: Req) => {
-          maybeReject("DeleteSeries");
-          let deleted = 0;
-          for (let i = tsPoints.length - 1; i >= 0; i--) {
-            if (tsPoints[i]!.metric === req["metric"]) {
-              tsPoints.splice(i, 1);
-              deleted++;
-            }
+          resp.groupedResults = [...groups.values()].map((g) => ({
+            tags: g.tags,
+            points: shape(g.points),
+            ...agg(g.points),
+          }));
+        }
+        return resp;
+      },
+      DeleteSeries: async (_database: string, req: Req) => {
+        maybeReject("DeleteSeries");
+        let deleted = 0;
+        for (let i = tsPoints.length - 1; i >= 0; i--) {
+          if (tsPoints[i]!.metric === req["metric"]) {
+            tsPoints.splice(i, 1);
+            deleted++;
           }
-          retentionStore.delete(req["metric"] as string);
-          return { deleted };
-        },
-        GetRetention: async (_database: string, req: Req) => {
-          await maybeHold("GetRetention");
-          maybeReject("GetRetention");
-          // The Go binding passes the engine's answer through: an unset
-          // policy is a non-nil empty one (duration 0), never null.
-          return { policy: retentionStore.get(req["metric"] as string) ?? { durationNs: 0 } };
-        },
-        SetRetention: async (_database: string, req: Req) => {
-          maybeReject("SetRetention");
-          const p = req["policy"] as Req;
-          retentionStore.set(req["metric"] as string, {
-            durationNs: p["duration_ns"] as number,
-            ...(p["resolution_ns"] !== undefined ? { resolutionNs: p["resolution_ns"] as number } : {}),
-            ...(p["aggregation"] !== undefined ? { aggregation: p["aggregation"] as number } : {}),
-          });
-        },
-        ListMetrics: async (_database: string, req: Req) => {
-          maybeReject("ListMetrics");
-          let metrics = [...new Set(tsPoints.map((p) => p.metric))];
-          const prefix = req["prefix"] as string | undefined;
-          if (prefix) metrics = metrics.filter((m) => m.startsWith(prefix));
-          return { metrics };
-        },
-      };
-    }, 0);
-  });
+        }
+        retentionStore.delete(req["metric"] as string);
+        return { deleted };
+      },
+      GetRetention: async (_database: string, req: Req) => {
+        await maybeHold("GetRetention");
+        maybeReject("GetRetention");
+        // The Go binding passes the engine's answer through: an unset
+        // policy is a non-nil empty one (duration 0), never null.
+        return { policy: retentionStore.get(req["metric"] as string) ?? { durationNs: 0 } };
+      },
+      SetRetention: async (_database: string, req: Req) => {
+        maybeReject("SetRetention");
+        const p = req["policy"] as Req;
+        retentionStore.set(req["metric"] as string, {
+          durationNs: p["duration_ns"] as number,
+          ...(p["resolution_ns"] !== undefined ? { resolutionNs: p["resolution_ns"] as number } : {}),
+          ...(p["aggregation"] !== undefined ? { aggregation: p["aggregation"] as number } : {}),
+        });
+      },
+      ListMetrics: async (_database: string, req: Req) => {
+        maybeReject("ListMetrics");
+        let metrics = [...new Set(tsPoints.map((p) => p.metric))];
+        const prefix = req["prefix"] as string | undefined;
+        if (prefix) metrics = metrics.filter((m) => m.startsWith(prefix));
+        return { metrics };
+      },
+    };
+  };
+  await wrapBindings(page, [install]);
 }
 
 type Page = import("@playwright/test").Page;

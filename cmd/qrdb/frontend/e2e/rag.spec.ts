@@ -18,6 +18,8 @@
  */
 
 import { test, expect, secondLaunchEmbeddedState, injectError, clearError } from "./fixtures/wails-mock.ts";
+import { wrapBindings } from "./fixtures/wrap-bindings.ts";
+import type { MockGo } from "./fixtures/wrap-bindings.ts";
 import type { Page } from "@playwright/test";
 
 const LOAD_TIMEOUT = 10_000;
@@ -44,7 +46,7 @@ interface Seed {
 
 /** Installs a stateful RAGBinding over the shared mock's stateless one. */
 async function injectRAGBinding(page: Page, seed: Seed = {}): Promise<void> {
-  await page.addInitScript((s: Seed) => {
+  const install = (go: MockGo, s: Seed): void => {
     const w = window as unknown as Record<string, unknown>;
     type Doc = { id: string; namespace: string; chunk_count: number; metadata?: Record<string, string> | undefined };
     const docs: Doc[] = [];
@@ -64,7 +66,6 @@ async function injectRAGBinding(page: Page, seed: Seed = {}): Promise<void> {
       calls.push({ method, database, req: JSON.parse(JSON.stringify(req ?? {})) });
     }
 
-    const go = w.go as { main: Record<string, unknown> };
     go.main.RAGBinding = {
       IngestDocument: async (database: unknown, req: unknown) => {
         record("IngestDocument", database, req);
@@ -106,12 +107,13 @@ async function injectRAGBinding(page: Page, seed: Seed = {}): Promise<void> {
     if (s.rag !== undefined) {
       // The Go binding returns transport.CapabilitiesResponse, whose rag
       // field the server sets on every transport.
-      const admin = go.main.AdminBinding as Record<string, unknown>;
+      const admin = go.main.AdminBinding!;
       const capabilities = admin.Capabilities as () => Promise<Record<string, unknown>>;
       const rag = s.rag;
       admin.Capabilities = async () => ({ ...(await capabilities()), rag });
     }
-  }, seed);
+  };
+  await wrapBindings(page, [install], seed);
 }
 
 async function ragCalls(page: Page, method: string): Promise<RecordedCall[]> {

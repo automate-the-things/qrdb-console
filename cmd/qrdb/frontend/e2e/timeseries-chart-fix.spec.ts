@@ -31,6 +31,8 @@ import {
   expect,
   secondLaunchEmbeddedState,
 } from "./fixtures/wails-mock.ts";
+import { wrapBindings } from "./fixtures/wrap-bindings.ts";
+import type { MockGo } from "./fixtures/wrap-bindings.ts";
 
 const LOAD_TIMEOUT = 10_000;
 
@@ -49,7 +51,7 @@ const tsState = {
 async function injectStatefulTimeSeriesBinding(
   page: import("@playwright/test").Page,
 ): Promise<void> {
-  await page.addInitScript(() => {
+  const install = (go: MockGo): void => {
     interface TSDataPoint {
       metric: string;
       value: number;
@@ -72,135 +74,130 @@ async function injectStatefulTimeSeriesBinding(
       }
     }
 
-    const waitForGo = setInterval(() => {
-      const w = window as unknown as Record<string, unknown>;
-      const go = w.go as Record<string, Record<string, Record<string, unknown>>> | undefined;
-      if (!go?.main?.TimeSeriesBinding) return;
-      clearInterval(waitForGo);
+    const main = go.main as Record<string, unknown>;
+    main.TimeSeriesBinding = {
+      Write: async (_database: string, point: Record<string, unknown>) => {
+        // TimeSeriesBinding.Write(point *TSDataPoint): one snake_case object.
+        maybeReject("TimeSeriesBinding.Write");
+        tsPoints.push({
+          metric: point["metric"] as string,
+          value: point["value"] as number,
+          timestampNs: (point["timestamp_ns"] ?? point["timestampNs"] ?? Date.now() * 1_000_000) as number,
+          tags: point["tags"] as { key: string; value: string }[] | undefined,
+        });
+      },
+      WritePoint: async (_database: string, point: Record<string, unknown>) => {
+        maybeReject("TimeSeriesBinding.WritePoint");
+        tsPoints.push({
+          metric: point["metric"] as string,
+          value: point["value"] as number,
+          timestampNs: (point["timestamp_ns"] ?? point["timestampNs"] ?? Date.now() * 1_000_000) as number,
+          tags: point["tags"] as { key: string; value: string }[] | undefined,
+        });
+      },
 
-      go.main.TimeSeriesBinding = {
-        Write: async (_database: string, point: Record<string, unknown>) => {
-          // TimeSeriesBinding.Write(point *TSDataPoint): one snake_case object.
-          maybeReject("TimeSeriesBinding.Write");
-          tsPoints.push({
-            metric: point["metric"] as string,
-            value: point["value"] as number,
-            timestampNs: (point["timestamp_ns"] ?? point["timestampNs"] ?? Date.now() * 1_000_000) as number,
-            tags: point["tags"] as { key: string; value: string }[] | undefined,
-          });
-        },
-        WritePoint: async (_database: string, point: Record<string, unknown>) => {
-          maybeReject("TimeSeriesBinding.WritePoint");
-          tsPoints.push({
-            metric: point["metric"] as string,
-            value: point["value"] as number,
-            timestampNs: (point["timestamp_ns"] ?? point["timestampNs"] ?? Date.now() * 1_000_000) as number,
-            tags: point["tags"] as { key: string; value: string }[] | undefined,
-          });
-        },
+      WriteBatch: async (_database: string, points: TSDataPoint[]) => {
+        maybeReject("TimeSeriesBinding.WriteBatch");
+        for (const p of points) tsPoints.push({ ...p });
+      },
 
-        WriteBatch: async (_database: string, points: TSDataPoint[]) => {
-          maybeReject("TimeSeriesBinding.WriteBatch");
-          for (const p of points) tsPoints.push({ ...p });
-        },
+      WritePoint: async (_database: string, point: Record<string, unknown>) => {
+        maybeReject("TimeSeriesBinding.WritePoint");
+        // SDK converts timestampNs → timestamp_ns via toSnake().
+        const tsNs = (point["timestamp_ns"] ?? point["timestampNs"] ?? Date.now() * 1_000_000) as number;
+        tsPoints.push({
+          metric: point["metric"] as string,
+          value: point["value"] as number,
+          timestampNs: tsNs,
+          tags: point["tags"] as { key: string; value: string }[] | undefined,
+        });
+      },
 
-        WritePoint: async (_database: string, point: Record<string, unknown>) => {
-          maybeReject("TimeSeriesBinding.WritePoint");
-          // SDK converts timestampNs → timestamp_ns via toSnake().
-          const tsNs = (point["timestamp_ns"] ?? point["timestampNs"] ?? Date.now() * 1_000_000) as number;
-          tsPoints.push({
-            metric: point["metric"] as string,
-            value: point["value"] as number,
-            timestampNs: tsNs,
-            tags: point["tags"] as { key: string; value: string }[] | undefined,
-          });
-        },
+      Query: async (_database: string, req: Record<string, unknown>) => {
+        maybeReject("TimeSeriesBinding.Query");
+        // SDK converts startNs → start_ns, endNs → end_ns via toSnake().
+        const startNs = (req["start_ns"] ?? req["startNs"] ?? 0) as number;
+        const endNs = (req["end_ns"] ?? req["endNs"] ?? Number.MAX_SAFE_INTEGER) as number;
+        const filtered = tsPoints.filter(
+          (p) =>
+            p.metric === req["metric"] &&
+            p.timestampNs >= startNs &&
+            p.timestampNs <= endNs,
+        );
+        // Response uses timestampNs — the correct field name after the fix.
+        return {
+          points: filtered.map((p) => ({
+            metric: p.metric,
+            value: p.value,
+            timestampNs: p.timestampNs,
+            tags: p.tags ?? [],
+          })),
+        };
+      },
 
-        Query: async (_database: string, req: Record<string, unknown>) => {
-          maybeReject("TimeSeriesBinding.Query");
-          // SDK converts startNs → start_ns, endNs → end_ns via toSnake().
-          const startNs = (req["start_ns"] ?? req["startNs"] ?? 0) as number;
-          const endNs = (req["end_ns"] ?? req["endNs"] ?? Number.MAX_SAFE_INTEGER) as number;
-          const filtered = tsPoints.filter(
-            (p) =>
-              p.metric === req["metric"] &&
-              p.timestampNs >= startNs &&
-              p.timestampNs <= endNs,
-          );
-          // Response uses timestampNs — the correct field name after the fix.
-          return {
-            points: filtered.map((p) => ({
-              metric: p.metric,
-              value: p.value,
-              timestampNs: p.timestampNs,
-              tags: p.tags ?? [],
-            })),
-          };
-        },
+      Aggregate: async (_database: string, req: Record<string, unknown>) => {
+        maybeReject("TimeSeriesBinding.Aggregate");
+        const startNs = (req["start_ns"] ?? req["startNs"] ?? 0) as number;
+        const endNs = (req["end_ns"] ?? req["endNs"] ?? Number.MAX_SAFE_INTEGER) as number;
+        const filtered = tsPoints.filter(
+          (p) =>
+            p.metric === req["metric"] &&
+            p.timestampNs >= startNs &&
+            p.timestampNs <= endNs,
+        );
+        if (filtered.length === 0) return { result: 0 };
+        const values = filtered.map((p) => p.value);
+        switch (req["aggregation"]) {
+          case "sum": return { result: values.reduce((a, b) => a + b, 0) };
+          case "avg": return { result: values.reduce((a, b) => a + b, 0) / values.length };
+          case "min": return { result: Math.min(...values) };
+          case "max": return { result: Math.max(...values) };
+          case "count": return { result: values.length };
+          default: return { result: 0 };
+        }
+      },
 
-        Aggregate: async (_database: string, req: Record<string, unknown>) => {
-          maybeReject("TimeSeriesBinding.Aggregate");
-          const startNs = (req["start_ns"] ?? req["startNs"] ?? 0) as number;
-          const endNs = (req["end_ns"] ?? req["endNs"] ?? Number.MAX_SAFE_INTEGER) as number;
-          const filtered = tsPoints.filter(
-            (p) =>
-              p.metric === req["metric"] &&
-              p.timestampNs >= startNs &&
-              p.timestampNs <= endNs,
-          );
-          if (filtered.length === 0) return { result: 0 };
-          const values = filtered.map((p) => p.value);
-          switch (req["aggregation"]) {
-            case "sum": return { result: values.reduce((a, b) => a + b, 0) };
-            case "avg": return { result: values.reduce((a, b) => a + b, 0) / values.length };
-            case "min": return { result: Math.min(...values) };
-            case "max": return { result: Math.max(...values) };
-            case "count": return { result: values.length };
-            default: return { result: 0 };
+      RichQuery: async (_database: string) => {
+        maybeReject("TimeSeriesBinding.RichQuery");
+        return { series: [] };
+      },
+
+      DeleteSeries: async (_database: string, req: Record<string, unknown>) => {
+        maybeReject("TimeSeriesBinding.DeleteSeries");
+        let deleted = 0;
+        for (let i = tsPoints.length - 1; i >= 0; i--) {
+          if (tsPoints[i].metric === req["metric"]) {
+            tsPoints.splice(i, 1);
+            deleted++;
           }
-        },
+        }
+        retentionStore.delete(req["metric"] as string);
+        return { deleted };
+      },
 
-        RichQuery: async (_database: string) => {
-          maybeReject("TimeSeriesBinding.RichQuery");
-          return { series: [] };
-        },
+      GetRetention: async (_database: string, req: Record<string, unknown>) => {
+        maybeReject("TimeSeriesBinding.GetRetention");
+        return { days: retentionStore.get(req["metric"] as string) ?? 0 };
+      },
 
-        DeleteSeries: async (_database: string, req: Record<string, unknown>) => {
-          maybeReject("TimeSeriesBinding.DeleteSeries");
-          let deleted = 0;
-          for (let i = tsPoints.length - 1; i >= 0; i--) {
-            if (tsPoints[i].metric === req["metric"]) {
-              tsPoints.splice(i, 1);
-              deleted++;
-            }
-          }
-          retentionStore.delete(req["metric"] as string);
-          return { deleted };
-        },
+      SetRetention: async (_database: string, req: Record<string, unknown>) => {
+        maybeReject("TimeSeriesBinding.SetRetention");
+        retentionStore.set(req["metric"] as string, req["days"] as number);
+      },
 
-        GetRetention: async (_database: string, req: Record<string, unknown>) => {
-          maybeReject("TimeSeriesBinding.GetRetention");
-          return { days: retentionStore.get(req["metric"] as string) ?? 0 };
-        },
-
-        SetRetention: async (_database: string, req: Record<string, unknown>) => {
-          maybeReject("TimeSeriesBinding.SetRetention");
-          retentionStore.set(req["metric"] as string, req["days"] as number);
-        },
-
-        ListMetrics: async (_database: string, req: Record<string, unknown>) => {
-          maybeReject("TimeSeriesBinding.ListMetrics");
-          const metricSet = new Set<string>();
-          for (const p of tsPoints) metricSet.add(p.metric);
-          let metrics = Array.from(metricSet);
-          if (req["prefix"]) {
-            metrics = metrics.filter((m) => m.startsWith(req["prefix"] as string));
-          }
-          return { metrics };
-        },
-      };
-    }, 0);
-  });
+      ListMetrics: async (_database: string, req: Record<string, unknown>) => {
+        maybeReject("TimeSeriesBinding.ListMetrics");
+        const metricSet = new Set<string>();
+        for (const p of tsPoints) metricSet.add(p.metric);
+        let metrics = Array.from(metricSet);
+        if (req["prefix"]) {
+          metrics = metrics.filter((m) => m.startsWith(req["prefix"] as string));
+        }
+        return { metrics };
+      },
+    };
+  };
+  await wrapBindings(page, [install]);
 }
 
 /** Navigate to the timeseries database workspace. */
