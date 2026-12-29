@@ -15,8 +15,8 @@
  * The database page's etcd section against a real qrdbd (row #1886), in the
  * browser (RestClient), once per server mode (ruling 1350).
  *
- * The real-backend qrdbd is `make build-server`'s binary, whose default
- * tags include `qrdb_etcd`. So the spec asserts what such a server does:
+ * The real-backend qrdbd is the pinned go-qrdb server release
+ * (fixtures/core-server.ts), which is built with `qrdb_etcd`. So the spec asserts what such a server does:
  * capabilities answer `etcd: true` on a raft server and `etcd: false` on a
  * standalone one (etcd runs only on raft-backend databases). The test daemon
  * runs without TLS and node authentication, so on a raft server an enabled
@@ -27,8 +27,7 @@
  * On a standalone server the page names the standalone reason and offers no
  * edit. No etcd client connects (#2015).
  *
- * A `WITH_QRDB_ETCD=0` build (make exports command-line variables, and
- * QRDB_BUILD_TAGS then lacks qrdb_etcd) has no etcd code: capabilities
+ * A qrdbd built without the `qrdb_etcd` tag has no etcd code: capabilities
  * answer `etcd: false` in both modes, an enabled update is refused as not
  * compiled in and records nothing, and the page names that reason with no
  * edit control.
@@ -106,9 +105,9 @@ for (const mode of ["raft", "standalone"] as const) {
 
     test.beforeAll(async () => {
       // A missing bundle fails setup: a skip would drop every assertion
-      // here without a sign. make _test-e2e-real builds it.
+      // here without a sign. `npm run build` makes it.
       if (!existsSync(join(DIST, "index.html"))) {
-        throw new Error(`${DIST}/index.html is missing; run npm run build (make build-frontend) first`);
+        throw new Error(`${DIST}/index.html is missing; run npm run build first`);
       }
       daemon = await spawnDaemon(["--mode", mode]);
     });

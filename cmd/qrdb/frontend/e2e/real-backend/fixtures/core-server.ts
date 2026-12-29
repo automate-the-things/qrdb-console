@@ -6,8 +6,9 @@
  *
  * Where the real-backend tier finds the go-qrdb binaries: the pinned core
  * server release (scripts/core-pins.sh, handbook gui-projects.md §3).
- * `make e2e` and CI unpack the release asset into CORE_SERVER_DIR, and the
- * asset holds one top directory named after itself, so `qrdbd` and `qrdb` are
+ * CI unpacks the release asset into .core/server; `make e2e` only sets
+ * CORE_SERVER_DIR to that directory and CORE_SERVER_ASSET to the asset's name,
+ * so outside CI unpack it there first. The asset holds one top directory named after itself, so `qrdbd` and `qrdb` are
  * at CORE_SERVER_DIR/<asset without .tar.gz>/<binary>. QRDBD_BIN and QRDB_BIN
  * name a binary directly and take precedence.
  */

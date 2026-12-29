@@ -20,10 +20,10 @@
  * Wails IPC bridge. Nothing is mocked: the specs in e2e/desktop drive the
  * same bindings the desktop window does, against a fresh embedded store.
  *
- * The app needs a display (GTK + WebKitGTK), so the tier runs under Xvfb in
- * the devcontainer e2e image: `make test-e2e-desktop` (host) or
- * `make _test-e2e-desktop` (inside the container) wraps this run in
- * `xvfb-run`. The mocked tier (playwright.config.ts) stays the fast tier.
+ * The tier cannot run from this repository alone: it needs go-qrdb's Go source
+ * (cmd/qrdb) with this front end placed at cmd/qrdb/frontend, and the `wails`
+ * command. The app needs a display (GTK + WebKitGTK); without one, wrap the
+ * run in `xvfb-run`. The mocked tier (playwright.config.ts) stays the fast tier.
  *
  * Isolation: the app's XDG config and data homes point at a temp directory
  * created once per run, so it reads no profile, barrier or config of the
@@ -49,11 +49,12 @@ const devServer = process.env["QRDB_DESKTOP_DEVSERVER"] ?? "localhost:34115";
 const baseURL = `http://${devServer}`;
 
 /**
- * Build tags for `wails dev`. The Makefile passes the desktop build's tags
- * without `production`: wails adds its own `dev` tag, and `production` would
- * compile wails' app_production.go beside app_dev.go.
+ * Build tags for `wails dev`; QRDB_DESKTOP_TAGS overrides them. go-qrdb embeds
+ * the web UI only with both `desktop` and `qrdb_console`. `production` is left
+ * out: wails adds its own `dev` tag, and `production` would compile wails'
+ * app_production.go beside app_dev.go.
  */
-const desktopTags = process.env["QRDB_DESKTOP_TAGS"] ?? "desktop webkit2_41 codec_json raft qrdb_embedded";
+const desktopTags = process.env["QRDB_DESKTOP_TAGS"] ?? "desktop qrdb_console webkit2_41 codec_json raft qrdb_embedded";
 
 // One temp HOME per run. Workers and the web server inherit it from this
 // process, so every config load sees the same directory.
@@ -73,9 +74,8 @@ export default defineConfig({
   workers: 1,
   reporter: [["html", { outputFolder: "playwright-report-desktop", open: "never" }], ["list"]],
   timeout: 60_000,
-  // The whole run, the cold `wails dev` build included, is bounded well under
-  // the CI job's 60 minutes (the Makefile's `timeout` is the backstop), so a
-  // stall fails with Playwright's message instead of a cancelled job.
+  // The whole run, the cold `wails dev` build included, is bounded, so a stall
+  // fails with Playwright's message.
   globalTimeout: 30 * 60_000,
   expect: { timeout: 15_000 },
   use: {

@@ -179,7 +179,11 @@ test.describe("Web Mode Connection Manager", () => {
     await page.goto("/");
     await waitForAppReady(page);
 
-    await expect(page.getByText("Connected")).toBeVisible({
+    // The header's badge alone, matched exactly: a loose match also takes its
+    // "Disconnected" label and the workspace's "Not Connected" title.
+    await expect(
+      page.getByRole("banner").getByText("Connected", { exact: true }),
+    ).toBeVisible({
       timeout: LOAD_TIMEOUT,
     });
   });

@@ -33,6 +33,7 @@
  */
 
 import { test, expect, secondLaunchEmbeddedState } from "./fixtures/wails-mock.ts";
+import { presentRaftServer } from "./fixtures/database-create-capture.ts";
 import type { Page } from "@playwright/test";
 
 /** Maximum wait time for step transitions and heading visibility. */
@@ -81,7 +82,7 @@ async function navigateToSQL(page: Page): Promise<void> {
 /**
  * Navigates to the Raft Configuration step using a mock profile override
  * that presents a raft-mode server.  The caller must have already injected
- * the raft profile via page.addInitScript before calling this.
+ * the raft profile via presentRaftServer before calling this.
  */
 async function navigateToRaftWithRaftServer(page: Page): Promise<void> {
   await openWizard(page);
@@ -195,36 +196,7 @@ test.describe("Database Wizard - Raft Configuration", () => {
 
   test("raft server shows Raft Groups divider and inputs", async ({ page }) => {
     // Patch the mock state to present a raft-mode server connection.
-    await page.addInitScript(() => {
-      const w = window as unknown as Record<string, unknown>;
-      // Override ConnectionManagerBinding to return raft server info.
-      const origGo = w.go as Record<string, unknown>;
-      if (!origGo) return;
-      const main = origGo.main as Record<string, Record<string, unknown>>;
-      if (!main) return;
-      const cmb = main.ConnectionManagerBinding as Record<string, unknown>;
-      if (!cmb) return;
-      cmb.GetActiveProfileID = async () => "raft-profile";
-      cmb.ListProfiles = async () => [
-        {
-          id: "raft-profile",
-          name: "Raft Server",
-          type: "embedded",
-          serverMode: "raft",
-          embedded: {
-            raftEnabled: true,
-            dataDir: "/data",
-            sealConfig: { mode: "none" },
-          },
-          createdAt: new Date().toISOString(),
-        },
-      ];
-      cmb.GetState = async () => ({
-        profileId: "raft-profile",
-        status: "connected",
-        isEmbedded: true,
-      });
-    });
+    await presentRaftServer(page);
 
     await navigateToRaftWithRaftServer(page);
 
@@ -245,35 +217,7 @@ test.describe("Database Wizard - Raft Configuration", () => {
 
   test("raft group values appear in summary after advancing", async ({ page }) => {
     // Override the mock profile to raft mode.
-    await page.addInitScript(() => {
-      const w = window as unknown as Record<string, unknown>;
-      const origGo = w.go as Record<string, unknown>;
-      if (!origGo) return;
-      const main = origGo.main as Record<string, Record<string, unknown>>;
-      if (!main) return;
-      const cmb = main.ConnectionManagerBinding as Record<string, unknown>;
-      if (!cmb) return;
-      cmb.GetActiveProfileID = async () => "raft-profile";
-      cmb.ListProfiles = async () => [
-        {
-          id: "raft-profile",
-          name: "Raft Server",
-          type: "embedded",
-          serverMode: "raft",
-          embedded: {
-            raftEnabled: true,
-            dataDir: "/data",
-            sealConfig: { mode: "none" },
-          },
-          createdAt: new Date().toISOString(),
-        },
-      ];
-      cmb.GetState = async () => ({
-        profileId: "raft-profile",
-        status: "connected",
-        isEmbedded: true,
-      });
-    });
+    await presentRaftServer(page);
 
     await navigateToRaftWithRaftServer(page);
 

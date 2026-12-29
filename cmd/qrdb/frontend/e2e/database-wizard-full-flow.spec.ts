@@ -31,6 +31,7 @@ import {
   raftClusterState,
   type MockState,
 } from "./fixtures/wails-mock.ts";
+import { patchBindings } from "./fixtures/database-create-capture.ts";
 import type { Page } from "@playwright/test";
 
 const STEP_TIMEOUT = 10_000;
@@ -388,31 +389,13 @@ test.describe("Database Wizard - Create regression (2026-04-07)", () => {
       startEmbeddedCalls.push(cfg);
     });
 
-    await page.addInitScript(() => {
-      // Wrap StartEmbedded after the mock injects window.go.main so any
-      // call from production code is recorded.
-      const installSpy = (): void => {
-        const w = window as unknown as {
-          go?: { main?: { EmbeddedServerBinding?: Record<string, unknown> } };
-          __recordStartEmbedded?: (cfg: unknown) => void;
-        };
-        const binding = w.go?.main?.EmbeddedServerBinding;
-        if (binding === undefined) return;
-        const original = binding.StartEmbedded as (cfg: unknown) => Promise<unknown>;
-        binding.StartEmbedded = async (cfg: unknown): Promise<unknown> => {
-          if (typeof w.__recordStartEmbedded === "function") {
-            w.__recordStartEmbedded(cfg);
-          }
-          return original.call(binding, cfg);
-        };
+    await patchBindings(page, (main) => {
+      const binding = main.EmbeddedServerBinding;
+      const original = binding.StartEmbedded as (cfg: unknown) => Promise<unknown>;
+      binding.StartEmbedded = async (cfg: unknown): Promise<unknown> => {
+        (window as unknown as { __recordStartEmbedded: (cfg: unknown) => void }).__recordStartEmbedded(cfg);
+        return original.call(binding, cfg);
       };
-      // Try immediately and also after a tick — the mock installs synchronously.
-      try {
-        installSpy();
-      } catch {
-        // ignore
-      }
-      setTimeout(installSpy, 0);
     });
 
     // Capture any uncaught page errors so we can assert none occurred.
@@ -480,23 +463,10 @@ test.describe("Database Wizard - Create regression (2026-04-07)", () => {
     // Inject an error on DatabaseBinding.Create so we can verify that
     // the wizard surfaces the actual error string instead of swallowing
     // it as "An unknown error occurred".
-    await page.addInitScript(() => {
-      const installSpy = (): void => {
-        const w = window as unknown as {
-          go?: { main?: { DatabaseBinding?: Record<string, unknown> } };
-        };
-        const binding = w.go?.main?.DatabaseBinding;
-        if (binding === undefined) return;
-        binding.Create = async (): Promise<unknown> => {
-          throw new Error("database: database already exists: \"testkv\"");
-        };
+    await patchBindings(page, (main) => {
+      main.DatabaseBinding.Create = async (): Promise<unknown> => {
+        throw new Error("database: database already exists: \"testkv\"");
       };
-      try {
-        installSpy();
-      } catch {
-        // ignore
-      }
-      setTimeout(installSpy, 0);
     });
 
     await openWizard(page);

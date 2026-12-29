@@ -391,7 +391,7 @@ let sharedRagDaemon: SharedRagDaemon | null = null;
  * one embedding provider, the loopback stub. RAG is wired only when
  * embedding.providers is non-empty and the daemon has a vector service
  * (pkg/server/lifecycle/embedding_rag.go, buildEmbeddingAndRAG), so the
- * daemon binary must be built with qrdb_vector, as `make test-e2e-real` does.
+ * daemon binary must be built with qrdb_vector, as the pinned server release is.
  */
 async function ensureRagDaemon(): Promise<DaemonInfo> {
   if (sharedRagDaemon !== null) {
