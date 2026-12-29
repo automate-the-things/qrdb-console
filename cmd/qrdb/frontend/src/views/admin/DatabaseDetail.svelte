@@ -60,6 +60,9 @@
    */
   const listBelongsTo = (profileId: string): boolean => databaseStore.profileId === profileId;
 
+  // The server this page shows: a switch to another one mounts a new page.
+  const pageProfileId = connManagerStore.activeProfileId;
+
   async function load(): Promise<void> {
     loading = true;
     try {
@@ -76,13 +79,16 @@
 
   /**
    * Re-reads the database after a seal or unseal attempt, without the
-   * skeleton, so the Database info status agrees with the seal section.
+   * skeleton, so the Database info status agrees with the seal section. The
+   * attempt can be answered after another server was chosen: this page is gone
+   * then, and the client would read the other server's database.
    */
   async function refresh(): Promise<void> {
+    if (connManagerStore.activeProfileId !== pageProfileId) return;
     try {
       const next = await client.database.get(databaseName);
       db = next;
-      updateDatabase(next);
+      if (listBelongsTo(pageProfileId)) updateDatabase(next);
     } catch (err: unknown) {
       showToast("error", errMessage(err, "Failed to reload database"));
     }
@@ -257,7 +263,7 @@
       database={db}
       onUpdated={(next) => {
         db = next;
-        updateDatabase(next);
+        if (listBelongsTo(pageProfileId)) updateDatabase(next);
       }}
     />
 
