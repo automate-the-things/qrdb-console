@@ -11,7 +11,7 @@
 // 2. Commercial License
 //    Contact licensing@automatethethings.com for commercial licensing options.
 
-import type { BackupInfo } from "@qrdb/sdk";
+import type { BackupInfo, VerifyResult } from "@qrdb/sdk";
 
 /**
  * What a list refresh means for the open backup sheet: "same" leaves it alone;
@@ -28,4 +28,27 @@ export function refreshEffect(
 ): RefreshEffect {
   if (row === undefined || row.checksum !== shown?.checksum) return "replaced";
   return row.status === shown.status && row.size === shown.size ? "same" : "changed";
+}
+
+/** The answer to a verification, with what the user saw when they asked for it. */
+export interface Verification {
+  /** Which opening of the sheet asked. */
+  readonly opening: number;
+  /** Checksum of the backup the sheet showed, undefined when it showed none. */
+  readonly checksum: string | undefined;
+  readonly result: VerifyResult;
+}
+
+/**
+ * The verification a sheet may show: only one asked for in the same opening of
+ * the sheet and for the version of the backup it shows now.
+ */
+export function shownVerification(
+  verification: Verification | null,
+  opening: number,
+  shown: BackupInfo | null,
+): VerifyResult | null {
+  if (verification === null || shown === null) return null;
+  if (verification.opening !== opening || verification.checksum !== shown.checksum) return null;
+  return verification.result;
 }

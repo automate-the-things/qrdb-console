@@ -17,7 +17,7 @@
   (?sheet=backup-<id>), and restoring it (?sheet=restore-<id>).
 -->
 <script lang="ts">
-  import type { BackupInfo, Client, VerifyResult } from "@qrdb/sdk";
+  import type { BackupInfo, Client } from "@qrdb/sdk";
   import { onMount, untrack } from "svelte";
   import { Archive, RefreshCw } from "@lucide/svelte";
   import { showToast } from "$stores/toast.svelte.ts";
@@ -25,7 +25,8 @@
   import type { Column } from "../../components/ui/index.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
   import { errorText } from "../cluster/cluster-form.ts";
-  import { refreshEffect } from "./backup-refresh.ts";
+  import { refreshEffect, shownVerification } from "./backup-refresh.ts";
+  import type { Verification } from "./backup-refresh.ts";
 
   let { client }: { client: Client } = $props();
 
@@ -39,9 +40,11 @@
   let detail = $state<BackupInfo | null>(null);
   let detailLoading = $state(false);
   let detailError = $state("");
-  let verifyResult = $state<VerifyResult | null>(null);
-  // Counts the verifications a refresh dropped: one still in flight is dropped too.
-  let verifyDropped = 0;
+  // Counts the openings of the sheet, and the refreshes that replaced its
+  // backup: a verification asked for before the last one is not shown.
+  let opening = $state(0);
+  let verification = $state<Verification | null>(null);
+  const verifyResult = $derived(shownVerification(verification, opening, detail));
   let confirmDelete = $state(false);
   // Identity of the latest detail lookup; a newer one or closing drops it.
   let detailRequest = 0;
@@ -159,21 +162,18 @@
     if (id === null || (detail === null && detailLoading)) return;
     const effect = refreshEffect(detail, backups.find((b) => b.id === id));
     if (effect === "same") return;
-    if (effect === "replaced") {
-      verifyResult = null;
-      verifyDropped += 1;
-    }
+    if (effect === "replaced") opening += 1;
     void loadDetail(id);
   }
 
   $effect(() => {
     const id = detailId;
+    untrack(() => (opening += 1));
     if (id === null) {
       detailRequest++;
       detailLoading = false;
       return;
     }
-    verifyResult = null;
     // loadDetail reads the list: untracked, or every refresh of the list would
     // clear the verify result and read this backup again.
     untrack(() => void loadDetail(id));
@@ -223,12 +223,12 @@
 
   async function verify(id: string): Promise<void> {
     busy = true;
-    const dropped = verifyDropped;
+    const asked = { opening, checksum: detail?.checksum };
     try {
       const result = await client.backups.verify(id);
       // The answer belongs to this backup's sheet, as it was when asked; the
       // toast names it.
-      if (detailId === id && dropped === verifyDropped) verifyResult = result;
+      verification = { ...asked, result };
       showToast(
         result.valid ? "success" : "error",
         result.valid ? `Backup ${id} verified` : `Backup ${id} failed verification`,

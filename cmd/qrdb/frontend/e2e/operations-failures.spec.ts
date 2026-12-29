@@ -245,6 +245,29 @@ test.describe("Backups page (web/REST transport)", () => {
     await expect(page.getByTestId("backup-verify-result")).toHaveCount(0);
   });
 
+  test("a verify answer that arrives after the same backup's sheet was opened again does not show", async ({ page }) => {
+    await routeBackups(page, [backup("b-a")]);
+    const answer = gate();
+    await page.route("**/v1/backups/b-a/verify", async (route) => {
+      await answer.opened;
+      return json(route, { valid: true, errors: [] });
+    });
+    await openBackups(page);
+    await page.getByTestId("backups-table-row").filter({ hasText: "b-a" }).click();
+    const asked = page.waitForRequest("**/v1/backups/b-a/verify");
+    await page.getByTestId("backup-verify").click();
+    await asked;
+
+    const detail = page.getByTestId("backup-detail");
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+    await setSheet(page, "backup-b-a");
+    await expect(detail).toContainText("sum-b-a", { timeout: LOAD_TIMEOUT });
+    answer.open();
+    await expect(page.getByText("Backup b-a verified")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(page.getByTestId("backup-verify-result")).toHaveCount(0);
+  });
+
   test("a refresh of the list keeps the open backup's verify result and does not read it again", async ({ page }) => {
     const seen = await routeBackups(page, [backup("b-a")]);
     await page.route("**/v1/backups/b-a/verify", (route) => json(route, { valid: true, errors: [] }));
