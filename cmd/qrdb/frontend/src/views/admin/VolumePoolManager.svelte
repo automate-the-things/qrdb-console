@@ -20,19 +20,19 @@
 -->
 <script lang="ts">
   import type { Client } from "@qrdb/sdk";
-  import type { Column, RowClickEvent } from "../../components/core/DataTable/types.ts";
+  import type { RowClickEvent } from "../../components/core/DataTable/types.ts";
   import { onMount } from "svelte";
   import { CrudTable } from "../../components/core/CrudTable";
   import { showToast } from "$stores/toast.svelte.ts";
   import PageHeader from "../../components/PageHeader.svelte";
   import ConfirmModal from "../../components/ConfirmModal.svelte";
+  import { formatBytes, formatCapacity, volumePoolColumns, type VolumePool } from "./volume-pool-columns.ts";
 
   let { client }: { client: Client } = $props();
 
   // The SDK's package index does not re-export the volume pool types, so
   // they are derived from the VolumePoolClient method signatures.
   type Pools = Client["volumePools"];
-  type VolumePool = Awaited<ReturnType<Pools["list"]>>["pools"][number];
   type VolumePoolDetail = Awaited<ReturnType<Pools["get"]>>;
   type VolumePoolTenant = Awaited<ReturnType<Pools["listTenants"]>>["tenants"][number];
   type CreateVolumePoolRequest = Parameters<Pools["create"]>[0];
@@ -93,55 +93,9 @@
   // Formatting
   // ---------------------------------------------------------------------------
 
-  const UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] as const;
-
-  /** Formats a byte count in binary units; zero capacity means derived. */
-  function formatBytes(n: number): string {
-    let v = n;
-    let i = 0;
-    while (v >= 1024 && i < UNITS.length - 1) {
-      v /= 1024;
-      i++;
-    }
-    return `${i === 0 ? v : v.toFixed(1)} ${UNITS[i]}`;
-  }
-
-  function formatCapacity(n: number): string {
-    return n === 0 ? "derived" : formatBytes(n);
-  }
-
   function errMessage(err: unknown, fallback: string): string {
     return err instanceof Error ? err.message : fallback;
   }
-
-  // ---------------------------------------------------------------------------
-  // Column Definitions
-  // ---------------------------------------------------------------------------
-
-  const columns: Column<VolumePool>[] = [
-    { id: "name", header: "Name", accessor: "name", sortable: true, filterable: true, filterType: "text" },
-    { id: "provider", header: "Provider", accessor: "provider", sortable: true },
-    { id: "capacity", header: "Capacity", accessor: (row: VolumePool) => row.capacityBytes,
-      render: (_value: unknown, row: VolumePool) => formatCapacity(row.capacityBytes), sortable: true,
-      filterable: true, filterType: "range" },
-    { id: "reserved", header: "Reserved", accessor: (row: VolumePool) => row.reservedBytes,
-      render: (_value: unknown, row: VolumePool) => formatBytes(row.reservedBytes), sortable: true,
-      filterable: true, filterType: "range" },
-    { id: "used", header: "Used", accessor: (row: VolumePool) => row.usedBytes,
-      render: (_value: unknown, row: VolumePool) => formatBytes(row.usedBytes), sortable: true,
-      filterable: true, filterType: "range" },
-    { id: "tenants", header: "Tenants", accessor: (row: VolumePool) => String(row.tenantCount), sortable: true, align: "center" },
-    { id: "overcommit", header: "Overcommit", accessor: (row: VolumePool) => `${row.overcommit}x`, sortable: true, align: "center" },
-    {
-      id: "nodes",
-      header: "Nodes (ready/total)",
-      accessor: (row: VolumePool) => {
-        const n = row.nodes;
-        return `${n.ready}/${n.ready + n.locked + n.unavailable + n.unmapped}`;
-      },
-      align: "center",
-    },
-  ];
 
   // ---------------------------------------------------------------------------
   // Actions
@@ -550,7 +504,7 @@
     <CrudTable
       title="Volume Pools"
       data={pools}
-      {columns}
+      columns={volumePoolColumns}
       loading={loading || detailLoading}
       pageSize={10}
       showCreate={true}
