@@ -23,9 +23,11 @@
     OfficerRegisterRequest,
     OfficerRegisterResponse,
     OfficerStatus,
+    QuorumRound,
   } from "@qrdb/sdk";
   import { untrack } from "svelte";
   import { RefreshCw } from "@lucide/svelte";
+  import { showToast } from "$stores/toast.svelte.ts";
   import { Button, Sheet, Table } from "../../../components/ui/index.ts";
   import type { Column } from "../../../components/ui/index.ts";
   import HolderRekeyPanel from "../../../components/HolderRekeyPanel.svelte";
@@ -56,6 +58,8 @@
   let listError = $state("");
   let showEnrol = $state(false);
   let enrolRegistered = $state(0);
+  /** Changes whenever the sheet opens, closes or moves to another tenant. */
+  let opening = 0;
   const submitCommand = $derived(
     `qrdb tenant barrier-quorum submit --op rekey --tenant-id ${tenantId} --username <holder> --envelope <envelope-file> --key <key-file>`,
   );
@@ -72,6 +76,9 @@
         void fetchHolders(id);
       });
     }
+    return () => {
+      opening += 1;
+    };
   });
 
   /** Whether the sheet is still open for the tenant a request was sent for. */
@@ -93,6 +100,25 @@
     } finally {
       if (isShown(id)) loading = false;
     }
+  }
+
+  /**
+   * Hands an opened round to the rekey panel that asked for it. Once the sheet
+   * closed or moved to another tenant that panel is gone: the answer never
+   * reaches a panel, and a toast says which tenant it is about.
+   */
+  async function forPanel(request: Promise<QuorumRound>): Promise<QuorumRound> {
+    const id = tenantId;
+    const asked = opening;
+    try {
+      const round = await request;
+      if (asked === opening) return round;
+      showToast("info", `Tenant "${id}": a rekey round is open, ${round.required} holders must submit.`);
+    } catch (err: unknown) {
+      if (asked === opening) throw err;
+      showToast("error", `Tenant "${id}": ${errorText(err, "Failed to open the round")}`);
+    }
+    return new Promise<never>(() => undefined);
   }
 
   /** Registers one holder on the open tenant and reloads the holder list. */
@@ -173,21 +199,27 @@
     </section>
 
     <div class="border-t border-pewter pt-4">
-      <HolderRekeyPanel
-        {submitCommand}
-        onStartRekey={(r) =>
-          client.officers.startTenantRekey({
-            tenantId,
-            threshold: r.threshold,
-            policy: r.policy,
-          })}
-        onRevoke={(r) =>
-          client.officers.revokeTenantOfficer({
-            tenantId,
-            username: r.username,
-            ...(r.threshold > 0 ? { threshold: r.threshold } : {}),
-          })}
-      />
+      {#key tenantId}
+        <HolderRekeyPanel
+          {submitCommand}
+          onStartRekey={(r) =>
+            forPanel(
+              client.officers.startTenantRekey({
+                tenantId,
+                threshold: r.threshold,
+                policy: r.policy,
+              }),
+            )}
+          onRevoke={(r) =>
+            forPanel(
+              client.officers.revokeTenantOfficer({
+                tenantId,
+                username: r.username,
+                ...(r.threshold > 0 ? { threshold: r.threshold } : {}),
+              }),
+            )}
+        />
+      {/key}
     </div>
   </div>
 </Sheet>

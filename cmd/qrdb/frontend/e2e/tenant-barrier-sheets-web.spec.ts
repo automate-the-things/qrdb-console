@@ -322,6 +322,64 @@ test.describe("Tenant holders sheet over REST", () => {
     second.release();
     await expect(page.getByTestId("tenant-holders-error")).toContainText("other unavailable", { timeout: LOAD_TIMEOUT });
   });
+
+  /** Lists no holders and holds back the answer to TENANT's rekey. */
+  async function installHeldRekey(page: Page, status: number, body: unknown): Promise<{ asked: () => number; release: () => void }> {
+    const held = hold();
+    let asked = 0;
+    await installTenants(page);
+    await page.route("**/v1/tenants/*/**/officers", (route) => json(route, 200, { officers: [] }));
+    await page.route(`**/${TENANT}/**/rekey/start`, async (route) => {
+      asked += 1;
+      await held.released;
+      await json(route, status, body);
+    });
+    return { asked: () => asked, release: held.release };
+  }
+
+  const ROUND = { domain: "unseal", op: "rekey", required: 2, submitted: 0, expiresAt: "2026-01-02T00:00:00Z" };
+
+  test("a round opened for one tenant is not shown beside another's command", async ({ page }) => {
+    const rekey = await installHeldRekey(page, 200, ROUND);
+    await page.goto(`/#/access/tenants?sheet=holders-${TENANT}`);
+    const panel = page.getByTestId("rekey-panel");
+    await panel.getByTestId("rekey-threshold").fill("4");
+    await panel.getByTestId("start-rekey-btn").click();
+    await expect.poll(rekey.asked).toBe(1);
+
+    await showSheet(page, `holders-${OTHER}`);
+    // The other tenant gets its own panel: nothing typed, nothing in flight.
+    await expect(panel).toContainText(`--tenant-id ${OTHER}`);
+    await expect(panel.getByTestId("rekey-threshold")).toHaveValue("2");
+    await expect(panel.getByTestId("start-rekey-btn")).toBeEnabled();
+
+    rekey.release();
+    await expect(page.getByText(`Tenant "${TENANT}": a rekey round is open, 2 holders must submit.`)).toBeVisible();
+    await expect(page.getByTestId("open-round")).toHaveCount(0);
+  });
+
+  test("a refused round of a closed sheet names its tenant and is not shown on reopening", async ({ page }) => {
+    const rekey = await installHeldRekey(page, 409, { error: "a round is already open" });
+    await page.goto(`/#/access/tenants?sheet=holders-${TENANT}`);
+    await page.getByTestId("start-rekey-btn").click();
+    await expect.poll(rekey.asked).toBe(1);
+    await showSheet(page, "");
+    await expect(page.getByTestId("tenant-holders-panel")).toHaveCount(0);
+    await showSheet(page, `holders-${TENANT}`);
+    await expect(page.getByTestId("start-rekey-btn")).toBeEnabled();
+
+    rekey.release();
+    await expect(page.getByText(`Tenant "${TENANT}": `).filter({ hasText: "a round is already open" })).toBeVisible();
+    await expect(page.getByTestId("open-round")).toHaveCount(0);
+  });
+
+  test("the open sheet shows the round it opened", async ({ page }) => {
+    const rekey = await installHeldRekey(page, 200, ROUND);
+    rekey.release();
+    await page.goto(`/#/access/tenants?sheet=holders-${TENANT}`);
+    await page.getByTestId("start-rekey-btn").click();
+    await expect(page.getByTestId("open-round")).toContainText("0 of 2 submissions");
+  });
 });
 
 test.describe("Tenant enable-encryption sheet over REST - late answers", () => {
