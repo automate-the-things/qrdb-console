@@ -27,6 +27,8 @@ import {
   expect,
   secondLaunchEmbeddedState,
 } from "./fixtures/wails-mock.ts";
+import { wrapBindings } from "./fixtures/wrap-bindings.ts";
+import type { MockGo } from "./fixtures/wrap-bindings.ts";
 
 const LOAD_TIMEOUT = 10_000;
 
@@ -45,7 +47,7 @@ const vectorState = {
 async function injectStatefulVectorBinding(
   page: import("@playwright/test").Page,
 ): Promise<void> {
-  await page.addInitScript(() => {
+  const install = (go: MockGo): void => {
     const w = window as unknown as Record<string, unknown>;
 
     interface NamespaceInfo {
@@ -99,228 +101,224 @@ async function injectStatefulVectorBinding(
       returned.push(key);
     }
 
-    const waitForGo = setInterval(() => {
-      const go = w.go as Record<string, Record<string, Record<string, unknown>>> | undefined;
-      if (!go?.main?.VectorBinding) return;
-      clearInterval(waitForGo);
+    const main = go.main as Record<string, unknown>;
+    main.VectorBinding = {
+      CreateNamespace: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.CreateNamespace");
+        const r = req as { namespace: string; dimension?: number; distanceMetric?: number; indexType?: number };
+        if (namespaceStore.has(r.namespace)) {
+          throw new Error(`namespace "${r.namespace}" already exists`);
+        }
+        const info: NamespaceInfo = {
+          namespace: r.namespace,
+          dimension: r.dimension ?? 128,
+          distanceMetric: r.distanceMetric ?? 0,
+          indexType: r.indexType ?? 0,
+          vectorCount: 0,
+        };
+        namespaceStore.set(r.namespace, info);
+        vectorStore.set(r.namespace, new Map());
+        return {};
+      },
 
-      go.main.VectorBinding = {
-        CreateNamespace: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.CreateNamespace");
-          const r = req as { namespace: string; dimension?: number; distanceMetric?: number; indexType?: number };
-          if (namespaceStore.has(r.namespace)) {
-            throw new Error(`namespace "${r.namespace}" already exists`);
-          }
-          const info: NamespaceInfo = {
-            namespace: r.namespace,
-            dimension: r.dimension ?? 128,
-            distanceMetric: r.distanceMetric ?? 0,
-            indexType: r.indexType ?? 0,
-            vectorCount: 0,
-          };
-          namespaceStore.set(r.namespace, info);
-          vectorStore.set(r.namespace, new Map());
-          return {};
-        },
+      DeleteNamespace: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.DeleteNamespace");
+        const r = req as { namespace: string };
+        namespaceStore.delete(r.namespace);
+        vectorStore.delete(r.namespace);
+      },
 
-        DeleteNamespace: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.DeleteNamespace");
-          const r = req as { namespace: string };
-          namespaceStore.delete(r.namespace);
-          vectorStore.delete(r.namespace);
-        },
-
-        // Return objects shaped as { namespace: string, ... } — the real API shape
-        // that exposed the .name vs .namespace bug.
-        ListNamespaces: async () => {
-          maybeReject("VectorBinding.ListNamespaces");
-          return {
-            namespaces: Array.from(namespaceStore.values()).map((info) => ({
-              namespace: info.namespace,
-              dimension: info.dimension,
-              distanceMetric: info.distanceMetric,
-              indexType: info.indexType,
-              vectorCount: info.vectorCount,
-            })),
-          };
-        },
-
-        GetNamespaceInfo: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.GetNamespaceInfo");
-          const r = req as { namespace: string };
-          await gate("GetNamespaceInfo", r.namespace);
-          const info = namespaceStore.get(r.namespace);
-          if (!info) throw new Error(`namespace "${r.namespace}" not found`);
-          const vecs = vectorStore.get(r.namespace);
-          return {
+      // Return objects shaped as { namespace: string, ... } — the real API shape
+      // that exposed the .name vs .namespace bug.
+      ListNamespaces: async () => {
+        maybeReject("VectorBinding.ListNamespaces");
+        return {
+          namespaces: Array.from(namespaceStore.values()).map((info) => ({
             namespace: info.namespace,
             dimension: info.dimension,
-            distanceMetric: "cosine",
-            indexType: "flat",
-            vectorCount: vecs ? vecs.size : 0,
-          };
-        },
+            distanceMetric: info.distanceMetric,
+            indexType: info.indexType,
+            vectorCount: info.vectorCount,
+          })),
+        };
+      },
 
-        UpsertVector: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.UpsertVector");
-          const r = req as { namespace: string; id: string; vector: number[]; metadata?: Record<string, unknown> };
-          let vecs = vectorStore.get(r.namespace);
-          if (!vecs) {
-            vecs = new Map();
-            vectorStore.set(r.namespace, vecs);
-          }
-          vecs.set(r.id, { id: r.id, vector: r.vector, metadata: r.metadata ?? {} });
+      GetNamespaceInfo: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.GetNamespaceInfo");
+        const r = req as { namespace: string };
+        await gate("GetNamespaceInfo", r.namespace);
+        const info = namespaceStore.get(r.namespace);
+        if (!info) throw new Error(`namespace "${r.namespace}" not found`);
+        const vecs = vectorStore.get(r.namespace);
+        return {
+          namespace: info.namespace,
+          dimension: info.dimension,
+          distanceMetric: "cosine",
+          indexType: "flat",
+          vectorCount: vecs ? vecs.size : 0,
+        };
+      },
+
+      UpsertVector: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.UpsertVector");
+        const r = req as { namespace: string; id: string; vector: number[]; metadata?: Record<string, unknown> };
+        let vecs = vectorStore.get(r.namespace);
+        if (!vecs) {
+          vecs = new Map();
+          vectorStore.set(r.namespace, vecs);
+        }
+        vecs.set(r.id, { id: r.id, vector: r.vector, metadata: r.metadata ?? {} });
+        const info = namespaceStore.get(r.namespace);
+        if (info) {
+          info.vectorCount = vecs.size;
+        }
+        return {};
+      },
+
+      GetVector: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.GetVector");
+        const r = req as { namespace: string; id: string };
+        const vecs = vectorStore.get(r.namespace);
+        if (!vecs) throw new Error(`namespace "${r.namespace}" not found`);
+        const vec = vecs.get(r.id);
+        if (!vec) throw new Error(`vector "${r.id}" not found`);
+        return { ...vec };
+      },
+
+      DeleteVector: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.DeleteVector");
+        const r = req as { namespace: string; id: string };
+        const vecs = vectorStore.get(r.namespace);
+        if (vecs) {
+          vecs.delete(r.id);
           const info = namespaceStore.get(r.namespace);
-          if (info) {
-            info.vectorCount = vecs.size;
-          }
-          return {};
-        },
+          if (info) info.vectorCount = vecs.size;
+        }
+      },
 
-        GetVector: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.GetVector");
-          const r = req as { namespace: string; id: string };
-          const vecs = vectorStore.get(r.namespace);
-          if (!vecs) throw new Error(`namespace "${r.namespace}" not found`);
-          const vec = vecs.get(r.id);
-          if (!vec) throw new Error(`vector "${r.id}" not found`);
-          return { ...vec };
-        },
+      BatchUpsert: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.BatchUpsert");
+        const r = req as { namespace: string; vectors: Array<{ id: string; vector: number[]; metadata?: Record<string, unknown> }> };
+        let vecs = vectorStore.get(r.namespace);
+        if (!vecs) {
+          vecs = new Map();
+          vectorStore.set(r.namespace, vecs);
+        }
+        for (const v of r.vectors) {
+          vecs.set(v.id, { id: v.id, vector: v.vector, metadata: v.metadata ?? {} });
+        }
+        const info = namespaceStore.get(r.namespace);
+        if (info) info.vectorCount = vecs.size;
+        // The Go BatchUpsertResponse.
+        return { ids: r.vectors.map((v) => v.id), success: true, inserted_count: r.vectors.length };
+      },
 
-        DeleteVector: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.DeleteVector");
-          const r = req as { namespace: string; id: string };
-          const vecs = vectorStore.get(r.namespace);
-          if (vecs) {
-            vecs.delete(r.id);
-            const info = namespaceStore.get(r.namespace);
-            if (info) info.vectorCount = vecs.size;
-          }
-        },
-
-        BatchUpsert: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.BatchUpsert");
-          const r = req as { namespace: string; vectors: Array<{ id: string; vector: number[]; metadata?: Record<string, unknown> }> };
-          let vecs = vectorStore.get(r.namespace);
-          if (!vecs) {
-            vecs = new Map();
-            vectorStore.set(r.namespace, vecs);
-          }
-          for (const v of r.vectors) {
-            vecs.set(v.id, { id: v.id, vector: v.vector, metadata: v.metadata ?? {} });
+      BatchDeleteVectors: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.BatchDeleteVectors");
+        const r = req as { namespace: string; ids: string[] };
+        const vecs = vectorStore.get(r.namespace);
+        // The Go BatchDeleteVectorsResponse: deleted_count and failed_ids.
+        let deletedCount = 0;
+        const failedIds: string[] = [];
+        if (vecs) {
+          for (const id of r.ids) {
+            if (vecs.delete(id)) deletedCount++;
+            else failedIds.push(id);
           }
           const info = namespaceStore.get(r.namespace);
           if (info) info.vectorCount = vecs.size;
-          // The Go BatchUpsertResponse.
-          return { ids: r.vectors.map((v) => v.id), success: true, inserted_count: r.vectors.length };
-        },
+        }
+        return { deleted_count: deletedCount, failed_ids: failedIds, success: true };
+      },
 
-        BatchDeleteVectors: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.BatchDeleteVectors");
-          const r = req as { namespace: string; ids: string[] };
-          const vecs = vectorStore.get(r.namespace);
-          // The Go BatchDeleteVectorsResponse: deleted_count and failed_ids.
-          let deletedCount = 0;
-          const failedIds: string[] = [];
-          if (vecs) {
-            for (const id of r.ids) {
-              if (vecs.delete(id)) deletedCount++;
-              else failedIds.push(id);
-            }
-            const info = namespaceStore.get(r.namespace);
-            if (info) info.vectorCount = vecs.size;
-          }
-          return { deleted_count: deletedCount, failed_ids: failedIds, success: true };
-        },
+      ListVectors: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.ListVectors");
+        const r = req as { namespace: string; limit?: number; offset?: number };
+        await gate("ListVectors", r.namespace);
+        const vecs = vectorStore.get(r.namespace);
+        if (!vecs) return { vectors: [], total: 0 };
+        const all = Array.from(vecs.values());
+        const offset = r.offset ?? 0;
+        const limit = r.limit ?? 100;
+        return { vectors: all.slice(offset, offset + limit), total: all.length };
+      },
 
-        ListVectors: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.ListVectors");
-          const r = req as { namespace: string; limit?: number; offset?: number };
-          await gate("ListVectors", r.namespace);
-          const vecs = vectorStore.get(r.namespace);
-          if (!vecs) return { vectors: [], total: 0 };
-          const all = Array.from(vecs.values());
-          const offset = r.offset ?? 0;
-          const limit = r.limit ?? 100;
-          return { vectors: all.slice(offset, offset + limit), total: all.length };
-        },
+      Search: async (req: unknown) => {
+        maybeReject("VectorBinding.Search");
+        const r = req as { namespace: string; vector: number[]; k?: number; limit?: number };
+        const vecs = vectorStore.get(r.namespace);
+        if (!vecs) return { results: [] };
+        return {
+          results: Array.from(vecs.values())
+            .slice(0, r.k ?? r.limit ?? 10)
+            .map((v, i) => ({ id: v.id, score: 1.0 - i * 0.05, metadata: v.metadata })),
+        };
+      },
 
-        Search: async (req: unknown) => {
-          maybeReject("VectorBinding.Search");
-          const r = req as { namespace: string; vector: number[]; k?: number; limit?: number };
-          const vecs = vectorStore.get(r.namespace);
-          if (!vecs) return { results: [] };
-          return {
-            results: Array.from(vecs.values())
-              .slice(0, r.k ?? r.limit ?? 10)
-              .map((v, i) => ({ id: v.id, score: 1.0 - i * 0.05, metadata: v.metadata })),
-          };
-        },
+      HybridSearch: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.HybridSearch");
+        // transport.HybridSearchRequest: query_vector is required.
+        const r = req as { namespace: string; query_vector?: number[]; k?: number };
+        if (!Array.isArray(r.query_vector) || r.query_vector.length === 0) {
+          throw new Error("query vector is required");
+        }
+        const vecs = vectorStore.get(r.namespace);
+        if (!vecs) return { results: [] };
+        return {
+          results: Array.from(vecs.values())
+            .slice(0, r.k ?? 10)
+            .map((v, i) => ({ id: v.id, score: 0.9 - i * 0.05, metadata: v.metadata })),
+        };
+      },
 
-        HybridSearch: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.HybridSearch");
-          // transport.HybridSearchRequest: query_vector is required.
-          const r = req as { namespace: string; query_vector?: number[]; k?: number };
-          if (!Array.isArray(r.query_vector) || r.query_vector.length === 0) {
-            throw new Error("query vector is required");
-          }
-          const vecs = vectorStore.get(r.namespace);
-          if (!vecs) return { results: [] };
-          return {
-            results: Array.from(vecs.values())
-              .slice(0, r.k ?? 10)
-              .map((v, i) => ({ id: v.id, score: 0.9 - i * 0.05, metadata: v.metadata })),
-          };
-        },
+      SearchByID: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.SearchByID");
+        const r = req as { namespace: string; id: string; k: number };
+        const vecs = vectorStore.get(r.namespace);
+        if (!vecs) return { results: [] };
+        return {
+          results: Array.from(vecs.values())
+            .filter((v) => v.id !== r.id)
+            .slice(0, r.k ?? 10)
+            .map((v, i) => ({ id: v.id, score: 0.95 - i * 0.1, metadata: v.metadata })),
+        };
+      },
 
-        SearchByID: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.SearchByID");
-          const r = req as { namespace: string; id: string; k: number };
-          const vecs = vectorStore.get(r.namespace);
-          if (!vecs) return { results: [] };
-          return {
-            results: Array.from(vecs.values())
-              .filter((v) => v.id !== r.id)
-              .slice(0, r.k ?? 10)
-              .map((v, i) => ({ id: v.id, score: 0.95 - i * 0.1, metadata: v.metadata })),
-          };
-        },
+      RebuildIndex: async () => {
+        maybeReject("VectorBinding.RebuildIndex");
+        return { jobId: "rebuild-1" };
+      },
 
-        RebuildIndex: async () => {
-          maybeReject("VectorBinding.RebuildIndex");
-          return { jobId: "rebuild-1" };
-        },
+      GetRebuildProgress: async () => {
+        maybeReject("VectorBinding.GetRebuildProgress");
+        return { progress: 100, status: "completed" };
+      },
 
-        GetRebuildProgress: async () => {
-          maybeReject("VectorBinding.GetRebuildProgress");
-          return { progress: 100, status: "completed" };
-        },
+      GetIndexStats: async (_database: unknown, req: unknown) => {
+        maybeReject("VectorBinding.GetIndexStats");
+        const r = req as { namespace: string };
+        await gate("GetIndexStats", r.namespace);
+        const vecs = vectorStore.get(r.namespace);
+        const info = namespaceStore.get(r.namespace);
+        return {
+          vector_count: vecs ? vecs.size : 0,
+          dimension: info?.dimension ?? 0,
+          index_type: "flat",
+        };
+      },
 
-        GetIndexStats: async (_database: unknown, req: unknown) => {
-          maybeReject("VectorBinding.GetIndexStats");
-          const r = req as { namespace: string };
-          await gate("GetIndexStats", r.namespace);
-          const vecs = vectorStore.get(r.namespace);
-          const info = namespaceStore.get(r.namespace);
-          return {
-            vector_count: vecs ? vecs.size : 0,
-            dimension: info?.dimension ?? 0,
-            index_type: "flat",
-          };
-        },
+      CompactNamespace: async () => {
+        maybeReject("VectorBinding.CompactNamespace");
+        return { jobId: "compact-1" };
+      },
 
-        CompactNamespace: async () => {
-          maybeReject("VectorBinding.CompactNamespace");
-          return { jobId: "compact-1" };
-        },
-
-        GetCompactionProgress: async () => {
-          maybeReject("VectorBinding.GetCompactionProgress");
-          return { progress: 100, status: "completed" };
-        },
-      };
-    }, 0);
-  });
+      GetCompactionProgress: async () => {
+        maybeReject("VectorBinding.GetCompactionProgress");
+        return { progress: 100, status: "completed" };
+      },
+    };
+  };
+  await wrapBindings(page, [install]);
 }
 
 /** Navigate to the vector database workspace. */
