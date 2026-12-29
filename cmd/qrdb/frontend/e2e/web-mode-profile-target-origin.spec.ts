@@ -90,6 +90,31 @@ function serverRow(page: Page, name: string): Locator {
   return page.locator("aside").getByRole("button", { name, exact: true });
 }
 
+/**
+ * Waits until the log has not grown for half a second: the reads of a start-up
+ * or a switch are over, the ones that follow an earlier answer included.
+ */
+async function settled(hits: string[]): Promise<void> {
+  let seen = -1;
+  await expect
+    .poll(
+      () => {
+        const quiet = hits.length === seen;
+        seen = hits.length;
+        return quiet;
+      },
+      { timeout: 10_000, intervals: [500] },
+    )
+    .toBe(true);
+}
+
+/** Lets the page issue what the end of a switch still triggers. */
+async function twoFrames(page: Page): Promise<void> {
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
+}
+
 /** Persists the built-in profile plus an external profile for SECOND. */
 async function saveProfiles(page: Page, pageOrigin: string, activeId: string): Promise<void> {
   const profiles = [
@@ -175,26 +200,37 @@ test("activating another profile retargets the REST client and back", async ({ p
   await page.goto("/");
   await expect.poll(() => reads(secondHits).length, { timeout: 10_000 }).toBeGreaterThan(0);
 
+  // Collapse B, so that it is expanded again only by the end of the switch back.
+  await expect(serverRow(page, "Second")).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
+  await serverRow(page, "Second").click();
+  await expect(serverRow(page, "Second")).toHaveAttribute("aria-expanded", "false");
+
   // B -> A: activating the built-in profile moves reads to the page origin.
+  // The baselines are taken before the click, so a read sent to the old server
+  // during the switch fails the test. The only read that may rightly be under
+  // way at the click is the seal status of Home's refresh, which runs every
+  // five seconds from the moment Home opens: a settled log puts the click
+  // between two refreshes, so none is expected and none is excused.
+  await settled(secondHits);
+  const secondBefore = secondHits.length;
   await page.locator("aside").getByText("This Server", { exact: true }).first().click();
   await expect(page.locator(".breadcrumbs").getByText("This Server")).toBeVisible({ timeout: 10_000 });
   await expect.poll(() => reads(firstHits).length, { timeout: 10_000 }).toBeGreaterThan(0);
   // The switch still reads A's databases and seal status after A is active;
   // A was never expanded before, so expanded means those reads are over.
   await expect(serverRow(page, "This Server")).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
-  // Requests B received before the switch completed are not counted.
-  const secondBefore = secondHits.length;
   await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: 10_000 });
-  await page.evaluate(
-    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
-  );
+  await twoFrames(page);
   expect(reads(secondHits.slice(secondBefore))).toEqual([]);
 
   // A -> B: activating the external profile moves them back.
+  await settled(firstHits);
   const firstBefore = firstHits.length;
   const secondAgain = secondHits.length;
   await page.locator("aside").getByText("Second", { exact: true }).first().click();
   await expect.poll(() => reads(secondHits.slice(secondAgain)).length, { timeout: 10_000 }).toBeGreaterThan(0);
+  await expect(serverRow(page, "Second")).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
+  await twoFrames(page);
   expect(reads(firstHits.slice(firstBefore))).toEqual([]);
 });
 
@@ -341,9 +377,7 @@ test("switching servers on the Metrics page reloads metrics and drops the previo
   await expect.poll(() => aLateDone !== null, { timeout: 10_000 }).toBe(true);
   await aLateDone;
   // Let the page settle the late response before checking it was dropped.
-  await page.evaluate(
-    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
-  );
+  await twoFrames(page);
   await expect(family(A_FAMILY)).toHaveCount(0);
   await expect(family(B_FAMILY)).toHaveCount(1);
 });
