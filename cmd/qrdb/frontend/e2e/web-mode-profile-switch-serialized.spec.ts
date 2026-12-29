@@ -146,9 +146,9 @@ test("a second switch waits for a held first switch, then each reaches its own a
   await page.goto("/");
   await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
   const aside = page.locator("aside");
-  // A switch ends by expanding its server in the rail and landing on its Home,
-  // after the server is already active. Collapse A now, so that A expanded
-  // again means the switch back to it has ended.
+  // A switch that no later one overtook ends by expanding its server in the
+  // rail and landing on its Home, after the server is already active. Collapse
+  // A now, so that A expanded again means the switch back to it has ended.
   const aRow = aside.getByRole("button", { name: "This Server", exact: true });
   await expect(aRow).toHaveAttribute("aria-expanded", "true", { timeout: LOAD_TIMEOUT });
   await aRow.click();
@@ -176,10 +176,10 @@ test("a second switch waits for a held first switch, then each reaches its own a
   await expect.poll(() => healthOf("A"), { timeout: LOAD_TIMEOUT }).toBeGreaterThan(aHealthBefore);
   // Each switch connects and then activates, and the activations queue behind
   // both connects: This Server is active and connected before B is activated
-  // for a moment, so neither says the switches are over. Both have ended when
-  // A is expanded and B, expanded but no longer connected, offers Connect.
+  // for a moment, so neither says the switches are over. A is expanded only
+  // after its own activation, which runs behind B's on the same queue: A
+  // expanded means both have ended.
   await expect(aRow).toHaveAttribute("aria-expanded", "true", { timeout: LOAD_TIMEOUT });
-  await expect(aside.getByRole("button", { name: "Connect", exact: true })).toBeVisible({ timeout: LOAD_TIMEOUT });
   await expect(page.locator(".breadcrumbs").getByText("This Server")).toBeVisible({ timeout: LOAD_TIMEOUT });
   await expect
     .poll(() => page.evaluate((k) => localStorage.getItem(k), ACTIVE_KEY), { timeout: LOAD_TIMEOUT })
@@ -206,4 +206,9 @@ test("a second switch waits for a held first switch, then each reaches its own a
     .poll(() => log.slice(settled).some((e) => e.startsWith("A /v1/credentials")), { timeout: LOAD_TIMEOUT })
     .toBe(true);
   expect(log.slice(settled).filter((e) => e.startsWith("B "))).toEqual([]);
+  // The overtaken switch did not open B: an expanded server that is not
+  // connected offers Connect, and only a connected one has aria-expanded.
+  // Checked last, so that a late end of that switch would still show here.
+  await expect(aside.getByRole("button", { name: "Connect", exact: true })).toHaveCount(0);
+  await expect(aside.getByRole("button", { name: "Second", exact: true })).not.toHaveAttribute("aria-expanded", "true");
 });
