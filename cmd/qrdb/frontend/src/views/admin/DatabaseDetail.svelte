@@ -25,7 +25,7 @@
   import type { Tone } from "../../components/ui/index.ts";
   import { showToast } from "$stores/toast.svelte.ts";
   import { connManagerStore } from "$stores/connection-manager.svelte.ts";
-  import { databaseStore, removeDatabase, updateDatabase } from "$stores/database.svelte.ts";
+  import { listBelongsTo, removeDatabase, updateDatabase } from "$stores/database.svelte.ts";
   import { fetchSqlCapabilities, protocolAbsence, SQL_UNREPORTED } from "../../lib/sqlCapabilities.ts";
   import DatabaseHoldersPanel from "../../components/DatabaseHoldersPanel.svelte";
   import DatabaseSettingsForms from "../../components/database/DatabaseSettingsForms.svelte";
@@ -54,12 +54,6 @@
 
   const errMessage = (err: unknown, fallback: string): string => (err instanceof Error ? err.message : fallback);
 
-  /**
-   * Whether the shared list is still the one of the server a request went to:
-   * another server can have a database of the same name.
-   */
-  const listBelongsTo = (profileId: string): boolean => databaseStore.profileId === profileId;
-
   // The server this page shows: a switch to another one mounts a new page.
   const pageProfileId = connManagerStore.activeProfileId;
 
@@ -77,6 +71,12 @@
     }
   }
 
+  /** Shows the server's answer here and, while the shared list is that server's, there too. */
+  function saved(next: DatabaseInfo): void {
+    db = next;
+    if (listBelongsTo(pageProfileId)) updateDatabase(next);
+  }
+
   /**
    * Re-reads the database after a seal or unseal attempt, without the
    * skeleton, so the Database info status agrees with the seal section. The
@@ -86,9 +86,7 @@
   async function refresh(): Promise<void> {
     if (connManagerStore.activeProfileId !== pageProfileId) return;
     try {
-      const next = await client.database.get(databaseName);
-      db = next;
-      if (listBelongsTo(pageProfileId)) updateDatabase(next);
+      saved(await client.database.get(databaseName));
     } catch (err: unknown) {
       showToast("error", errMessage(err, "Failed to reload database"));
     }
@@ -232,10 +230,7 @@
       {client}
       database={db}
       sections={["sql", "compaction", "raft", "barrier", "connection"]}
-      onUpdated={(next) => {
-        db = next;
-        updateDatabase(next);
-      }}
+      onUpdated={saved}
     />
 
     <section class="flex flex-col gap-3 rounded-lg border border-pewter bg-felt p-4" aria-labelledby="db-sql-h" data-testid="database-sql-protocols">
@@ -261,10 +256,7 @@
     <DatabaseEtcdSettings
       {client}
       database={db}
-      onUpdated={(next) => {
-        db = next;
-        if (listBelongsTo(pageProfileId)) updateDatabase(next);
-      }}
+      onUpdated={saved}
     />
 
     {#if db.replicas}
