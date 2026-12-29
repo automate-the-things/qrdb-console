@@ -68,6 +68,17 @@ export function setDatabases(databases: DatabaseInfo[], profileId: string): void
 }
 
 /**
+ * Whether the list is still the one of the server a request went to: another
+ * server can have a database of the same name, so a late answer must be
+ * checked before it changes the list.
+ *
+ * @param profileId - The connection profile the request was sent under.
+ */
+export function listBelongsTo(profileId: string): boolean {
+    return databaseStore.profileId === profileId;
+}
+
+/**
  * Drops the loaded list and the selection: the list belonged to a profile
  * that is no longer active.
  */
@@ -102,6 +113,19 @@ export function updateDatabase(database: DatabaseInfo): void {
     );
     if (databaseStore.selectedDatabase?.name === database.name) {
         databaseStore.selectedDatabase = database;
+    }
+}
+
+/**
+ * Removes a dropped database from the list, and clears the selection when it
+ * was the selected one.
+ *
+ * @param name - The name of the database the server dropped.
+ */
+export function removeDatabase(name: string): void {
+    databaseStore.databases = databaseStore.databases.filter((d) => d.name !== name);
+    if (databaseStore.selectedDatabase?.name === name) {
+        databaseStore.selectedDatabase = null;
     }
 }
 

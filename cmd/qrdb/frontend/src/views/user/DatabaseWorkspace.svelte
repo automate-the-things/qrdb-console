@@ -16,7 +16,8 @@
 <!--
   DatabaseWorkspace renders the database workspace with a horizontal tab bar
   at the top and the active tool view below it. Every database exposes every
-  engine; the SQL tab is shown only when SQL protocol configuration is present,
+  engine; the SQL tab is shown only when the database has a SQL protocol on and
+  the server does not report that it was built without SQL,
   and the Verifiable Logs tab only when the server has a log service.
 
   Navigation is driven through navStore.selectDbTool.
@@ -28,6 +29,7 @@
   import { connManagerStore } from "../../stores/connection-manager.svelte.ts";
   import { revisionSupportFingerprint, type RevisionSupportScope } from "../../lib/revisionSupportCache.ts";
   import { probeLogService } from "../../lib/logService.ts";
+  import { sqlCapabilities, SQL_UNREPORTED } from "../../lib/sqlCapabilities.ts";
   import { Tabs } from "../../components/ui/index.ts";
 
   // Tool view components
@@ -59,6 +61,13 @@
   // based or explicit prop), so they keep the unscoped client to avoid double
   // scoping; admin/system views elsewhere also keep the unscoped client.
   const dbClient = $derived(client.databaseScoped(database.name));
+
+  // The tool views are remounted for another database, so nothing chosen in
+  // one (a vector namespace) is acted on in the next. The key is a string: a
+  // reload of the database list keeps the views. KVExplorer is not keyed: it
+  // resets itself on a switch, and must stay mounted for a bulk delete to
+  // finish in the database it was started in.
+  const databaseKey = $derived(JSON.stringify([database.tenantId ?? "", database.name]));
 
   // The database the data views read (connection profile, tenant, database)
   // and the fingerprint of its store: KVExplorer remembers revision support
@@ -142,14 +151,19 @@
   // when it fails, or when an older server sends no rag flag; then the RAG
   // view's own error reading decides.
   let ragAdvertised = $state<boolean | null>(null);
+  // The same answer's SQL flags: only an explicit false hides the SQL tab.
+  let sqlCaps = $state.raw(SQL_UNREPORTED);
   $effect(() => {
     const admin = client.admin;
     let current = true;
     ragAdvertised = null;
+    sqlCaps = SQL_UNREPORTED;
     admin
       .capabilities()
       .then((caps) => {
-        if (current) ragAdvertised = caps.rag ?? null;
+        if (!current) return;
+        ragAdvertised = caps.rag ?? null;
+        sqlCaps = sqlCapabilities(caps);
       })
       .catch(() => {
         if (current) ragAdvertised = null;
@@ -163,7 +177,7 @@
     const base: TabDef[] = DB_TABS.filter(
       (tab) => (tab.id !== 'vlog' || logService === true) && (tab.id !== 'rag' || ragAdvertised !== false),
     );
-    if (hasSql) base.push(SQL_TAB);
+    if (hasSql && sqlCaps.sql !== false) base.push(SQL_TAB);
     base.push(SETTINGS_TAB);
     return base;
   });
@@ -176,40 +190,48 @@
     {#snippet panel(tool)}
       {#if tool === 'data'}
         <KVExplorer client={dbClient} {revisionScope} {revisionFingerprint} />
-      {:else if tool === 'collections'}
-        <CollectionView {client} {database} />
-      {:else if tool === 'indexes'}
-        <IndexManager client={dbClient} />
-      {:else if tool === 'transactions'}
-        <TransactionView client={dbClient} />
-      {:else if tool === 'batch'}
-        <BatchView client={dbClient} />
-      {:else if tool === 'watch'}
-        <WatchView client={dbClient} />
-      {:else if tool === 'leases'}
-        <LeaseManager client={dbClient} />
-      {:else if tool === 'locks'}
-        <LockManager client={dbClient} />
-      {:else if tool === 'timeseries'}
-        <TimeSeriesView client={dbClient} />
-      {:else if tool === 'vector'}
-        <VectorView client={dbClient} />
-      {:else if tool === 'rag'}
-        {#if ragAdvertised === false}
-          <p class="text-sm text-lichen" data-testid="rag-absent">This server has no RAG service.</p>
-        {:else}
-          <RAGView client={dbClient} />
-        {/if}
-      {:else if tool === 'vlog'}
-        {#if logService === true}
-          <VlogView client={dbClient} />
-        {:else if logService === false}
-          <p class="text-sm text-lichen" data-testid="vlog-absent">This server has no verifiable-log service.</p>
-        {/if}
-      {:else if tool === 'sql'}
-        <SQLBrowserScoped {client} {database} />
-      {:else if tool === 'db-settings'}
-        <DatabaseSettingsView {client} {database} />
+      {:else}
+        {#key databaseKey}
+          {#if tool === 'collections'}
+            <CollectionView {client} {database} />
+          {:else if tool === 'indexes'}
+            <IndexManager client={dbClient} />
+          {:else if tool === 'transactions'}
+            <TransactionView client={dbClient} />
+          {:else if tool === 'batch'}
+            <BatchView client={dbClient} />
+          {:else if tool === 'watch'}
+            <WatchView client={dbClient} database={database.name} />
+          {:else if tool === 'leases'}
+            <LeaseManager client={dbClient} />
+          {:else if tool === 'locks'}
+            <LockManager client={dbClient} />
+          {:else if tool === 'timeseries'}
+            <TimeSeriesView client={dbClient} />
+          {:else if tool === 'vector'}
+            <VectorView client={dbClient} />
+          {:else if tool === 'rag'}
+            {#if ragAdvertised === false}
+              <p class="text-sm text-lichen" data-testid="rag-absent">This server has no RAG service.</p>
+            {:else}
+              <RAGView client={dbClient} />
+            {/if}
+          {:else if tool === 'vlog'}
+            {#if logService === true}
+              <VlogView client={dbClient} />
+            {:else if logService === false}
+              <p class="text-sm text-lichen" data-testid="vlog-absent">This server has no verifiable-log service.</p>
+            {/if}
+          {:else if tool === 'sql'}
+            {#if sqlCaps.sql === false}
+              <p class="text-sm text-lichen" data-testid="sql-absent">This server was built without SQL support.</p>
+            {:else}
+              <SQLBrowserScoped {client} {database} />
+            {/if}
+          {:else if tool === 'db-settings'}
+            <DatabaseSettingsView {client} {database} />
+          {/if}
+        {/key}
       {/if}
     {/snippet}
   </Tabs>
