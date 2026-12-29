@@ -23,6 +23,10 @@
  * Driven through the bundled UI only: the user selects both of A's keys and
  * deletes them; A holds the first DELETE; the user clicks Second, then A
  * answers. Exactly one DELETE reaches A and none reaches B.
+ *
+ * The same holds for the bulk delete of the Tenants page, where the second
+ * server can have tenants of the same names. A switch away and back stops it
+ * too: the batch belongs to the connection it was confirmed on.
  */
 import { webTest as test, expect } from "./fixtures/web-mode-mock.ts";
 import type { Page, Route } from "@playwright/test";
@@ -59,6 +63,26 @@ async function mockServer(page: Page, origin: string, databases: unknown[]): Pro
       await json(route, body);
     },
   );
+}
+
+/** Records every request B receives, answers its preflights and leaves the rest to the earlier handlers. */
+async function recordSecond(page: Page, requests: string[]): Promise<void> {
+  await page.route(`${SECOND}/**`, async (route) => {
+    const request = route.request();
+    if (request.method() === "OPTIONS") {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          ...CORS,
+          "access-control-allow-headers": "*",
+          "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
+        },
+      });
+      return;
+    }
+    requests.push(`${request.method()} ${new URL(request.url()).pathname}`);
+    await route.fallback();
+  });
 }
 
 /** Persists the built-in profile (A, the page origin) and SECOND (B), A active. */
@@ -120,27 +144,7 @@ test("a bulk delete held on A sends nothing to B after a profile switch", async 
       await route.fallback();
     },
   );
-  // Records every request B receives, then lets the handlers above answer it.
-  await page.route(`${SECOND}/**`, async (route) => {
-    const request = route.request();
-    secondRequests.push(`${request.method()} ${new URL(request.url()).pathname}`);
-    await route.fallback();
-  });
-  // CORS preflights for B; registered last so it runs first.
-  await page.route(`${SECOND}/**`, async (route) => {
-    if (route.request().method() === "OPTIONS") {
-      await route.fulfill({
-        status: 204,
-        headers: {
-          ...CORS,
-          "access-control-allow-headers": "*",
-          "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
-        },
-      });
-      return;
-    }
-    await route.fallback();
-  });
+  await recordSecond(page, secondRequests);
   await saveProfiles(page, pageOrigin);
 
   // A: open the system database's KV explorer and delete both keys.
@@ -168,3 +172,73 @@ test("a bulk delete held on A sends nothing to B after a profile switch", async 
   expect(aDeleteRequests).toHaveLength(1);
   expect(secondRequests.filter((r) => r.startsWith("DELETE "))).toEqual([]);
 });
+
+for (const back of [false, true]) {
+  test(`a tenant bulk delete held on A stops after a switch ${back ? "to B and back" : "to B"}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const pageOrigin = new URL(baseURL ?? "http://127.0.0.1:5173").origin;
+    const secondRequests: string[] = [];
+    const aDeleteRequests: string[] = [];
+    const tenants = ["acme", "globex"].map((id) => ({
+      id,
+      name: id,
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    }));
+
+    await mockServer(page, pageOrigin, []);
+    await mockServer(page, SECOND, []);
+    // Both servers list the same names; A holds its first DELETE.
+    const held = gate();
+    await page.route("**/v1/tenants/**", async (route) => {
+      const request = route.request();
+      const { origin, pathname } = new URL(request.url());
+      if (request.method() === "DELETE") {
+        if (origin === pageOrigin) {
+          aDeleteRequests.push(pathname);
+          if (aDeleteRequests.length === 1) await held.wait;
+        }
+        await json(route, {});
+      } else if (pathname.includes("/deleted/")) {
+        await json(route, { tombstones: [] });
+      } else {
+        await json(route, { tenants, total: tenants.length });
+      }
+    });
+    await recordSecond(page, secondRequests);
+    await saveProfiles(page, pageOrigin);
+
+    await page.goto("/");
+    const crumbs = page.locator(".breadcrumbs");
+    await expect(crumbs.getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    const aside = page.locator("aside");
+    await aside.getByText("Tenants").first().click();
+    const table = page.getByRole("grid", { name: "Data table" });
+    await table.getByRole("checkbox", { name: "Select row 1", exact: true }).check();
+    await table.getByRole("checkbox", { name: "Select row 2", exact: true }).check();
+    await page.getByRole("button", { name: "Delete Selected" }).click();
+    await page
+      .getByRole("dialog")
+      .filter({ hasText: "Confirm Delete" })
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+    await expect.poll(() => aDeleteRequests.length, { timeout: LOAD_TIMEOUT }).toBe(1);
+
+    await aside.getByText("Second", { exact: true }).first().click();
+    await expect(crumbs.getByText("Second")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    if (back) {
+      await aside.getByText("This Server", { exact: true }).first().click();
+      await expect(crumbs.getByText("This Server")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    }
+    held.open();
+
+    await expect(
+      page.getByText("Delete stopped because the connection changed: 1 tenant deleted, 1 not deleted."),
+    ).toBeVisible({ timeout: LOAD_TIMEOUT });
+    expect(aDeleteRequests).toEqual(["/v1/tenants/acme"]);
+    expect(secondRequests.filter((r) => r.startsWith("DELETE "))).toEqual([]);
+  });
+}
