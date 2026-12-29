@@ -34,6 +34,8 @@ const NO_MYSQL = "This server was built without MySQL support";
 const NO_POSTGRESQL = "This server was built without PostgreSQL support";
 
 type ServerFlags = { sql?: boolean; mysql?: boolean; postgresql?: boolean; etcd?: boolean };
+/** What the capabilities call answers: these flags, or a refusal. */
+type Answer = ServerFlags | "refused";
 const NONE: ServerFlags = { sql: false, mysql: false, postgresql: false };
 
 const databases: MockState = {
@@ -50,10 +52,10 @@ async function openApp(page: Page): Promise<void> {
 }
 
 /**
- * Adds `flags` to the server's capabilities answer. With `held`, each answer
- * waits for `releaseCapabilities`.
+ * Adds `flags` to the server's capabilities answer, or refuses the call. With
+ * `held`, each answer waits for `releaseCapabilities`.
  */
-async function serveCapabilities(page: Page, flags: ServerFlags, held = false): Promise<void> {
+async function serveCapabilities(page: Page, flags: Answer, held = false): Promise<void> {
   await page.evaluate(
     ({ f, hold }) => {
       const w = window as unknown as {
@@ -66,6 +68,7 @@ async function serveCapabilities(page: Page, flags: ServerFlags, held = false): 
       binding.Capabilities = async () => {
         const caps = await original();
         await gate;
+        if (f === "refused") throw new Error("permission denied");
         return { ...caps, ...f };
       };
     },
@@ -307,7 +310,7 @@ test.describe("Database wizard - etcd choice while the capabilities are unread",
    * Chooses etcd, then comes back to the Protocols step with `flags` as the
    * capabilities answer, held until `releaseCapabilities`.
    */
-  async function returnToProtocols(page: Page, flags: ServerFlags): Promise<{ next: Locator; barrier: Locator }> {
+  async function returnToProtocols(page: Page, flags: Answer): Promise<{ next: Locator; barrier: Locator }> {
     await captureDatabaseCreates(page);
     await openApp(page);
     await page.locator("aside").getByText("New Database").click();
@@ -348,6 +351,22 @@ test.describe("Database wizard - etcd choice while the capabilities are unread",
     await expect(barrier).toBeVisible({ timeout: LOAD_TIMEOUT });
     await releaseCapabilities(page);
     await expect(page.getByText("etcd is no longer selected: this server does not support it.")).toBeVisible();
+    await next.click();
+    await page.locator("main").getByRole("button", { name: "Create Database" }).click();
+
+    await expect.poll(async () => (await capturedDatabaseCreates(page)).length).toBe(1);
+    const [create] = await capturedDatabaseCreates(page);
+    expect(create.protocol ?? {}).not.toHaveProperty("etcd");
+  });
+
+  test("a refused call after Next takes etcd out of the new database", async ({ page }) => {
+    const { next, barrier } = await returnToProtocols(page, "refused");
+    await next.click();
+    await expect(barrier).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await releaseCapabilities(page);
+    await expect(
+      page.getByText("etcd is no longer selected: the server's capabilities could not be read."),
+    ).toBeVisible();
     await next.click();
     await page.locator("main").getByRole("button", { name: "Create Database" }).click();
 
