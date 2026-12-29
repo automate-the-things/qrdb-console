@@ -43,6 +43,6 @@ test("a text in a byte field reaches no cell of the list", () => {
   const row = { capacityBytes: "<b>1</b>", reservedBytes: "<b>2</b>", usedBytes: "<b>3</b>" };
   for (const id of BYTE_COLUMNS) {
     const column = volumePoolColumns.find((c) => c.id === id);
-    expect(column?.render?.(undefined, row as never, 0), id).toBe("—");
+    expect(column?.render?.(undefined, row as never), id).toBe("—");
   }
 });

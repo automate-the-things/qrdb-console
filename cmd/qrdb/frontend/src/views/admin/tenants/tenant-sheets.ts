@@ -11,7 +11,7 @@
 // 2. Commercial License
 //    Contact licensing@automatethethings.com for commercial licensing options.
 
-import type { TenantBarrierInitRequest } from "@qrdb/sdk";
+import type { SealMode, TenantBarrierInitRequest } from "@qrdb/sdk";
 import { intOf, isIntAtLeast } from "../../../components/database/settings-validation.ts";
 import { shellQuote } from "../../../lib/shell-quote.ts";
 
@@ -51,9 +51,12 @@ export function officerClaimCommand(tenantId: string): string {
   return `qrdb tenant barrier-officer claim --tenant-id ${shellQuote(tenantId)}`;
 }
 
+/** An init request with every value the command prints. */
+export type BarrierInitForm = TenantBarrierInitRequest & { strategy: SealMode; threshold: number; shares: number };
+
 /** The init command for a request; a passphrase is only ever a placeholder. */
-export function barrierInitCommand(req: TenantBarrierInitRequest): string {
-  const options: Partial<Record<string, string>> = {
+export function barrierInitCommand(req: BarrierInitForm): string {
+  const options: Partial<Record<SealMode, string>> = {
     passphrase: " --passphrase <passphrase>",
     shamir: ` --threshold ${shellQuote(req.threshold)} --shares ${shellQuote(req.shares)}`,
   };
