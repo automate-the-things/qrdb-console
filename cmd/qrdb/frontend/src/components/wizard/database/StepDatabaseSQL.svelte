@@ -89,7 +89,7 @@
   }
 
   onMount(() => {
-    void wizardCapabilities.ask(client.admin, (answer) => {
+    void wizardCapabilities.ask(client.admin, profileId ?? "", (answer) => {
       etcdCompiled = answer.etcd;
       sqlCaps = answer.sql;
       capabilitiesError = answer.error;

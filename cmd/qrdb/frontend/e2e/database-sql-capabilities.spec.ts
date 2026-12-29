@@ -247,6 +247,50 @@ test.describe("SQL offered by what the server was built with", () => {
     await expect(page.getByText("MySQL is no longer selected: this server does not support it.")).toBeVisible();
   });
 
+  test("wizard: Create waits for the answer and sends nothing the server does not serve", async ({ page }) => {
+    await captureDatabaseCreates(page);
+    await openApp(page);
+    await serveCapabilities(page, { sql: true, mysql: false, postgresql: true }, true);
+    await openWizardProtocols(page);
+    const main = page.locator("main");
+    await main.getByRole("checkbox", { name: /MySQL/ }).check();
+    const next = page.getByRole("button", { name: "Next" });
+    await next.click();
+    await expect(page.getByRole("heading", { name: "Database Encryption Barrier" })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await next.click();
+    await main.getByRole("button", { name: "Create Database" }).click();
+    await expect(page.getByRole("heading", { name: "Creating Database" })).toBeVisible();
+    await expect(main.getByTestId("db-create-phases")).toBeVisible();
+    expect(await capturedDatabaseCreates(page)).toHaveLength(0);
+
+    await releaseCapabilities(page);
+    await expect(main.getByRole("alert")).toContainText(
+      "The database was not created: this server does not support MySQL.",
+    );
+    expect(await capturedDatabaseCreates(page)).toHaveLength(0);
+  });
+
+  test("wizard: Create sends the protocol once the answer says the server serves it", async ({ page }) => {
+    await captureDatabaseCreates(page);
+    await openApp(page);
+    await serveCapabilities(page, { sql: true, mysql: true, postgresql: true }, true);
+    await openWizardProtocols(page);
+    const main = page.locator("main");
+    await main.getByRole("checkbox", { name: /MySQL/ }).check();
+    const next = page.getByRole("button", { name: "Next" });
+    await next.click();
+    await expect(page.getByRole("heading", { name: "Database Encryption Barrier" })).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await next.click();
+    await main.getByRole("button", { name: "Create Database" }).click();
+    await expect(page.getByRole("heading", { name: "Creating Database" })).toBeVisible();
+    expect(await capturedDatabaseCreates(page)).toHaveLength(0);
+
+    await releaseCapabilities(page);
+    await expect.poll(async () => (await capturedDatabaseCreates(page)).length).toBe(1);
+    const [create] = await capturedDatabaseCreates(page);
+    expect(create.protocol).toMatchObject({ mysql: true });
+  });
+
   test("wizard: clearing a choice is announced, and only for what was ticked", async ({ page }) => {
     await openApp(page);
     await serveCapabilities(page, NONE, true);

@@ -17,6 +17,8 @@
   import type { Client } from "@qrdb/sdk";
   import { Button } from "../../ui/index.ts";
   import { dbWizardStore, takeBarrierPassphrase } from "$stores/database-wizard.svelte.ts";
+  import { connManagerStore } from "$stores/connection-manager.svelte.ts";
+  import { choiceRefusal, wizardCapabilities } from "./capability-request.ts";
 
   let {
     client,
@@ -125,6 +127,22 @@
     // server can build the barrier at all is its answer to this request; the
     // wizard withholds no mode itself.
     const barrierSecret = takeBarrierPassphrase();
+    // The server the user pressed Create for, however long the answer takes.
+    const server = client;
+    // A chosen SQL protocol is sent only once the server's capabilities are
+    // known. The answer can clear the choice, so it is read before the wait.
+    if (dbWizardStore.sqlMySQL || dbWizardStore.sqlPostgreSQL) {
+      const choice = {
+        mysql: dbWizardStore.sqlMySQL,
+        postgresql: dbWizardStore.sqlPostgreSQL,
+        etcd: dbWizardStore.etcdEnabled,
+      };
+      const answer = await wizardCapabilities.answerOf(server.admin, connManagerStore.activeProfileId ?? "");
+      // The user left while nothing was sent yet: nothing is created.
+      if (!mounted) return;
+      const refusal = choiceRefusal(choice, answer);
+      if (refusal !== "") throw new Error(refusal);
+    }
     const isRaftBackend = dbWizardStore.backend === "raft";
     // The engine is a UI choice only: a database serves every engine, and the
     // server's strict decoder refuses a field it does not define.
@@ -223,7 +241,7 @@
 
     // Phase 2: Create the database via the SDK on the already-active server.
     advancePhase(phaseIdx);
-    await client.database.create(req);
+    await server.database.create(req);
     console.debug("[StepDatabaseCreating] database created");
     if (!mounted) return;
     completePhase(phaseIdx);
