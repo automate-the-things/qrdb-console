@@ -49,6 +49,7 @@ interface Server {
   points: RawPoint[];
   failMetrics: boolean;
   failPoints: boolean;
+  failAggregate: boolean;
   metricRequests: URLSearchParams[];
   queries: { start: number; end: number }[];
   aggregates: URLSearchParams[];
@@ -60,6 +61,7 @@ async function openTimeSeries(page: Page, overrides: Partial<Server> = {}): Prom
     points: [],
     failMetrics: false,
     failPoints: false,
+    failAggregate: false,
     metricRequests: [],
     queries: [],
     aggregates: [],
@@ -83,6 +85,7 @@ async function openTimeSeries(page: Page, overrides: Partial<Server> = {}): Prom
     }
     if (url.pathname.endsWith("/ts/aggregate")) {
       server.aggregates.push(q);
+      if (server.failAggregate) return answer(route, { error: "aggregate store down" }, 500);
       // Without an interval the server answers one bucket at time 0.
       return answer(route, { results: [{ timestamp: 0, value: 4.5, count: 2 }] });
     }
@@ -232,6 +235,25 @@ test.describe("Time series honest view (web mode)", () => {
     expect(server.aggregates[0]!.has("interval_ns")).toBe(false);
     await expect(results.getByText(`${start} ns`, { exact: true })).toBeVisible();
     await expect(results.getByText(/1970|1969/)).toHaveCount(0);
+  });
+
+  test("a failed aggregate run after a good one is shown as failed, not as empty", async ({ page }) => {
+    const server = await openTimeSeries(page);
+    await openMetric(page);
+    const card = page.getByTestId("ts-aggregate-card");
+    await card.getByTestId("ts-agg-run").click();
+    await expect(card.getByTestId("ts-agg-value")).toHaveText("4.5");
+
+    server.failAggregate = true;
+    await card.getByTestId("ts-agg-run").click();
+    await expect(card.getByTestId("ts-agg-error")).toHaveText("The aggregate failed, so there is no result to show.");
+    await expect(card.getByTestId("ts-agg-empty")).toHaveCount(0);
+    await expect(card.getByTestId("ts-agg-results")).toHaveCount(0);
+
+    server.failAggregate = false;
+    await card.getByTestId("ts-agg-run").click();
+    await expect(card.getByTestId("ts-agg-value")).toHaveText("4.5");
+    await expect(card.getByTestId("ts-agg-error")).toHaveCount(0);
   });
 
   test("the metrics request sends its limit and a full answer says it is cut", async ({ page }) => {

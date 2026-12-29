@@ -54,6 +54,9 @@
   let results: Bucket[] = $state([]);
   let ran = $state(false);
   let loading = $state(false);
+  // Whether the last run failed. Distinct from no results, which means the
+  // server found no bucket. The toast gives the reason.
+  let failed = $state(false);
   let live = true;
 
   const columns: Column<Bucket>[] = [
@@ -89,9 +92,11 @@
         count: r.count,
       }));
       ran = true;
+      failed = false;
     } catch (err: unknown) {
       if (!live) return;
       showToast("error", errMessage(err));
+      failed = true;
       results = [];
     } finally {
       if (live) loading = false;
@@ -126,7 +131,9 @@
   </form>
   <p class="text-xs text-lichen">Uses the selected time range.</p>
 
-  {#if ran}
+  {#if failed}
+    <p class="text-sm text-wax-fg" data-testid="ts-agg-error">The aggregate failed, so there is no result to show.</p>
+  {:else if ran}
     {#if results.length === 0}
       <p class="text-sm text-lichen" data-testid="ts-agg-empty">No buckets.</p>
     {:else}
