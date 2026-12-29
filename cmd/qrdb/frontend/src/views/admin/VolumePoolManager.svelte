@@ -20,19 +20,19 @@
 -->
 <script lang="ts">
   import type { Client } from "@qrdb/sdk";
-  import type { Column, RowClickEvent } from "../../components/core/DataTable/types.ts";
+  import type { RowClickEvent } from "../../components/core/DataTable/types.ts";
   import { onMount } from "svelte";
   import { CrudTable } from "../../components/core/CrudTable";
   import { showToast } from "$stores/toast.svelte.ts";
   import PageHeader from "../../components/PageHeader.svelte";
   import ConfirmModal from "../../components/ConfirmModal.svelte";
+  import { formatBytes, formatCapacity, volumePoolColumns, type VolumePool } from "./volume-pool-columns.ts";
 
   let { client }: { client: Client } = $props();
 
   // The SDK's package index does not re-export the volume pool types, so
   // they are derived from the VolumePoolClient method signatures.
   type Pools = Client["volumePools"];
-  type VolumePool = Awaited<ReturnType<Pools["list"]>>["pools"][number];
   type VolumePoolDetail = Awaited<ReturnType<Pools["get"]>>;
   type VolumePoolTenant = Awaited<ReturnType<Pools["listTenants"]>>["tenants"][number];
   type CreateVolumePoolRequest = Parameters<Pools["create"]>[0];
@@ -44,6 +44,8 @@
 
   let pools: VolumePool[] = $state([]);
   let loading: boolean = $state(true);
+  /** True when the last catalog read failed: an unloaded list is not an empty one. */
+  let loadFailed: boolean = $state(false);
 
   /** Create form. */
   let showCreate: boolean = $state(false);
@@ -91,64 +93,32 @@
   // Formatting
   // ---------------------------------------------------------------------------
 
-  const UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] as const;
-
-  /** Formats a byte count in binary units; zero capacity means derived. */
-  function formatBytes(n: number): string {
-    let v = n;
-    let i = 0;
-    while (v >= 1024 && i < UNITS.length - 1) {
-      v /= 1024;
-      i++;
-    }
-    return `${i === 0 ? v : v.toFixed(1)} ${UNITS[i]}`;
-  }
-
-  function formatCapacity(n: number): string {
-    return n === 0 ? "derived" : formatBytes(n);
-  }
-
   function errMessage(err: unknown, fallback: string): string {
     return err instanceof Error ? err.message : fallback;
   }
 
   // ---------------------------------------------------------------------------
-  // Column Definitions
-  // ---------------------------------------------------------------------------
-
-  const columns: Column<VolumePool>[] = [
-    { id: "name", header: "Name", accessor: "name", sortable: true, filterable: true, filterType: "text" },
-    { id: "provider", header: "Provider", accessor: "provider", sortable: true },
-    { id: "capacity", header: "Capacity", accessor: (row: VolumePool) => formatCapacity(row.capacityBytes), sortable: true },
-    { id: "reserved", header: "Reserved", accessor: (row: VolumePool) => formatBytes(row.reservedBytes), sortable: true },
-    { id: "used", header: "Used", accessor: (row: VolumePool) => formatBytes(row.usedBytes), sortable: true },
-    { id: "tenants", header: "Tenants", accessor: (row: VolumePool) => String(row.tenantCount), sortable: true, align: "center" },
-    { id: "overcommit", header: "Overcommit", accessor: (row: VolumePool) => `${row.overcommit}x`, sortable: true, align: "center" },
-    {
-      id: "nodes",
-      header: "Nodes (ready/total)",
-      accessor: (row: VolumePool) => {
-        const n = row.nodes;
-        return `${n.ready}/${n.ready + n.locked + n.unavailable + n.unmapped}`;
-      },
-      align: "center",
-    },
-  ];
-
-  // ---------------------------------------------------------------------------
   // Actions
   // ---------------------------------------------------------------------------
 
+  /** Bumped on every catalog read: only the latest one's outcome is applied. */
+  let poolsRead = 0;
+
   /** Fetches the pool catalog. */
   async function fetchPools(): Promise<void> {
+    const read = ++poolsRead;
     try {
       loading = true;
       const resp = await client.volumePools.list();
+      if (read !== poolsRead) return;
       pools = [...(resp.pools ?? [])];
+      loadFailed = false;
     } catch (err: unknown) {
+      if (read !== poolsRead) return;
+      loadFailed = true;
       showToast("error", errMessage(err, "Failed to list volume pools"));
     } finally {
-      loading = false;
+      if (read === poolsRead) loading = false;
     }
   }
 
@@ -272,6 +242,7 @@
   function closeDetail(): void {
     detailSelection++;
     detail = null;
+    detailLoading = false;
     tenants = [];
     tenantsNextToken = "";
     tenantsLoading = false;
@@ -298,11 +269,15 @@
       showToast("info", "No changes to save");
       return;
     }
+    // The page can be left, and another pool opened, before the update answers.
+    const name = detail.name;
+    const sel = detailSelection;
     try {
       saving = true;
-      await client.volumePools.update(detail.name, req as UpdateVolumePoolRequest);
-      showToast("success", `Volume pool "${detail.name}" updated`);
-      await openDetail(detail.name);
+      await client.volumePools.update(name, req as UpdateVolumePoolRequest);
+      showToast("success", `Volume pool "${name}" updated`);
+      if (sel === detailSelection) await openDetail(name);
+      else if (detail === null && !detailLoading) await fetchPools();
     } catch (err: unknown) {
       showToast("error", errMessage(err, "Failed to update volume pool"));
     } finally {
@@ -519,10 +494,17 @@
       </form>
     {/if}
 
+    {#if loadFailed}
+      <div class="alert flex items-center justify-between gap-2" data-testid="volume-pool-list-error">
+        <span>The volume pool list could not be loaded.</span>
+        <button class="btn btn-sm" disabled={loading} onclick={() => void fetchPools()}>Retry</button>
+      </div>
+    {/if}
+
     <CrudTable
       title="Volume Pools"
       data={pools}
-      {columns}
+      columns={volumePoolColumns}
       loading={loading || detailLoading}
       pageSize={10}
       showCreate={true}
@@ -531,7 +513,7 @@
       oncreateclick={openCreate}
       onrowclick={(event: RowClickEvent<VolumePool>) => void openDetail(event.row.name)}
       rowKey="name"
-      emptyMessage="No volume pools in the catalog."
+      emptyMessage={loadFailed ? "" : "No volume pools in the catalog."}
     />
   </div>
 {/if}

@@ -28,7 +28,7 @@
   import type { Client, SealStatus, DatabaseInfo } from "@qrdb/sdk";
   import { isDesktop } from "@qrdb/sdk";
   import { showToast } from "../stores/toast.svelte.ts";
-  import { clearDatabases, databaseStore, setDatabases, setLoading } from "../stores/database.svelte.ts";
+  import { clearDatabases, databaseStore, keepDatabases, readDatabases, setDatabases, setLoading } from "../stores/database.svelte.ts";
   import { dbWizardStore, resetDatabaseWizard } from "../stores/database-wizard.svelte.ts";
   import { sealStore, updateSealStatus } from "../stores/seal.svelte.ts";
   import { withRetry } from "../lib/retry.ts";
@@ -54,6 +54,7 @@
     connManagerStore,
     loadProfiles,
     connectProfile,
+    connectionMark,
     disconnectProfile,
     setActiveProfile,
     isMultiNodeServer,
@@ -140,10 +141,14 @@
    * same-named database. A sealed server cannot list databases; connecting
    * to one activates it with an empty list owned by it and opens its Seal
    * Manager, so the Seal Manager mounts for a sealed active profile.
-   * The desktop app routes each profile through the Go connection manager
-   * and is not affected.
+   * While the client is being pointed at another server no workspace is
+   * mounted, on the desktop either: its binding switches before SetActive
+   * answers, and a delete confirmed in that time would reach the new server.
+   * Otherwise the desktop app, which routes each profile through the Go
+   * connection manager, is not affected.
    */
   const workspaceLive = $derived.by((): boolean => {
+    if (connManagerStore.switching) return false;
     if (isDesktop()) return true;
     const activeId = connManagerStore.activeProfileId;
     const status = connManagerStore.states.get(activeId)?.status;
@@ -153,8 +158,16 @@
     return databaseStore.profileId === activeId;
   });
 
-  /** The profile a database list request is in flight for ('' when none). */
-  let listLoadFor = '';
+  /** The newest database list request in flight: its profile and its connection. */
+  let listLoad: { profileId: string; mark: number } | null = null;
+
+  /**
+   * Whether the list of the active profile is being read on this connection. A
+   * request of an earlier connection does not count: its answer is dropped.
+   */
+  function listLoading(): boolean {
+    return listLoad?.profileId === connManagerStore.activeProfileId && listLoad.mark === connectionMark();
+  }
 
   /**
    * Web mode, on every change of the active profile (whichever view made
@@ -177,7 +190,7 @@
     }
     const status = connManagerStore.states.get(activeId)?.status;
     if (status === undefined || status === 'connecting' || status === 'disconnected') return;
-    if (databaseStore.profileId === activeId || listLoadFor === activeId) return;
+    if (databaseStore.profileId === activeId || listLoading()) return;
     if (status === 'sealed') {
       setDatabases([], activeId);
       return;
@@ -197,14 +210,6 @@
       )?.type === 'external',
   );
   let showAddServerModal: boolean = $state(false);
-
-  /**
-   * Per-server database lists keyed by profile ID.
-   * The active server's databases are in databaseStore; others live here so
-   * expanding a second server shows its databases without clobbering the
-   * active server's list.
-   */
-  let perServerDatabases: Map<string, readonly DatabaseInfo[]> = $state(new Map());
 
   // ---------------------------------------------------------------------------
   // Shell: rail drawer, command palette and the seal sheet
@@ -434,29 +439,32 @@
   // ---------------------------------------------------------------------------
 
   async function loadDatabases(): Promise<void> {
-    // The list belongs to the profile active when the request starts. In
-    // web mode a response that lands after a switch is the previous
-    // server's and is dropped.
+    // The list belongs to the connection the request starts on. In web mode
+    // one client serves every profile, so an answer that lands once a switch
+    // has begun can be another server's and is dropped.
     const profileId = connManagerStore.activeProfileId;
-    const stale = (): boolean => !isDesktop() && connManagerStore.activeProfileId !== profileId;
-    listLoadFor = profileId;
+    const load = { profileId, mark: connectionMark() };
+    listLoad = load;
     setLoading(true);
     try {
-      const list = await withRetry(() => client.database.list());
-      if (stale()) return;
-      const databases = list as DatabaseInfo[];
+      const databases = await readDatabases(
+        profileId,
+        () => client.database.list() as Promise<DatabaseInfo[]>,
+        // The desktop binding routes each profile by itself.
+        isDesktop() ? () => load.mark : connectionMark,
+      );
+      if (databases === null) return;
       setDatabases(databases, profileId);
       if (profileId !== '') {
-        perServerDatabases = new Map(perServerDatabases).set(profileId, databases);
+        keepDatabases(profileId, databases);
       }
     } catch (err: unknown) {
-      if (stale()) return;
       setDatabases([], profileId);
       if (connected) {
         showToast('error', err instanceof Error ? err.message : 'Failed to load databases');
       }
     } finally {
-      if (listLoadFor === profileId) listLoadFor = '';
+      if (listLoad === load) listLoad = null;
       setLoading(false);
     }
   }
@@ -486,7 +494,7 @@
   onMount(() => {
     void loadMetadata();
     // In web mode the active-profile effect may have started the load.
-    if (isDesktop() || listLoadFor === '') void loadDatabases();
+    if (isDesktop() || !listLoading()) void loadDatabases();
 
     // Profiles were loaded by App.svelte before rendering MainApp. React to
     // the already-populated store to set the initial navigation state.
@@ -529,7 +537,7 @@
   <div class="flex flex-1 overflow-hidden">
 
     <Rail
-      {perServerDatabases}
+      perServerDatabases={databaseStore.kept}
       onconnect={handleConnect}
       ondisconnect={handleDisconnect}
       onactivate={handleActivate}

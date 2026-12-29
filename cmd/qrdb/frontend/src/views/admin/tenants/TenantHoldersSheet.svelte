@@ -23,6 +23,7 @@
     OfficerRegisterRequest,
     OfficerRegisterResponse,
     OfficerStatus,
+    QuorumRound,
   } from "@qrdb/sdk";
   import { untrack } from "svelte";
   import { RefreshCw } from "@lucide/svelte";
@@ -32,6 +33,8 @@
   import HolderRekeyPanel from "../../../components/HolderRekeyPanel.svelte";
   import HolderEnrolmentForms from "../../../components/wizard/HolderEnrolmentForms.svelte";
   import { errorText } from "../tenantDefault.ts";
+  import QuorumSubmitAuthNote from "./QuorumSubmitAuthNote.svelte";
+  import { quorumSubmitCommand } from "./tenant-sheets.ts";
 
   let {
     client,
@@ -53,8 +56,13 @@
 
   let holders = $state<OfficerStatus[]>([]);
   let loading = $state(false);
+  /** Why the last holder read failed, or "". */
+  let listError = $state("");
   let showEnrol = $state(false);
   let enrolRegistered = $state(0);
+  /** Changes whenever the sheet opens, closes or moves to another tenant. */
+  let opening = 0;
+  const submitCommand = $derived(quorumSubmitCommand("rekey", tenantId));
 
   // Every opening (or a switch to another tenant) re-reads the holder list.
   $effect(() => {
@@ -62,24 +70,58 @@
     if (open && id !== "") {
       untrack(() => {
         holders = [];
+        listError = "";
         showEnrol = false;
         enrolRegistered = 0;
         void fetchHolders(id);
       });
     }
+    return () => {
+      opening += 1;
+    };
   });
+
+  /** Whether the sheet is still open for the tenant a request was sent for. */
+  function isShown(id: string): boolean {
+    return open && tenantId === id;
+  }
 
   /** Lists the tenant barrier's share holders. */
   async function fetchHolders(id: string): Promise<void> {
+    if (!isShown(id)) return;
     loading = true;
     try {
       const list = await client.officers.listTenantOfficers(id);
-      if (id === tenantId) holders = list;
+      if (!isShown(id)) return;
+      holders = list;
+      listError = "";
     } catch (err: unknown) {
-      showToast("error", errorText(err, "Failed to list the tenant's share holders"));
+      if (isShown(id)) listError = errorText(err, "Failed to list the tenant's share holders");
     } finally {
-      loading = false;
+      if (isShown(id)) loading = false;
     }
+  }
+
+  /**
+   * Hands an opened round to the rekey panel that asked for it. Once the sheet
+   * closed or moved to another tenant that panel is gone: the answer never
+   * reaches a panel, and a toast says which tenant it is about.
+   */
+  async function forPanel(request: Promise<QuorumRound>): Promise<QuorumRound> {
+    const id = tenantId;
+    const asked = opening;
+    try {
+      const round = await request;
+      if (asked === opening) return round;
+      showToast(
+        "info",
+        `Tenant "${id}": a rekey round is open, ${round.required} holders must submit.`,
+      );
+    } catch (err: unknown) {
+      if (asked === opening) throw err;
+      showToast("error", `Tenant "${id}": ${errorText(err, "Failed to open the round")}`);
+    }
+    return new Promise<never>(() => undefined);
   }
 
   /** Registers one holder on the open tenant and reloads the holder list. */
@@ -110,12 +152,23 @@
       >
     </div>
 
-    {#if loading && holders.length === 0}
-      <p class="text-sm text-lichen" role="status">Loading share holders…</p>
-    {:else if holders.length === 0}
-      <p class="rounded-lg border border-pewter p-4 text-center text-sm text-lichen">
-        No share holders enrolled.
+    {#if listError !== ""}
+      <p
+        role="alert"
+        class="rounded-lg border border-wax p-3 text-sm text-bone"
+        data-testid="tenant-holders-error"
+      >
+        The share holders could not be read: {listError}
       </p>
+    {/if}
+    {#if holders.length === 0}
+      {#if loading}
+        <p class="text-sm text-lichen" role="status">Loading share holders…</p>
+      {:else if listError === ""}
+        <p class="rounded-lg border border-pewter p-4 text-center text-sm text-lichen">
+          No share holders enrolled.
+        </p>
+      {/if}
     {:else}
       <Table
         caption="Share holders of tenant {tenantId}"
@@ -148,22 +201,29 @@
       {/if}
     </section>
 
-    <div class="border-t border-pewter pt-4">
-      <HolderRekeyPanel
-        submitCommand="qrdb tenant barrier-quorum submit --op rekey"
-        onStartRekey={(r) =>
-          client.officers.startTenantRekey({
-            tenantId,
-            threshold: r.threshold,
-            policy: r.policy,
-          })}
-        onRevoke={(r) =>
-          client.officers.revokeTenantOfficer({
-            tenantId,
-            username: r.username,
-            ...(r.threshold > 0 ? { threshold: r.threshold } : {}),
-          })}
-      />
+    <div class="flex flex-col gap-3 border-t border-pewter pt-4">
+      {#key tenantId}
+        <HolderRekeyPanel
+          {submitCommand}
+          onStartRekey={(r) =>
+            forPanel(
+              client.officers.startTenantRekey({
+                tenantId,
+                threshold: r.threshold,
+                policy: r.policy,
+              }),
+            )}
+          onRevoke={(r) =>
+            forPanel(
+              client.officers.revokeTenantOfficer({
+                tenantId,
+                username: r.username,
+                ...(r.threshold > 0 ? { threshold: r.threshold } : {}),
+              }),
+            )}
+        />
+      {/key}
+      <QuorumSubmitAuthNote />
     </div>
   </div>
 </Sheet>

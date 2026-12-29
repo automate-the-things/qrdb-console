@@ -16,15 +16,25 @@
   stream their change events.
 -->
 <script lang="ts">
-  import type { Client, EventType, WatchHandle, WatchOptions } from "@qrdb/sdk";
+  import type { Client, EventType, WatchOptions } from "@qrdb/sdk";
   import { Eye, Play, Trash2, X } from "@lucide/svelte";
   import { Button, EmptyState, Field, IconButton, Table, TextInput, Toggle } from "../../components/ui/index.ts";
   import type { Column } from "../../components/ui/index.ts";
-  import { addWatch, clearEvents, pushEvents, removeWatch, watchStore } from "../../stores/watch.svelte.ts";
+  import {
+    addWatch,
+    cancelAllWatches,
+    cancelWatch,
+    clearEvents,
+    endWatch,
+    eventsOf,
+    pushEvents,
+    watchesOf,
+  } from "../../stores/watch.svelte.ts";
   import type { BufferedWatchEvent } from "../../stores/watch.svelte.ts";
+  import { connManagerStore } from "../../stores/connection-manager.svelte.ts";
   import { showToast } from "../../stores/toast.svelte.ts";
 
-  let { client }: { client: Client } = $props();
+  let { client, database }: { client: Client; database: string } = $props();
 
   const EVENT_TYPE_LABELS = new Map<EventType, string>([
     [0, "PUT"],
@@ -37,11 +47,11 @@
   let keyError = $state("");
   let loading = $state(false);
 
-  /** Active watch handles, keyed by the server-assigned watch ID. */
-  const handles = new Map<number, WatchHandle>();
-
-  const watchCount = $derived(watchStore.watches.length);
-  const rows = $derived(watchStore.events.map((e, i) => ({ ...e, seq: i })));
+  // Watches run on across a server switch: each server shows its own.
+  const profileId = $derived(connManagerStore.activeProfileId);
+  const watches = $derived(watchesOf(profileId));
+  const watchCount = $derived(watches.length);
+  const rows = $derived(eventsOf(profileId).map((e, i) => ({ ...e, seq: i })));
 
   const columns: Column<BufferedWatchEvent & { seq: number }>[] = [
     { id: "time", label: "Time", sortable: true, numeric: true, width: "w-36", value: (r) => formatTimestamp(r.timestamp) },
@@ -75,44 +85,36 @@
     }
     keyError = "";
     loading = true;
+    // Taken before the wait: the user can open another database or server meanwhile.
+    const watched = { profileId, database, key, isPrefix };
     try {
       const rev = Number(startRevision);
       const opts: WatchOptions = Number.isInteger(rev) && rev > 0 ? { startRevision: rev } : {};
-      const handle = isPrefix ? await client.watch.watchPrefix(key, opts) : await client.watch.watch(key, opts);
-      addWatch({ id: handle.id, key, isPrefix });
-      handles.set(handle.id, handle);
+      const handle = watched.isPrefix ? await client.watch.watchPrefix(key, opts) : await client.watch.watch(key, opts);
+      const id = addWatch(handle, watched);
       handle.onEvent((events) => {
         pushEvents(
-          handle.id,
+          id,
           events.map((evt) => ({ type: eventTypeLabel(evt.type), key: evt.kv.key, value: evt.kv.value })),
+          watched.profileId,
         );
       });
-      handle.onCancel(() => cancelWatch(handle.id));
+      handle.onCancel(({ cancelReason }) => {
+        if (!endWatch(id)) return;
+        showToast("warning", `Watch on "${key}" ended${cancelReason ? `: ${cancelReason}` : "."}`);
+      });
       watchKey = "";
       startRevision = "";
       showToast("success", "Watch started successfully.");
     } catch (err: unknown) {
-      showToast("error", err instanceof Error ? err.message : String(err));
+      showFailure(err);
     } finally {
       loading = false;
     }
   }
 
-  function cancelWatch(id: number): void {
-    const handle = handles.get(id);
-    if (handle !== undefined) {
-      handles.delete(id);
-      handle.cancel();
-    }
-    removeWatch(id);
-  }
-
-  function cancelAll(): void {
-    for (const [id, handle] of handles) {
-      handles.delete(id);
-      handle.cancel();
-    }
-    watchStore.watches = [];
+  function showFailure(err: unknown): void {
+    showToast("error", err instanceof Error ? err.message : String(err));
   }
 </script>
 
@@ -152,21 +154,23 @@
     <section class="flex flex-wrap items-center gap-2" aria-label="Active watches">
       <span class="text-xs font-medium text-lichen">{watchCount} active watch{watchCount !== 1 ? "es" : ""}</span>
       <ul class="flex flex-wrap items-center gap-2">
-        {#each watchStore.watches as w (w.id)}
+        {#each watches as w (w.id)}
           <li class="flex items-center gap-1.5 rounded-full border border-pewter bg-felt py-0.5 pl-3 pr-1 text-xs">
             <span class="font-mono text-bone">{truncateKey(w.key)}</span>
             {#if w.isPrefix}<span class="text-lichen">prefix</span>{/if}
-            <IconButton icon={X} size="sm" label="Cancel watch {w.key}" onclick={() => cancelWatch(w.id)} />
+            <span class="text-lichen">{w.database}</span>
+            {#if w.error}<span class="text-error" data-testid="watch-cancel-error">Not cancelled: {w.error}</span>{/if}
+            <IconButton icon={X} size="sm" label="Cancel watch {w.key}" onclick={() => void cancelWatch(w.id, profileId).catch(showFailure)} />
           </li>
         {/each}
       </ul>
-      <Button variant="ghost" size="sm" onclick={cancelAll}>Cancel all</Button>
+      <Button variant="ghost" size="sm" onclick={() => void cancelAllWatches(profileId).catch(showFailure)}>Cancel all</Button>
     </section>
   {/if}
 
   <section class="flex flex-col gap-2">
     <div class="flex justify-end">
-      <Button variant="ghost" size="sm" icon={Trash2} onclick={clearEvents}>Clear events</Button>
+      <Button variant="ghost" size="sm" icon={Trash2} onclick={() => clearEvents(profileId)}>Clear events</Button>
     </div>
     <Table
       caption="Events"

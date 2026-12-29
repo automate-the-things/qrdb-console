@@ -182,6 +182,7 @@ export async function capturedDatabaseCreates(
     () =>
       ((window as unknown as Record<string, unknown>)
         .__capturedDbCreateRequests as unknown[]).length > 0,
+    undefined,
     { timeout },
   );
   return databaseCreatesSoFar(page);

@@ -200,4 +200,67 @@ test.describe("Web mode - tenant enable encryption wizard", () => {
     await expect(page.getByTestId("tenant-enable-encryption-progress")).toHaveCount(0);
     await expect(page.getByTestId("tenant-enable-encryption-success")).toHaveCount(0);
   });
+
+  test("refuses Shamir numbers the server cannot build before it asks for confirmation", async ({
+    page,
+  }) => {
+    await installTenantList(page);
+    await page.route(`**/v1/tenants/${TENANT_ID}/barrier/status`, (route) =>
+      route.fulfill({
+        json: {
+          tenant_id: TENANT_ID,
+          sealed: false,
+          initialized: true,
+          strategy: "none",
+          hardware_backed: false,
+        },
+      }),
+    );
+    const sent: Record<string, unknown>[] = [];
+    await page.route("**/v1/barrier/enable-encryption", (route) => {
+      sent.push(route.request().postDataJSON() as Record<string, unknown>);
+      return route.fulfill({ json: { status: "migration_started", scope: "tenant" } });
+    });
+
+    await openTenants(page);
+    await page.getByTestId(`tenant-enable-encryption-btn-${TENANT_ID}`).click();
+    const sheet = page.getByTestId("tenant-enable-encryption-wizard");
+    await sheet.getByTestId("tenant-enable-encryption-strategy").selectOption("shamir");
+    const threshold = sheet.getByLabel("Threshold (M)");
+    const total = sheet.getByLabel("Total shares (N)");
+    const confirm = page.getByTestId("tenant-enable-encryption-confirm-confirm");
+    await expect(threshold).toHaveAttribute("min", "2");
+
+    const refused = [
+      { m: "1", n: "5", says: "The threshold must be a whole number of at least 2." },
+      { m: "2.5", n: "5", says: "The threshold must be a whole number of at least 2." },
+      { m: "", n: "5", says: "The threshold must be a whole number of at least 2." },
+      { m: "3", n: "2", says: "Total shares must be a whole number from the threshold to 255." },
+      { m: "3", n: "5.5", says: "Total shares must be a whole number from the threshold to 255." },
+      { m: "3", n: "256", says: "Total shares must be a whole number from the threshold to 255." },
+    ];
+    for (const { m, n, says } of refused) {
+      await test.step(`${m === "" ? "no threshold" : m} of ${n}`, async () => {
+        await threshold.fill(m);
+        await total.fill(n);
+        await total.press("Enter");
+        const message = page.getByRole("alert").filter({ hasText: says });
+        await expect(message).toBeVisible();
+        // A closed dialog stays in the document, so it is hidden, not absent.
+        await expect(confirm).toBeHidden();
+        // Several pairs share one message: each has to raise its own.
+        await message.getByRole("button", { name: "Dismiss", exact: true }).click();
+        await expect(message).toHaveCount(0);
+      });
+    }
+    expect(sent).toEqual([]);
+
+    // The smallest scheme the server builds goes through as numbers.
+    await threshold.fill("2");
+    await total.fill("2");
+    await total.press("Enter");
+    await confirm.click();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]).toMatchObject({ strategy: "shamir", shamir_threshold: 2, shamir_total: 2 });
+  });
 });

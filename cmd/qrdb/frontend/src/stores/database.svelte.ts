@@ -20,6 +20,7 @@
  */
 
 import type { DatabaseInfo } from "@qrdb/sdk";
+import { withRetry } from "../lib/retry.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -35,6 +36,11 @@ export interface DatabaseState {
      * workspace mounts only once the list belongs to the active profile.
      */
     profileId: string;
+    /**
+     * The last list read from each server, by connection profile. The
+     * navigation shows it while the server is not the active one.
+     */
+    kept: ReadonlyMap<string, readonly DatabaseInfo[]>;
     /** Currently selected database, or null if none. */
     selectedDatabase: DatabaseInfo | null;
     /** Whether the database list is being loaded. */
@@ -49,6 +55,7 @@ export interface DatabaseState {
 export const databaseStore: DatabaseState = $state({
     databases: [] as DatabaseInfo[],
     profileId: '',
+    kept: new Map<string, readonly DatabaseInfo[]>(),
     selectedDatabase: null,
     loading: false,
 });
@@ -65,6 +72,68 @@ export const databaseStore: DatabaseState = $state({
 export function setDatabases(databases: DatabaseInfo[], profileId: string): void {
     databaseStore.databases = databases;
     databaseStore.profileId = profileId;
+}
+
+/**
+ * Keeps the list a server answered with for the time it is not the active one.
+ *
+ * @param profileId - The connection profile of the server.
+ * @param databases - The full list of databases from the server.
+ */
+export function keepDatabases(profileId: string, databases: readonly DatabaseInfo[]): void {
+    databaseStore.kept = new Map(databaseStore.kept).set(profileId, databases);
+}
+
+/** How many databases were dropped on each server, by connection profile. */
+const drops = new Map<string, number>();
+
+/** Ends a list read whose server the client has left; it is never shown. */
+class ServerLeft extends Error {}
+
+/**
+ * Reads a server's database list, with a retry of transient failures. An
+ * answer to a request sent before a drop succeeded can still name the dropped
+ * database, so it is not used: the list is read again.
+ *
+ * One client serves every server, and during a switch it already points to the
+ * next one while the old profile is still the active one. So the connection is
+ * compared before each request and before the answer is used.
+ *
+ * @param profileId - The connection profile the list is read under.
+ * @param read      - Asks the server for its list.
+ * @param mark      - Names the current connection; a new value means another one.
+ * @returns The list, or null when the client has left the server.
+ */
+export async function readDatabases(
+    profileId: string,
+    read: () => Promise<DatabaseInfo[]>,
+    mark: () => number,
+): Promise<DatabaseInfo[] | null> {
+    const askedOn = mark();
+    const readHere = (): Promise<DatabaseInfo[]> =>
+        mark() === askedOn ? read() : Promise.reject(new ServerLeft());
+    try {
+        for (;;) {
+            const dropsBefore = drops.get(profileId);
+            const databases = await withRetry(readHere);
+            if (mark() !== askedOn) return null;
+            if (drops.get(profileId) === dropsBefore) return databases;
+        }
+    } catch (err: unknown) {
+        if (mark() !== askedOn) return null;
+        throw err;
+    }
+}
+
+/**
+ * Whether the list is still the one of the server a request went to: another
+ * server can have a database of the same name, so a late answer must be
+ * checked before it changes the list.
+ *
+ * @param profileId - The connection profile the request was sent under.
+ */
+export function listBelongsTo(profileId: string): boolean {
+    return databaseStore.profileId === profileId;
 }
 
 /**
@@ -102,6 +171,39 @@ export function updateDatabase(database: DatabaseInfo): void {
     );
     if (databaseStore.selectedDatabase?.name === database.name) {
         databaseStore.selectedDatabase = database;
+    }
+}
+
+/**
+ * Takes over the answer to a scale change: only the replication factor. Every
+ * other field keeps what a change made during the request has set.
+ *
+ * @param name     - The scaled database.
+ * @param replicas - Its new replication factor.
+ */
+export function setReplicas(name: string, replicas: number): void {
+    const current = databaseStore.databases.find((d) => d.name === name);
+    if (current !== undefined) updateDatabase({ ...current, replicas });
+}
+
+/**
+ * Removes a dropped database from what is kept of its server and, while the
+ * list is that server's, from the list and the selection. A list request that
+ * is still open is read again (readDatabases).
+ *
+ * @param name      - The name of the database the server dropped.
+ * @param profileId - The connection profile the drop was sent under.
+ */
+export function removeDatabase(name: string, profileId: string): void {
+    drops.set(profileId, (drops.get(profileId) ?? 0) + 1);
+    const kept = databaseStore.kept.get(profileId);
+    if (kept !== undefined) {
+        keepDatabases(profileId, kept.filter((d) => d.name !== name));
+    }
+    if (!listBelongsTo(profileId)) return;
+    databaseStore.databases = databaseStore.databases.filter((d) => d.name !== name);
+    if (databaseStore.selectedDatabase?.name === name) {
+        databaseStore.selectedDatabase = null;
     }
 }
 

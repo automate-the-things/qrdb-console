@@ -46,7 +46,7 @@
     /** Rows per page; 0 shows every row. */
     pageSize?: number;
     onrowclick?: (row: R) => void;
-    /** Custom cell rendering for every column; without it a cell shows its value. */
+    /** Custom cell rendering for every column; without it a cell shows its text. */
     cell?: Snippet<[R, Column<R>]>;
     empty?: Snippet;
     "data-testid"?: string;
@@ -67,16 +67,14 @@
         : String(v);
   }
 
+  function textOf(row: R, col: Column<R>): string {
+    return col.text ? col.text(row) : String(valueOf(row, col) ?? "");
+  }
+
   const filtered = $derived.by(() => {
     const q = filter.trim().toLowerCase();
     if (!q) return rows;
-    return rows.filter((r) =>
-      columns.some((c) =>
-        String(valueOf(r, c) ?? "")
-          .toLowerCase()
-          .includes(q),
-      ),
-    );
+    return rows.filter((r) => columns.some((c) => textOf(r, c).toLowerCase().includes(q)));
   });
 
   const sorted = $derived.by(() => {
@@ -213,7 +211,7 @@
                 {#if cell}
                   {@render cell(row, col)}
                 {:else}
-                  {valueOf(row, col) ?? ""}
+                  {textOf(row, col)}
                 {/if}
               </td>
             {/each}

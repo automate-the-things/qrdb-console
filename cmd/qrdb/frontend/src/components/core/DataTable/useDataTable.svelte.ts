@@ -125,6 +125,67 @@ export interface UseDataTableReturn<T> {
 }
 
 // ---------------------------------------------------------------------------
+// Row Filter
+// ---------------------------------------------------------------------------
+
+/** Checks if a value matches a filter. */
+export function matchesFilter(value: unknown, filter: FilterState): boolean {
+    const { value: filterValue, operator = 'contains' } = filter;
+
+    if (filterValue === '' || filterValue === null || filterValue === undefined) {
+        return true;
+    }
+
+    // Handle string filters
+    if (typeof filterValue === 'string') {
+        const strValue = String(value).toLowerCase();
+        const strFilter = filterValue.toLowerCase();
+
+        switch (operator) {
+            case 'equals':
+                return strValue === strFilter;
+            case 'startsWith':
+                return strValue.startsWith(strFilter);
+            case 'endsWith':
+                return strValue.endsWith(strFilter);
+            case 'contains':
+            default:
+                return strValue.includes(strFilter);
+        }
+    }
+
+    // Handle range filters
+    if (Array.isArray(filterValue) && filterValue.length === 2) {
+        // A date range first: a Date cell has no number in its text. An invalid
+        // date fails both comparisons.
+        if (filterValue[0] instanceof Date && filterValue[1] instanceof Date) {
+            const dateValue = value instanceof Date ? value : new Date(String(value));
+            return dateValue >= filterValue[0] && dateValue <= filterValue[1];
+        }
+
+        const numValue = typeof value === 'number' ? value : parseFloat(String(value));
+
+        if (isNaN(numValue)) {
+            return false;
+        }
+
+        // Numeric range
+        const [min, max] = filterValue as [number, number];
+        switch (operator) {
+            case 'gt':
+                return numValue > min;
+            case 'lt':
+                return numValue < max;
+            case 'between':
+            default:
+                return numValue >= min && numValue <= max;
+        }
+    }
+
+    return true;
+}
+
+// ---------------------------------------------------------------------------
 // Implementation
 // ---------------------------------------------------------------------------
 
@@ -196,7 +257,10 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
 
     /** Compares two values for sorting. */
     function compareValues(a: unknown, b: unknown, direction: SortDirection): number {
-        // Handle nulls and undefined
+        // Handle nulls and undefined; two of them are equal, so the next sort column decides
+        if ((a === null || a === undefined) && (b === null || b === undefined)) {
+            return 0;
+        }
         if (a === null || a === undefined) {
             return direction === 'asc' ? 1 : -1;
         }
@@ -218,62 +282,6 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
         }
 
         return direction === 'asc' ? result : -result;
-    }
-
-    /** Checks if a value matches a filter. */
-    function matchesFilter(value: unknown, filter: FilterState): boolean {
-        const { value: filterValue, operator = 'contains' } = filter;
-
-        if (filterValue === '' || filterValue === null || filterValue === undefined) {
-            return true;
-        }
-
-        // Handle string filters
-        if (typeof filterValue === 'string') {
-            const strValue = String(value).toLowerCase();
-            const strFilter = filterValue.toLowerCase();
-
-            switch (operator) {
-                case 'equals':
-                    return strValue === strFilter;
-                case 'startsWith':
-                    return strValue.startsWith(strFilter);
-                case 'endsWith':
-                    return strValue.endsWith(strFilter);
-                case 'contains':
-                default:
-                    return strValue.includes(strFilter);
-            }
-        }
-
-        // Handle range filters
-        if (Array.isArray(filterValue) && filterValue.length === 2) {
-            const numValue = typeof value === 'number' ? value : parseFloat(String(value));
-
-            if (isNaN(numValue)) {
-                return false;
-            }
-
-            // Check if it's a date range
-            if (filterValue[0] instanceof Date && filterValue[1] instanceof Date) {
-                const dateValue = value instanceof Date ? value : new Date(String(value));
-                return dateValue >= filterValue[0] && dateValue <= filterValue[1];
-            }
-
-            // Numeric range
-            const [min, max] = filterValue as [number, number];
-            switch (operator) {
-                case 'gt':
-                    return numValue > min;
-                case 'lt':
-                    return numValue < max;
-                case 'between':
-                default:
-                    return numValue >= min && numValue <= max;
-            }
-        }
-
-        return true;
     }
 
     // ---------------------------------------------------------------------------
@@ -412,6 +420,10 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
     // Sort Actions
     // ---------------------------------------------------------------------------
 
+    // The selection holds positions in the filtered and sorted view, so every
+    // action that changes that view clears it: a kept position would name
+    // another row.
+
     /** Toggles sort on a column. Shift+click adds to multi-sort. */
     function toggleSort(columnId: string, multiSort = false): void {
         const column = columns.find((c) => c.id === columnId);
@@ -419,6 +431,7 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
             return;
         }
 
+        deselectAll();
         const existingIndex = sortState.findIndex((s) => s.columnId === columnId);
 
         if (existingIndex === -1) {
@@ -457,6 +470,7 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
             return;
         }
 
+        deselectAll();
         const existingIndex = sortState.findIndex((s) => s.columnId === columnId);
         const newSort: SortState = { columnId, direction };
 
@@ -473,6 +487,7 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
 
     /** Clears all sorting. */
     function clearSort(): void {
+        deselectAll();
         sortState = [];
     }
 
@@ -487,6 +502,7 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
             return;
         }
 
+        deselectAll();
         const existingIndex = filterState.findIndex((f) => f.columnId === columnId);
         const newFilter: FilterState = { columnId, value, operator };
 
@@ -506,12 +522,14 @@ export function useDataTable<T>(options: UseDataTableOptions<T>): UseDataTableRe
 
     /** Clears filter on a specific column. */
     function clearFilter(columnId: string): void {
+        deselectAll();
         filterState = filterState.filter((f) => f.columnId !== columnId);
         pagination.page = 1;
     }
 
     /** Clears all filters. */
     function clearAllFilters(): void {
+        deselectAll();
         filterState = [];
         pagination.page = 1;
     }

@@ -13,12 +13,15 @@
      Contact licensing@automatethethings.com for commercial licensing options.
 -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { Client } from "@qrdb/sdk";
   import { Button, Field, TextInput } from "../../ui/index.ts";
   import { dbWizardStore } from "$stores/database-wizard.svelte.ts";
-  import { isMultiNodeServer } from "$stores/connection-manager.svelte.ts";
-  import { errorMessage, splitList } from "../../database/settings-validation.ts";
+  import { connManagerStore, isMultiNodeServer } from "$stores/connection-manager.svelte.ts";
+  import { showToast } from "$stores/toast.svelte.ts";
+  import { protocolAbsence, SQL_UNREPORTED } from "../../../lib/sqlCapabilities.ts";
+  import { wizardCapabilities } from "./capability-request.ts";
+  import { splitList } from "../../database/settings-validation.ts";
 
   let { client, onNext, onBack }: { client: Client; onNext: () => void; onBack: () => void } =
     $props();
@@ -37,29 +40,76 @@
   // wizard sends no protocol.etcd.
   let etcdCompiled: boolean | null = $state(null);
   let capabilitiesError = $state("");
+  // The same answer's SQL flags; a refused call restricts neither protocol.
+  let sqlCaps = $state.raw(SQL_UNREPORTED);
+  // Protocols ticked before the answer that the server turned out not to serve.
+  let cleared: string[] = $state([]);
+
+  /** Unticks what the server does not serve, and records it for the notice. */
+  function clearUnsupported(): void {
+    if (sqlMySQL && sqlCaps.mysql === false) {
+      sqlMySQL = false;
+      cleared.push("MySQL");
+    }
+    if (sqlPostgreSQL && sqlCaps.postgresql === false) {
+      sqlPostgreSQL = false;
+      cleared.push("PostgreSQL");
+    }
+    if (etcdPossible && etcdEnabled && etcdCompiled === false) {
+      etcdEnabled = false;
+      cleared.push("etcd");
+    }
+  }
+
+  // Next can be pressed before the answer: it then has to reach the choice the
+  // wizard already took over, unless the wizard now creates on another server.
+  let left = false;
+  onDestroy(() => {
+    left = true;
+  });
+  const profileId = connManagerStore.activeProfileId;
+
+  /** Clears what the server does not serve from the choice Next took over. */
+  function clearTakenOver(): void {
+    if (!left || connManagerStore.activeProfileId !== profileId) return;
+    if (dbWizardStore.sqlMySQL && sqlCaps.mysql === false) {
+      dbWizardStore.sqlMySQL = false;
+      showToast("warning", "MySQL is no longer selected: this server does not support it.");
+    }
+    if (dbWizardStore.sqlPostgreSQL && sqlCaps.postgresql === false) {
+      dbWizardStore.sqlPostgreSQL = false;
+      showToast("warning", "PostgreSQL is no longer selected: this server does not support it.");
+    }
+    if (dbWizardStore.etcdEnabled && etcdCompiled === false) {
+      dbWizardStore.etcdEnabled = false;
+      const reason =
+        capabilitiesError === "" ? "this server does not support it" : "the server's capabilities could not be read";
+      showToast("warning", `etcd is no longer selected: ${reason}.`);
+    }
+  }
 
   onMount(() => {
-    client.admin
-      .capabilities()
-      .then((caps) => {
-        etcdCompiled = caps.etcd === true;
-      })
-      .catch((err: unknown) => {
-        capabilitiesError = errorMessage(err, "the capabilities call failed");
-        etcdCompiled = false;
-      });
+    void wizardCapabilities.ask(client.admin, profileId ?? "", (answer) => {
+      etcdCompiled = answer.etcd;
+      sqlCaps = answer.sql;
+      capabilitiesError = answer.error;
+      if (answer.error === "") clearUnsupported();
+      clearTakenOver();
+    });
   });
 
   // The etcd control shows only where the server can serve it: a raft
   // server, a database on the raft backend, and a binary built with etcd.
-  let etcdOffered = $derived(isRaft && dbWizardStore.backend === "raft" && etcdCompiled === true);
+  let etcdPossible = $derived(isRaft && dbWizardStore.backend === "raft");
+  let etcdOffered = $derived(etcdPossible && etcdCompiled === true);
 
   let etcdAddrMissing = $derived(etcdOffered && etcdEnabled && etcdListenAddr.trim() === "");
 
   function handleNext(): void {
     dbWizardStore.sqlMySQL = sqlMySQL;
     dbWizardStore.sqlPostgreSQL = sqlPostgreSQL;
-    dbWizardStore.etcdEnabled = etcdOffered ? etcdEnabled : false;
+    // Before the capabilities answer, a choice made on an earlier visit stands.
+    dbWizardStore.etcdEnabled = etcdPossible && etcdCompiled !== false && etcdEnabled;
     dbWizardStore.etcdListenAddr = etcdListenAddr.trim();
     dbWizardStore.etcdAdvertiseUrls = splitList(etcdAdvertise);
     onNext();
@@ -82,12 +132,21 @@
         database drivers. This is optional and can be changed later.
       </p>
 
+      <div role="status">
+        {#if cleared.length > 0}
+          <p class="text-warning mb-4 text-sm" data-testid="db-wizard-sql-cleared">
+            {cleared.join(" and ")} {cleared.length > 1 ? "were" : "was"} cleared: this server does not support {cleared.length > 1 ? "them" : "it"}.
+          </p>
+        {/if}
+      </div>
+
       <div class="flex flex-col gap-4">
         <label class="flex items-center gap-4 cursor-pointer">
           <input
             type="checkbox"
             class="checkbox checkbox-primary"
             bind:checked={sqlMySQL}
+            disabled={sqlCaps.mysql === false}
           />
           <div>
             <span class="font-semibold">MySQL</span>
@@ -95,6 +154,7 @@
               MySQL wire protocol (default port 3306). Compatible with MySQL
               clients, ORMs, and database tools.
             </p>
+            {#if sqlCaps.mysql === false}<p class="text-sm">{protocolAbsence(sqlCaps, "mysql")}</p>{/if}
           </div>
         </label>
 
@@ -105,6 +165,7 @@
             type="checkbox"
             class="checkbox checkbox-primary"
             bind:checked={sqlPostgreSQL}
+            disabled={sqlCaps.postgresql === false}
           />
           <div>
             <span class="font-semibold">PostgreSQL</span>
@@ -112,6 +173,7 @@
               PostgreSQL wire protocol (default port 5432). Compatible with
               PostgreSQL clients, psql, and database tools.
             </p>
+            {#if sqlCaps.postgresql === false}<p class="text-sm">{protocolAbsence(sqlCaps, "postgresql")}</p>{/if}
           </div>
         </label>
 

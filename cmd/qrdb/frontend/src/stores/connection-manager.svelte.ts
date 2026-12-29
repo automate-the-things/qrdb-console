@@ -26,6 +26,7 @@
 import type { Client } from "@qrdb/sdk";
 import { isDesktop, TransportError } from "@qrdb/sdk";
 import { isEmbeddingServiceAbsent } from "../lib/embeddingService.ts";
+import { forgetWatches } from "./watch.svelte.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -133,6 +134,11 @@ export interface ConnManagerState {
     embeddedAvailable: boolean;
     /** Whether the initial profile list is being loaded. */
     loading: boolean;
+    /**
+     * Whether the client is being pointed at another server. Until that ends a
+     * request can reach either one, so no page of a server may be used.
+     */
+    switching: boolean;
     /** Server mode of the currently active profile. */
     activeServerMode: 'standalone' | 'raft' | '';
     /** Number of cluster nodes for the currently active profile. */
@@ -264,10 +270,43 @@ export const connManagerStore: ConnManagerState = $state({
     activeProfileId: '',
     embeddedAvailable: false,
     loading: true,
+    switching: false,
     activeServerMode: '',
     activeClusterNodeCount: 0,
     refusedAdminViews: {},
 });
+
+/** Grows whenever requests may start to reach another server than before. */
+let connectionCount = 0;
+
+/** Notes that the active connection is being left or made again. */
+function connectionChanges(): void {
+    connectionCount++;
+}
+
+/**
+ * Names the current connection. A run of writes compares it before each write
+ * with the mark its rows were loaded under: every switch, reconnect and disconnect gives
+ * a new value, so a switch away and back to the same server is seen too.
+ */
+export function connectionMark(): number {
+    return connectionCount;
+}
+
+/** How many operations are pointing the client at another server now. */
+let switches = 0;
+
+/** Runs a step that points the client at another server; no page is usable meanwhile. */
+async function whileSwitching<T>(step: () => Promise<T>): Promise<T> {
+    switches++;
+    connManagerStore.switching = true;
+    try {
+        return await step();
+    } finally {
+        switches--;
+        connManagerStore.switching = switches > 0;
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Mutations
@@ -305,6 +344,7 @@ async function loadDesktopProfiles(client: Client): Promise<void> {
 
     connManagerStore.profiles = profiles;
     connManagerStore.embeddedAvailable = embeddedAvailable;
+    if (connManagerStore.activeProfileId !== activeId) connectionChanges();
     connManagerStore.activeProfileId = activeId;
 
     // Fetch current connection state for each profile.
@@ -801,6 +841,7 @@ async function retargetWebClient(
     // if the old profile still read "connected" during that window, its
     // admin view and destructive actions would send requests to the new
     // server (deleting A's displayed credential could delete B's).
+    connectionChanges();
     let changed = false;
     const states = new Map(connManagerStore.states);
     for (const [id, state] of states) {
@@ -826,6 +867,8 @@ async function retargetWebClient(
             // Unreachable: resolveWebConnectionState reports the error state.
         }
     }
+    // What was asked for meanwhile can be the answer of either server.
+    connectionChanges();
 }
 
 /**
@@ -863,6 +906,7 @@ export async function connectProfile(
     );
 
     if (isDesktop()) {
+        if (profileId === connManagerStore.activeProfileId) connectionChanges();
         try {
             const raw = await client.connectionManager.connect(profileId);
             const state = raw as unknown as ConnectionState;
@@ -904,9 +948,12 @@ export async function connectProfile(
     // as one serialized switch so an overlapping connect cannot retarget the
     // client between them.
     return serializeWebSwitch(async () => {
-        await retargetWebClient(client, profile);
-        const state = await resolveWebConnectionState(client, profile);
-        connManagerStore.states = new Map(connManagerStore.states).set(profileId, state);
+        const state = await whileSwitching(async () => {
+            await retargetWebClient(client, profile);
+            const resolved = await resolveWebConnectionState(client, profile);
+            connManagerStore.states = new Map(connManagerStore.states).set(profileId, resolved);
+            return resolved;
+        });
 
         // Probe live topology on a successful connect so cluster surfaces appear
         // immediately for multi-node servers (mirrors loadWebProfiles).
@@ -929,6 +976,7 @@ export async function disconnectProfile(
     client: Client,
     profileId: string,
 ): Promise<void> {
+    if (profileId === connManagerStore.activeProfileId) connectionChanges();
     if (isDesktop()) {
         await client.connectionManager.disconnect(profileId);
     }
@@ -987,11 +1035,14 @@ export async function deleteProfile(
         throw new Error('Built-in profiles cannot be deleted.');
     }
 
+    if (profileId === connManagerStore.activeProfileId) connectionChanges();
     if (isDesktop()) {
         await client.connectionManager.deleteProfile(profileId);
     } else {
         const updated = connManagerStore.profiles.filter((p) => p.id !== profileId);
         await persistence.save(client, updated);
+        // In the browser a cancellation only closes the watch's stream.
+        forgetWatches(profileId);
     }
 
     connManagerStore.profiles = connManagerStore.profiles.filter(
@@ -1023,8 +1074,17 @@ export async function setActiveProfile(
     profileId: string,
 ): Promise<void> {
     if (isDesktop()) {
-        await client.connectionManager.setActive(profileId);
-        markProfileActive(profileId);
+        await whileSwitching(async () => {
+            // Before the call: the desktop side switches before it answers. And
+            // after it: a list asked for meanwhile can be either server's.
+            connectionChanges();
+            try {
+                await client.connectionManager.setActive(profileId);
+            } finally {
+                connectionChanges();
+            }
+            markProfileActive(profileId);
+        });
         if (connManagerStore.states.get(profileId)?.status === 'connected') applyDesktopViewProbes(client, profileId);
         return;
     }
@@ -1032,7 +1092,7 @@ export async function setActiveProfile(
     // must reach the server the UI now labels as active. It runs on the same
     // serialized switch queue as connectProfile, so the client target, the
     // probed state and the active label always name one profile.
-    await serializeWebSwitch(async () => {
+    await serializeWebSwitch(() => whileSwitching(async () => {
         webSetActiveProfileId(profileId);
         const target = connManagerStore.profiles.find((p) => p.id === profileId);
         if (target !== undefined) {
@@ -1041,7 +1101,7 @@ export async function setActiveProfile(
             connManagerStore.states = new Map(connManagerStore.states).set(profileId, state);
         }
         markProfileActive(profileId);
-    });
+    }));
 }
 
 /**

@@ -18,7 +18,9 @@
   import type { Column, RowClickEvent } from "../../components/core/DataTable/types.ts";
   import { onMount } from "svelte";
   import { CrudTable } from "../../components/core/CrudTable";
+  import { connectionMark } from "$stores/connection-manager.svelte.ts";
   import { showToast } from "$stores/toast.svelte.ts";
+  import { sendOnConnection } from "../../lib/connection-batch.ts";
   import { errorText } from "./tenantDefault.ts";
   import PageHeader from "../../components/PageHeader.svelte";
   import TenantDetail from "./TenantDetail.svelte";
@@ -46,7 +48,10 @@
   // State
   // ---------------------------------------------------------------------------
 
-  let tenants: TenantInfo[] = $state([]);
+  /** A listed tenant with the mark of the connection its list was asked for on. */
+  type ListedTenant = TenantInfo & { readonly loadedOn: number };
+
+  let tenants: ListedTenant[] = $state([]);
   let loading: boolean = $state(true);
 
   /** Controls visibility of the quota detail panel. */
@@ -59,7 +64,7 @@
   // Columns
   // ---------------------------------------------------------------------------
 
-  const columns: Column<TenantInfo>[] = [
+  const columns: Column<ListedTenant>[] = [
     {
       id: "id",
       header: "ID",
@@ -140,10 +145,11 @@
 
   /** Fetches the tenant list from the server. */
   async function fetchTenants(): Promise<void> {
+    const loadedOn = connectionMark();
     try {
       loading = true;
       const response: ListTenantsResponse = await client.tenants.list();
-      tenants = [...(response.tenants ?? [])];
+      tenants = (response.tenants ?? []).map((tenant) => ({ ...tenant, loadedOn }));
       listError = null;
     } catch (err: unknown) {
       if (err instanceof TransportError && (err.statusCode === 404 || err.statusCode === 501 || err.statusCode === 503)) {
@@ -165,27 +171,30 @@
     openSheet(CREATE_TENANT_SHEET);
   }
 
-  /** Deletes selected tenants by their row indices. */
-  async function handleDeleteSelected(indices: Set<number>): Promise<void> {
-    const selected = [...indices]
-      .map((i) => tenants[i])
-      .filter((t): t is TenantInfo => t !== undefined);
-    const failed: string[] = [];
-    let deletedCount = 0;
-    for (const tenant of selected) {
-      try {
-        await client.tenants.delete(tenant.id);
-        deletedCount++;
-      } catch {
-        failed.push(tenant.id);
-      }
-    }
-    if (failed.length === 0) {
+  /** Deletes the tenants the user ticked. */
+  async function handleDeleteSelected(selected: ListedTenant[]): Promise<void> {
+    // Marks only grow: one row of an earlier connection stops the whole batch.
+    const loadedOn = Math.min(...selected.map((tenant) => tenant.loadedOn));
+    const answer = await sendOnConnection(selected, loadedOn, connectionMark, (tenant) =>
+      client.tenants.delete(tenant.id),
+    );
+    const deletedCount = answer.done.length;
+    const failed = answer.failed.map((tenant) => tenant.id);
+    if (answer.notSent.length > 0) {
+      const refused = failed.length > 0 ? `${failed.length} failed: ${failed.join(", ")}; ` : "";
+      showToast(
+        "warning",
+        `Delete stopped because the connection changed: ${deletedCount} tenant${deletedCount !== 1 ? "s" : ""} deleted, ` +
+          `${refused}${answer.notSent.length} not deleted. Open the page again to read the current list.`,
+      );
+    } else if (failed.length === 0) {
       showToast("success", `Deleted ${deletedCount} tenant${deletedCount !== 1 ? "s" : ""}.`);
     } else {
       const msg = `Deleted ${deletedCount} tenant${deletedCount !== 1 ? "s" : ""} (${failed.length} failed: ${failed.join(", ")}).`;
       showToast("error", msg);
     }
+    // The lists of another server are not this batch's to read again.
+    if (answer.connectionChanged) return;
     // A deleted tenant's id is now retired: re-read the deleted list too.
     if (deletedCount > 0) deletedListVersion++;
     await fetchTenants();
@@ -229,6 +238,7 @@
       {columns}
       {loading}
       pageSize={10}
+      rowKey="id"
       showCreate={true}
       showDelete={true}
       createLabel="Create Tenant"

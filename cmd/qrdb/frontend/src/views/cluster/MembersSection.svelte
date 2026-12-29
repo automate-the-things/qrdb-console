@@ -35,6 +35,7 @@
   } from "../../components/ui/index.ts";
   import type { Column } from "../../components/ui/index.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
+  import { latestRead } from "../../lib/latest-read.ts";
   import { errorText, parseId } from "./cluster-form.ts";
 
   interface Member {
@@ -96,17 +97,17 @@
     snapshot: "Request snapshot",
   };
 
-  async function refresh(): Promise<void> {
-    loading = true;
-    try {
-      peers = await client.admin.peers();
+  // A refresh can still be open when a drain asks for the next one: its answer
+  // names the old leader, so only the latest refresh is shown.
+  const refresh = latestRead(() => client.admin.peers(), {
+    loading: (now) => (loading = now),
+    answer: (answer) => {
+      peers = answer;
       loadError = "";
-    } catch (err: unknown) {
-      loadError = `The node did not return its members: ${errorText(err)}. Check the connection, then retry.`;
-    } finally {
-      loading = false;
-    }
-  }
+    },
+    failed: (err) =>
+      (loadError = `The node did not return its members: ${errorText(err)}. Check the connection, then retry.`),
+  });
 
   function openForm(kind: FormKind): void {
     shardInput = "";
@@ -205,8 +206,9 @@
   }
 
   async function drain(): Promise<void> {
-    await run(() => client.admin.drain(), "Node drained");
+    const ok = await run(() => client.admin.drain(), "Node drained");
     confirmDrain = false;
+    if (ok) await refresh();
   }
 
   onMount(() => {
@@ -286,8 +288,8 @@
     {#if selected !== null}
       {@const m = selected}
       <div class="flex flex-wrap gap-2">
-        <Button {busy} onclick={() => void promote(m)} data-testid="cluster-member-promote">Promote</Button>
         {#if !m.isLeader}
+          <Button {busy} onclick={() => void promote(m)} data-testid="cluster-member-promote">Promote</Button>
           <Button {busy} onclick={() => void transfer(m)} data-testid="cluster-member-transfer"
             >Transfer leadership</Button
           >
