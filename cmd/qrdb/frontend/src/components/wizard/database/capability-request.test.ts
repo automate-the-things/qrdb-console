@@ -13,7 +13,13 @@
 
 import { test, expect } from "@playwright/test";
 import type { CapabilitiesResponse } from "@qrdb/sdk";
-import { CapabilityRequest, choiceRefusal, type CapabilitySource, type ProtocolAnswer } from "./capability-request.ts";
+import {
+  CapabilityRequest,
+  choiceRefusal,
+  refusalBeforeCreate,
+  type CapabilitySource,
+  type ProtocolAnswer,
+} from "./capability-request.ts";
 
 /** A capabilities call that the test answers or fails by hand. */
 function heldCall(): { source: CapabilitySource; answer: (flags: object) => void; fail: (reason: string) => void } {
@@ -111,6 +117,29 @@ test("a choice is refused for exactly the protocols the server does not serve", 
   expect(choiceRefusal(all, none)).toBe(
     "The database was not created: this server does not support MySQL and PostgreSQL and etcd.",
   );
+});
+
+test("the create waits for the answer when only one protocol is chosen, whichever it is", async () => {
+  const nothing = { mysql: false, postgresql: false, etcd: false };
+  for (const [chosen, name] of [["mysql", "MySQL"], ["postgresql", "PostgreSQL"], ["etcd", "etcd"]] as const) {
+    const request = new CapabilityRequest();
+    const call = heldCall();
+    void request.ask(call.source, "p1", () => undefined);
+    let settled = false;
+    const refusal = refusalBeforeCreate(request, call.source, "p1", { ...nothing, [chosen]: true });
+    void refusal.then(() => (settled = true));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled, `${name} before the answer`).toBe(false);
+    call.answer({ etcd: false, mysql: false, postgresql: false });
+    expect(await refusal).toBe(`The database was not created: this server does not support ${name}.`);
+  }
+});
+
+test("the create without a protocol does not wait for the answer", async () => {
+  const request = new CapabilityRequest();
+  const call = heldCall();
+  void request.ask(call.source, "p1", () => undefined);
+  expect(await refusalBeforeCreate(request, call.source, "p1", { mysql: false, postgresql: false, etcd: false })).toBe("");
 });
 
 test("a refused capabilities call refuses etcd and no SQL protocol", () => {

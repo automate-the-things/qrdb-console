@@ -381,18 +381,32 @@ test.describe("Database wizard - etcd choice while the capabilities are unread",
     return { next, barrier };
   }
 
-  test("going back and pressing Next before the answer keeps etcd on", async ({ page }) => {
-    // The capabilities call never answers.
-    const { next, barrier } = await returnToProtocols(page, {});
-    await next.click();
-    await expect(barrier).toBeVisible({ timeout: LOAD_TIMEOUT });
-    await next.click();
-    await page.locator("main").getByRole("button", { name: "Create Database" }).click();
+  for (const served of [true, false]) {
+    test(`Create waits for the answer when only etcd is chosen, and the server ${served ? "serves" : "does not serve"} it`, async ({
+      page,
+    }) => {
+      const { next, barrier } = await returnToProtocols(page, { etcd: served });
+      await next.click();
+      await expect(barrier).toBeVisible({ timeout: LOAD_TIMEOUT });
+      await next.click();
+      const main = page.locator("main");
+      await main.getByRole("button", { name: "Create Database" }).click();
+      await expect(main.getByTestId("db-create-phases")).toBeVisible();
+      expect(await databaseCreatesSoFar(page)).toHaveLength(0);
 
-    await expect.poll(async () => (await capturedDatabaseCreates(page)).length).toBe(1);
-    const [create] = await capturedDatabaseCreates(page);
-    expect(create.protocol).toMatchObject({ etcd: { enabled: true, listenAddr: "localhost:2379" } });
-  });
+      await releaseCapabilities(page);
+      if (served) {
+        await expect.poll(async () => (await capturedDatabaseCreates(page)).length).toBe(1);
+        const [create] = await capturedDatabaseCreates(page);
+        expect(create.protocol).toMatchObject({ etcd: { enabled: true, listenAddr: "localhost:2379" } });
+      } else {
+        await expect(main.getByRole("alert")).toContainText(
+          "The database was not created: this server does not support etcd.",
+        );
+        expect(await databaseCreatesSoFar(page)).toHaveLength(0);
+      }
+    });
+  }
 
   test("an answer without etcd after Next takes etcd out of the new database", async ({ page }) => {
     const { next, barrier } = await returnToProtocols(page, { etcd: false });

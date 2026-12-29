@@ -89,5 +89,16 @@ export class CapabilityRequest {
   }
 }
 
+/** Why the database is not created with this choice, or "". The answer is waited for only when the choice needs it. */
+export async function refusalBeforeCreate(
+  request: CapabilityRequest,
+  source: CapabilitySource,
+  server: string,
+  choice: ProtocolChoice,
+): Promise<string> {
+  if (!choice.mysql && !choice.postgresql && !choice.etcd) return "";
+  return choiceRefusal(choice, await request.answerOf(source, server));
+}
+
 /** The one request of the wizard, which outlives the steps. */
 export const wizardCapabilities = new CapabilityRequest();
