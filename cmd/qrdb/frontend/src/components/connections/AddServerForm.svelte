@@ -20,9 +20,8 @@
   import { AlertCircle } from "@lucide/svelte";
   import { Button, Field, Select, TextInput } from "../ui/index.ts";
   import {
-    connectProfile,
+    connectAndActivate,
     saveProfile,
-    setActiveProfile,
   } from "$stores/connection-manager.svelte.ts";
   import type {
     ConnectionProfile,
@@ -69,12 +68,16 @@
   let submitting = $state(false);
   let error = $state("");
 
+  // One id per form: a retry after a failed connect replaces the profile the
+  // first attempt saved instead of adding another.
+  const profileId = crypto.randomUUID();
+
   async function handleAdd(): Promise<void> {
     error = "";
     submitting = true;
     try {
       const profile: ConnectionProfile = {
-        id: crypto.randomUUID(),
+        id: profileId,
         name: name.trim() || "Remote Server",
         type: "external",
         external: {
@@ -87,11 +90,12 @@
         createdAt: new Date().toISOString(),
       };
       await saveProfile(client, profile);
-      onclose();
-      const state = await connectProfile(client, profile.id);
+      const state = await connectAndActivate(client, profile.id);
       if (state.status === "connected" || state.status === "needs-init" || state.status === "sealed") {
-        if (state.status === "connected") await setActiveProfile(client, profile.id);
+        onclose();
         onConnect(state);
+      } else {
+        error = state.error || "Failed to connect to server";
       }
     } catch (err: unknown) {
       error = err instanceof Error ? err.message : "Failed to connect to server";

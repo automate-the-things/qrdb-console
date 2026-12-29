@@ -34,20 +34,44 @@ function json(route: Route, body: unknown): Promise<void> {
 
 /**
  * Answers every /v1 and unprefixed startup call to origin as a healthy
- * server whose barrier is sealed or not.
+ * server whose barrier is sealed or not. With `thenUninitialized` every seal
+ * status after the first says the server was never initialized.
  */
-async function mockServer(page: Page, origin: string, sealed: boolean): Promise<void> {
+async function mockServer(page: Page, origin: string, sealed: boolean, thenUninitialized = false): Promise<void> {
+  let statusReads = 0;
   await page.route(
     (url) => url.origin === origin && (url.pathname.startsWith("/v1/") || UNPREFIXED.test(url.pathname)),
     async (route) => {
       const path = new URL(route.request().url()).pathname;
       let body: unknown = { sealed, initialized: true, strategy: sealed ? "shamir" : "none", hardware_backed: false };
+      if (path.endsWith("/barrier/status")) {
+        statusReads += 1;
+        if (thenUninitialized && statusReads > 1) body = { sealed: true, initialized: false };
+      }
       if (path.includes("database")) body = { databases: [] };
       if (path.includes("credentials")) body = { names: [], strategy: "manual" };
       if (path.includes("health")) body = { status: "ok" };
       await json(route, body);
     },
   );
+}
+
+/** Answers B's CORS preflights. Call it after mockServer, so it runs first. */
+async function answerPreflights(page: Page): Promise<void> {
+  await page.route(`${SECOND}/**`, async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          ...CORS,
+          "access-control-allow-headers": "*",
+          "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
+        },
+      });
+      return;
+    }
+    await route.fallback();
+  });
 }
 
 /** Persists the built-in profile (A, the page origin) and SECOND (B), A active. */
@@ -82,21 +106,7 @@ test("connecting to a sealed profile activates it and opens its Seal Manager", a
   const pageOrigin = new URL(baseURL ?? "http://127.0.0.1:5173").origin;
   await mockServer(page, pageOrigin, false);
   await mockServer(page, SECOND, true);
-  // CORS preflights for B; registered last so it runs first.
-  await page.route(`${SECOND}/**`, async (route) => {
-    if (route.request().method() === "OPTIONS") {
-      await route.fulfill({
-        status: 204,
-        headers: {
-          ...CORS,
-          "access-control-allow-headers": "*",
-          "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
-        },
-      });
-      return;
-    }
-    await route.fallback();
-  });
+  await answerPreflights(page);
   await saveProfiles(page, pageOrigin);
 
   await page.goto("/");
@@ -116,3 +126,23 @@ test("connecting to a sealed profile activates it and opens its Seal Manager", a
     timeout: LOAD_TIMEOUT,
   });
 });
+
+for (const first of ["connected", "sealed"]) {
+  test(`a ${first} profile found uninitialized by its activation leaves the active one`, async ({ page, baseURL }) => {
+    const pageOrigin = new URL(baseURL ?? "http://127.0.0.1:5173").origin;
+    await mockServer(page, pageOrigin, false);
+    await mockServer(page, SECOND, first === "sealed", true);
+    await answerPreflights(page);
+    await saveProfiles(page, pageOrigin);
+
+    await page.goto("/");
+    await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await page.locator("aside").getByText("Second", { exact: true }).first().click();
+
+    await expect(page.getByText("Server needs initialization. Use the CLI: qrdb init")).toBeVisible({
+      timeout: LOAD_TIMEOUT,
+    });
+    await expect(page.getByTestId("scope-server")).toContainText("This Server");
+    expect(await page.evaluate((k) => localStorage.getItem(k), ACTIVE_KEY)).toBe("self");
+  });
+}
