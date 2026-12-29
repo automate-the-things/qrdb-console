@@ -18,7 +18,9 @@
   import type { Column, RowClickEvent } from "../../components/core/DataTable/types.ts";
   import { onMount } from "svelte";
   import { CrudTable } from "../../components/core/CrudTable";
+  import { connectionMark } from "$stores/connection-manager.svelte.ts";
   import { showToast } from "$stores/toast.svelte.ts";
+  import { sendOnConnection } from "../../lib/connection-batch.ts";
   import { errorText } from "./tenantDefault.ts";
   import PageHeader from "../../components/PageHeader.svelte";
   import TenantDetail from "./TenantDetail.svelte";
@@ -167,22 +169,24 @@
 
   /** Deletes the tenants the user ticked. */
   async function handleDeleteSelected(selected: TenantInfo[]): Promise<void> {
-    const failed: string[] = [];
-    let deletedCount = 0;
-    for (const tenant of selected) {
-      try {
-        await client.tenants.delete(tenant.id);
-        deletedCount++;
-      } catch {
-        failed.push(tenant.id);
-      }
-    }
-    if (failed.length === 0) {
+    const answer = await sendOnConnection(selected, connectionMark, (tenant) => client.tenants.delete(tenant.id));
+    const deletedCount = answer.done.length;
+    const failed = answer.failed.map((tenant) => tenant.id);
+    if (answer.notSent.length > 0) {
+      const refused = failed.length > 0 ? `${failed.length} failed: ${failed.join(", ")}; ` : "";
+      showToast(
+        "warning",
+        `Delete stopped because the connection changed: ${deletedCount} tenant${deletedCount !== 1 ? "s" : ""} deleted, ` +
+          `${refused}${answer.notSent.length} not deleted.`,
+      );
+    } else if (failed.length === 0) {
       showToast("success", `Deleted ${deletedCount} tenant${deletedCount !== 1 ? "s" : ""}.`);
     } else {
       const msg = `Deleted ${deletedCount} tenant${deletedCount !== 1 ? "s" : ""} (${failed.length} failed: ${failed.join(", ")}).`;
       showToast("error", msg);
     }
+    // The lists of another server are not this batch's to read again.
+    if (answer.connectionChanged) return;
     // A deleted tenant's id is now retired: re-read the deleted list too.
     if (deletedCount > 0) deletedListVersion++;
     await fetchTenants();

@@ -269,6 +269,23 @@ export const connManagerStore: ConnManagerState = $state({
     refusedAdminViews: {},
 });
 
+/** Grows whenever requests may start to reach another server than before. */
+let connectionCount = 0;
+
+/** Notes that the active connection is being left or made again. */
+function connectionChanges(): void {
+    connectionCount++;
+}
+
+/**
+ * Names the current connection. A run of writes that was confirmed once
+ * compares it before each write: every switch, reconnect and disconnect gives
+ * a new value, so a switch away and back to the same server is seen too.
+ */
+export function connectionMark(): number {
+    return connectionCount;
+}
+
 // ---------------------------------------------------------------------------
 // Mutations
 // ---------------------------------------------------------------------------
@@ -305,6 +322,7 @@ async function loadDesktopProfiles(client: Client): Promise<void> {
 
     connManagerStore.profiles = profiles;
     connManagerStore.embeddedAvailable = embeddedAvailable;
+    if (connManagerStore.activeProfileId !== activeId) connectionChanges();
     connManagerStore.activeProfileId = activeId;
 
     // Fetch current connection state for each profile.
@@ -801,6 +819,7 @@ async function retargetWebClient(
     // if the old profile still read "connected" during that window, its
     // admin view and destructive actions would send requests to the new
     // server (deleting A's displayed credential could delete B's).
+    connectionChanges();
     let changed = false;
     const states = new Map(connManagerStore.states);
     for (const [id, state] of states) {
@@ -863,6 +882,7 @@ export async function connectProfile(
     );
 
     if (isDesktop()) {
+        if (profileId === connManagerStore.activeProfileId) connectionChanges();
         try {
             const raw = await client.connectionManager.connect(profileId);
             const state = raw as unknown as ConnectionState;
@@ -929,6 +949,7 @@ export async function disconnectProfile(
     client: Client,
     profileId: string,
 ): Promise<void> {
+    if (profileId === connManagerStore.activeProfileId) connectionChanges();
     if (isDesktop()) {
         await client.connectionManager.disconnect(profileId);
     }
@@ -987,6 +1008,7 @@ export async function deleteProfile(
         throw new Error('Built-in profiles cannot be deleted.');
     }
 
+    if (profileId === connManagerStore.activeProfileId) connectionChanges();
     if (isDesktop()) {
         await client.connectionManager.deleteProfile(profileId);
     } else {
@@ -1023,6 +1045,8 @@ export async function setActiveProfile(
     profileId: string,
 ): Promise<void> {
     if (isDesktop()) {
+        // Before the call: the desktop side switches before it answers.
+        connectionChanges();
         await client.connectionManager.setActive(profileId);
         markProfileActive(profileId);
         if (connManagerStore.states.get(profileId)?.status === 'connected') applyDesktopViewProbes(client, profileId);
