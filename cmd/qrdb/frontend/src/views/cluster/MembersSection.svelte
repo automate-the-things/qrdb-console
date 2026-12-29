@@ -35,6 +35,7 @@
   } from "../../components/ui/index.ts";
   import type { Column } from "../../components/ui/index.ts";
   import { closeSheet, openSheet, routerStore } from "../../lib/router/index.ts";
+  import { latestRead } from "../../lib/latest-read.ts";
   import { errorText, parseId } from "./cluster-form.ts";
 
   interface Member {
@@ -96,17 +97,17 @@
     snapshot: "Request snapshot",
   };
 
-  async function refresh(): Promise<void> {
-    loading = true;
-    try {
-      peers = await client.admin.peers();
+  // A refresh can still be open when a drain asks for the next one: its answer
+  // names the old leader, so only the latest refresh is shown.
+  const refresh = latestRead(() => client.admin.peers(), {
+    loading: (now) => (loading = now),
+    answer: (answer) => {
+      peers = answer;
       loadError = "";
-    } catch (err: unknown) {
-      loadError = `The node did not return its members: ${errorText(err)}. Check the connection, then retry.`;
-    } finally {
-      loading = false;
-    }
-  }
+    },
+    failed: (err) =>
+      (loadError = `The node did not return its members: ${errorText(err)}. Check the connection, then retry.`),
+  });
 
   function openForm(kind: FormKind): void {
     shardInput = "";
