@@ -91,7 +91,7 @@ test.describe("Tenant barrier init over REST - authentication on", () => {
   const cases = [
     { strategy: "none", flags: "" },
     { strategy: "passphrase", flags: " --passphrase <passphrase>" },
-    { strategy: "shamir", flags: " --threshold 2 --shares 3" },
+    { strategy: "shamir", flags: " --threshold '2' --shares '3'" },
   ] as const;
 
   for (const c of cases) {
@@ -111,7 +111,7 @@ test.describe("Tenant barrier init over REST - authentication on", () => {
       await expect(alert).toContainText("authentication on");
       await expect(alert).toContainText("certificate and key");
       await expect(page.getByTestId("tenant-barrier-init-command")).toHaveText(
-        `qrdb tenant barrier-init --id ${TENANT} --strategy ${c.strategy}${c.flags} --cert-file <cert> --key-file <key>`,
+        `qrdb tenant barrier-init --id '${TENANT}' --strategy '${c.strategy}'${c.flags} --cert-file <cert> --key-file <key>`,
       );
       if (c.strategy === "shamir") {
         await expect(alert).toContainText("--officers");
@@ -388,7 +388,7 @@ test.describe("Tenant holders sheet over REST", () => {
 
     await showSheet(page, `holders-${OTHER}`);
     // The other tenant gets its own panel: nothing typed, nothing in flight.
-    await expect(panel).toContainText(`--tenant-id ${OTHER}`);
+    await expect(panel).toContainText(`--tenant-id '${OTHER}'`);
     await expect(panel.getByTestId("rekey-threshold")).toHaveValue("2");
     await expect(panel.getByTestId("start-rekey-btn")).toBeEnabled();
 
