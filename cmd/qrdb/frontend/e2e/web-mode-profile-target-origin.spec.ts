@@ -24,6 +24,7 @@
  */
 import { webTest as test, expect } from "./fixtures/web-mode-mock.ts";
 import type { Locator, Page, Route } from "@playwright/test";
+import { isApiPath } from "../api-routes.ts";
 
 const SECOND = "https://second-server.test:9443";
 const PROFILES_KEY = "qrdb:profiles:v1";
@@ -53,6 +54,21 @@ async function mockServer(page: Page, origin: string, hits: string[]): Promise<v
       await healthy(route);
     },
   );
+}
+
+/**
+ * Records every API request the page sends to origin, whichever route answers
+ * it. mockServer's log lacks the ones only the shared fixture answers: Home's
+ * /status, /capabilities and /users/list among them.
+ */
+function recordRequests(page: Page, origin: string): string[] {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin !== origin) return;
+    if (isApiPath(url.pathname) || UNPREFIXED.test(url.pathname)) sent.push(`${request.method()} ${url.pathname}`);
+  });
+  return sent;
 }
 
 /** CORS preflights for the second origin; registered last so it runs first. */
@@ -218,6 +234,8 @@ test("activating another profile retargets the REST client and back", async ({ p
   await allowPreflight(page);
   await saveProfiles(page, pageOrigin, "second");
   await stopTime(page);
+  const firstSent = recordRequests(page, pageOrigin);
+  const secondSent = recordRequests(page, SECOND);
 
   await page.goto("/");
   await expect.poll(() => reads(secondHits).length, { timeout: 10_000 }).toBeGreaterThan(0);
@@ -228,13 +246,14 @@ test("activating another profile retargets the REST client and back", async ({ p
   await expect(serverRow(page, "Second")).toHaveAttribute("aria-expanded", "false");
 
   // B -> A: activating the built-in profile moves reads to the page origin.
-  // The baselines are taken before the click, so a read sent to the old server
-  // during the switch fails the test. No read may rightly be under way at the
-  // click: Home's first load is over, the log has settled, and Home's periodic
-  // refresh cannot fire while the page's clock stands still.
+  // The baselines are taken before the click, so any request sent to the old
+  // server during the switch fails the test. None may rightly be sent: Home's
+  // first load is over, the log has settled, Home's periodic refresh cannot
+  // fire while the page's clock stands still, and leaving a server sends it
+  // nothing.
   await homeLoaded(page);
-  await settled(secondHits);
-  const secondBefore = secondHits.length;
+  await settled(secondSent);
+  const secondBefore = secondSent.length;
   await page.locator("aside").getByText("This Server", { exact: true }).first().click();
   await expect(page.locator(".breadcrumbs").getByText("This Server")).toBeVisible({ timeout: 10_000 });
   await expect.poll(() => reads(firstHits).length, { timeout: 10_000 }).toBeGreaterThan(0);
@@ -242,24 +261,26 @@ test("activating another profile retargets the REST client and back", async ({ p
   // A was never expanded before, so expanded means those reads are over.
   await expect(serverRow(page, "This Server")).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
   await expect(page.locator(".breadcrumbs").getByText("Home")).toBeVisible({ timeout: 10_000 });
-  // A's Home loads by itself and reads its seal status last. A read that went
+  // A's Home loads by itself and reads its seal status last. A request that went
   // to B is in B's log by the time Home shows an answer; one that got no
   // answer leaves Home without it, and the wait fails.
   await homeLoaded(page);
-  await settled(secondHits);
-  expect(reads(secondHits.slice(secondBefore))).toEqual([]);
+  await settled(secondSent);
+  expect(secondSent.slice(secondBefore)).toEqual([]);
+  // The log does hold what only the shared fixture answers.
+  expect(firstSent).toContain("GET /status");
 
   // A -> B: activating the external profile moves them back. A's Home has
   // loaded, so nothing of it is under way at this click either.
-  await settled(firstHits);
-  const firstBefore = firstHits.length;
+  await settled(firstSent);
+  const firstBefore = firstSent.length;
   const secondAgain = secondHits.length;
   await page.locator("aside").getByText("Second", { exact: true }).first().click();
   await expect.poll(() => reads(secondHits.slice(secondAgain)).length, { timeout: 10_000 }).toBeGreaterThan(0);
   await expect(serverRow(page, "Second")).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
   await homeLoaded(page);
-  await settled(firstHits);
-  expect(reads(firstHits.slice(firstBefore))).toEqual([]);
+  await settled(firstSent);
+  expect(firstSent.slice(firstBefore)).toEqual([]);
 });
 
 test("an unavailable saved server still reaches the profile picker", async ({ page, baseURL }) => {
