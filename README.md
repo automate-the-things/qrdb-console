@@ -22,7 +22,7 @@ Alpha. It does not yet build or test from this repository alone.
 
 qrdb-console is dual-licensed:
 
-- [AGPL-3.0](LICENSE). Whoever modifies qrdb-console and offers it over a network must offer its users the modified source.
+- [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). Whoever modifies qrdb-console and offers it over a network must offer its users the modified source.
 - A [commercial license](LICENSE-COMMERCIAL.md) from Automate The Things, LLC. Contact licensing@automatethethings.com.
 
 Third-party components are listed in [NOTICE](NOTICE).
